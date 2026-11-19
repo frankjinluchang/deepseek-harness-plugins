@@ -11,7 +11,7 @@ bounded retry count, the failure codes eligible for a retry, and a bounded expon
 symmetric jitter. Those values are **provider-owned**: `llm-deepseek` and `llm-deepseek-account` read
 `retryPolicy` at their own settings root (`llm-deepseek/src/config.ts:119`, `llm-deepseek-account/src/config.ts:21-31`
 spreads the shared `deepSeekConfigFields`), and `llm-pi-ai` reads
-`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:348,353`). DSH ships
+`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:379`). DSH ships
 **no** global settings namespace, CLI flag, environment variable, or GUI-core control for them, so a
 deployment that wants one policy for every route has to hand-edit each provider row.
 
@@ -61,18 +61,18 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | Item | Value |
 | --- | --- |
 | Package | `dsh-llm-api-call-tuning` |
-| Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:97-98`) |
-| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2723`) |
+| Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:98-99`) |
+| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2860`) |
 | Loader entry id / row id | `llm-api-call-tuning` (`cordis.patch.yml`) |
 | Settings namespace | `llm-api-call-tuning` — this plugin's own `Config`, read/written with `ctx.configForms.get('llm-api-call-tuning')` |
 | Locale namespace | `llm-api-call-tuning` |
-| Host `name` export | `llm-api-call-tuning` (`index.js:633`) |
+| Host `name` export | `llm-api-call-tuning` (`index.js:640`) |
 | Host module surface | `name`, `Config`, `DEFAULT_TUNE`, `TUNE_KEYS`, `TUNE_OPTIONS`, `TUNE_PROBLEMS`, `RETRY_MODES`, `RETRYABLE_CODES`, `OFFERED_RETRYABLE_CODES`, `DEFAULT_FETCH`, `FETCH_KEYS`, `FETCH_OPTIONS`, `PROVIDER_TIMEOUT_FIELDS`, `PROVIDER_TIMEOUT_KEYS`, `PROVIDER_TIMEOUT_OPTIONS`, `schemaLibrary`, `validateTune`, `apply`; **no** default export |
 | Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `0.2.2-rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
 | Host side effect | A process-wide undici dispatcher wrapper, installed only while at least one fetch value is a number; the previous dispatcher is restored on clear/dispose only while the wrapper is still the current dispatcher. With both values `unset` — the shipped default — nothing is installed. Separately, one **in-memory** manual-retry desk per activation (no persisted state) and one authenticated prefix route on `/llm-api-call-tuning`. |
-| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2724`) |
-| Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2771-2779`) |
-| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2752-2758`) |
+| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2861`) |
+| Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2916-2924`) |
+| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2897-2903`) |
 | Manifest client injects | six entries in `package.json` `dsh.client.inject`: `dsh-client-connection`, `dsh-client-locale`, `dsh-client-ui-conversation` (dock slot), `dsh-client-ui-settings`, `dsh-client-ui-settings-general`, `dsh-api-remotes` |
 | Host ↔ Client wire | Settings reads/writes ride the shared settings form mirror (`configForms`), whose `mutate()` calls the Host `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:129-151`). The provider directory is read from the Client Remote namespace `llm`. The **only** plugin-owned RPC is the authenticated manual-retry route (`/llm-api-call-tuning`, endpoints `state`/`decide`), called through `connection.rpc.call` and specified under *Manual same-turn retry → Wire contract*. |
 | Mount patch seed | **nothing**: the row carries no `config`, so the global defaults start on the upstream code defaults, both fetch timers start `unset`, and a fresh install changes no provider behavior |
@@ -243,7 +243,7 @@ preset, never a fallback layer.
   snapshot is `ready`, not explicitly read-only (`writable !== false`), and carries a **numeric**
   revision; that same read supplies the fence as one atomic `mutate(ops, revision)`, so the page never
   sends an unconditional write (an `undefined` `expectedRevision` reaches the Host as unconditional,
-  `packages/api/settings-controller/src/index.ts:111,128,147,152`). A row failing the gate is **skipped,
+  `packages/api/settings-controller/src/index.ts:191-204`). A row failing the gate is **skipped,
   not written**: the route's actions are disabled, and "Apply defaults to all" records the outcome
   `'skipped'` in the section-level summary.
   Two rows that share a namespace (`llm-pi-ai`) each read that namespace's revision immediately before
@@ -789,7 +789,7 @@ nothing when no decision is pending.
   a route's deviation cannot be proven, and writing a timeout leaf would materialize a partial provider
   profile and could activate a dormant route. Such a route therefore never appears and is never written.
 - **The provider directory is read once, when the section mounts.** `readProviders()` runs in one
-  mount effect (`client.js:2099-2108`) and the page does **not** subscribe to
+  mount effect (`client.js:2236-2245`) and the page does **not** subscribe to
   `llm/adapters-updated`, `settings/document-updated`, or `connection/reset` the way the Models page
   does (`packages/client/ui-settings-models/src/client/index.ts:129-136`). Provider **form** snapshots
   are subscribed, so the deviating list and the picker still recompute when a provider form changes;
@@ -867,7 +867,7 @@ no `whileServed` gate and no deferred registration. The dock is registered **bef
 guard (it is a Conversation-page contribution that must work on a Host that serves no settings form for
 this row). `configForms` is a **declared** client inject, so a composition without the settings service
 parks this fiber before `apply` runs: neither the dictionaries nor the section are registered and the
-page simply does not activate. The `forms === undefined` guard in `client.js:2766` is belt-and-braces
+page simply does not activate. The `forms === undefined` guard in `client.js:2911` is belt-and-braces
 for a direct harness/composition that calls `apply` regardless; in a real composition it is never
 reached.
 

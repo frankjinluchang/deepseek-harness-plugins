@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "DSH 使用仓库 tmp"
+    "title": "DSH 使用仓库 tmp",
+    "description": "提示词引导：让模型把草稿文件、临时下载与生成产物放到工作区根目录下的 tmp/，而不是 /tmp。"
   }
 }

@@ -37,10 +37,10 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 ## 校验
 
-- 自检：`node dsh-backend-restart/verify.mjs` 会解析 manifest 和两个半边，然后断言通道约定、拒绝规则、已挂载路由的信任围栏与 Connection 形态的信封往返（请求守卫、失败结果与 handler 失败映射）、supervisor 的标志与探测，以及 spawn 失败分类。共 13 项检查，封闭式：它从不重启任何东西。
+- 自检：`DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-backend-restart/verify.mjs` 会解析 manifest 和两个半边，然后断言通道约定、拒绝规则、已挂载路由的信任围栏与 Connection 形态的信封往返（请求守卫、失败结果与 handler 失败映射）、两代 Host 都需要的 scoped 准入交接，以及 supervisor 的标志、探测与 spawn 失败分类。共 16 项检查，封闭式：它从不重启任何东西。scoped 准入检查会启动检出中自带的 Cordis 4.1.0，因此 `DSH_HARNESS_CHECKOUT` 是硬性前提，缺少它时整套检查会响亮地失败。
 - 语法与 manifest：`node --check dsh-backend-restart/index.js dsh-backend-restart/restart-helper.js dsh-backend-restart/verify.mjs` 以及 `node -e "JSON.parse(require('node:fs').readFileSync('dsh-backend-restart/package.json'))"`。
 - 无 Host 时的 supervisor 行为：supervisor 是普通的 ESM 模块；它导出的 `parseArguments`、`probePort`、`waitForSlot`、`startSuccessor` 和 `supervise` 可以通过在命令行上传入标志、读取模块头部记录的退出码来直接演练。
-- 无浏览器时的 Host 半边：插件的 `apply()` 只需要一个暴露 `webServer.register`、`webServer.getOrigin`、`connection.admit` 和 `appExit` 的 Cordis context，因此用一个假 context 就能以 Connection 形态的信封驱动已挂载的路由，断言 `status` 与 `restart` 响应、各种拒绝情形、信任围栏、请求守卫，以及它记录的启动命令。
+- 无浏览器时的 Host 半边：插件的 `apply()` 只需要一个暴露 `webServer.register`、`webServer.getOrigin`、`connection.admit` 和 `appExit` 的 Cordis context，以及在 post-rc.5 Host 上由子作用域注入的 `connection.authentication` 子服务；已发布的 rc.5 tag 形态（没有该子服务）保留直接回退。假 context 以 Connection 形态的信封驱动已挂载的路由，断言 `status` 与 `restart` 响应、各种拒绝情形、信任围栏、请求守卫，以及它记录的启动命令；随后再用真实的自带 Cordis 组合固定 scoped 交接与 rc.5 tag 回退。
 - 完整循环：在一个备用端口上、用独立的 `DSH_HOME` 运行隔离实例，从该 profile 铸造一个浏览器会话 cookie，调用 `POST /backend-restart/restart`，并观察 pid 在 down/up 过渡中发生变化。
 
 ## 文件

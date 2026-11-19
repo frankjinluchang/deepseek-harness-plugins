@@ -17,7 +17,7 @@ that the browser already uses for every other Host call. Both sides must agree o
 | Item | Value |
 | --- | --- |
 | Channel | `/backend-restart` (matches Connection's `^/[A-Za-z0-9._~-]+$`, never `/api`) |
-| Host registration | `ctx.webServer.register({ kind: 'prefix', path: '/backend-restart', handler })` inside `ctx.effect`; every request first passes `ctx.connection.admit({ headers, method, url })` |
+| Host registration | `ctx.webServer.register({ kind: 'prefix', path: '/backend-restart', handler })` inside `ctx.effect`; every request first passes `connection.admit({ headers, method, url })`, through a child scope that injects `connection.authentication` where the Host provides it |
 | Client call | `ctx.get('connection').rpc.call('/backend-restart', endpoint, payload, signal)` |
 
 The channel is authenticated: `HostConnectionService.admit()` applies the Host/Origin fence plus
@@ -87,8 +87,9 @@ Client copy must localize every failure; `message` is diagnostic only.
 ## Host requirements
 
 The Host exposes the Connection service and the Web carrier. The plugin mounts its channel as a
-`webServer` prefix route owned by its own fiber, so unloading the plugin removes it; each request asks
-`ctx.connection.admit({ headers, method, url })` for the trust fence before anything is parsed.
+`webServer` prefix route owned by its own fiber, so unloading the plugin removes it; each request is
+admitted by `connection.admit({ headers, method, url })` before anything is parsed (the generation
+split below decides which context makes that call).
 
 On Hosts that include the credential-provider rework (post-`0.2.2-rc.5` master and later, where
 `connection.authentication` is provided), `admit()` reads its credential registry as the context
@@ -100,13 +101,14 @@ falls back to the direct `admit()` call on Hosts without that sub-service (the p
 tag and earlier). The plugin's own inject list stays `['connection', 'webServer']`, so its fiber still
 activates on either Host generation.
 
-The route is deliberately **not** registered through `ctx.connection.rpc.handle()`. The defect is in
-the Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
-`:189-210`, throw at `:207`) together with the Cordis 4.1.0 core rework: `this.ctx` inside that
-service method resolves as the Connection provider's def-site context, whose inject list is
-`['connection.authentication']`, not the caller's `['connection', 'webServer']`. The accessor therefore throws
-`cannot get property "webServer" without inject` even though this plugin declares and can read
-`webServer`, and no caller-side scope (`ctx.root`, `ctx.get`, `ctx.inject(...)`) repairs it. Mounting the
+The route is deliberately **not** registered through `ctx.connection.rpc.handle()`, which is a
+different Cordis 4.1.0 reach-through failure that no caller-side scope can repair. The defect is in the
+Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
+`:189-210`, throw at `:207`): `this.ctx` inside that service method resolves as the Connection provider's
+def-site context, whose inject list is `['connection.authentication']`, not the caller's
+`['connection', 'webServer']`. The accessor therefore throws `cannot get property "webServer" without
+inject` even though this plugin declares and can read `webServer`; unlike the `admit()` call above,
+no caller-side scope (`ctx.root`, `ctx.get`, `ctx.inject(...)`) repairs this accessor. Mounting the
 route here keeps the wire contract above on current Hosts without a composition patch; do not revert to
 `ctx.connection.rpc.handle()` while that Host code is unchanged.
 

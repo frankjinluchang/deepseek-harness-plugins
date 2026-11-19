@@ -35,6 +35,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const HARNESS = process.env.DSH_HARNESS_CHECKOUT ?? join(HERE, '..', '..', 'deepseek-harness')
 const STANDARD_PRESET = join(HARNESS, 'packages/bundle/web-app/presets/standard.patch.yml')
+const manifest = JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8'))
 
 // index.js resolves `@deepseek-ai/schemastery` from the Host installation (it
 // ships no node_modules). Point it at the same checkout this suite already reads
@@ -258,6 +259,13 @@ function check(label, body) {
 const presetRegistry = { composedPreset: agentCtx => agentCtx.__preset }
 /** A Team roster that reads the role recorded on the agent. */
 const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
+
+// --- manifest ---------------------------------------------------------------
+
+check('the manifest pins the rc.5 version and engines', () => {
+  assert.equal(manifest.version, '0.2.2-rc.5', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.2.2-rc.5', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+})
 
 // --- pure helpers -----------------------------------------------------------
 

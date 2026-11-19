@@ -314,7 +314,7 @@ wrapper is installed lazily, only while at least one of the two values is a numb
 value restores the dispatcher the Host had (only while that wrapper is still the current dispatcher),
 and a later live save re-installs it. This is a **stopgap** on top of an upstream design: it is adapted
 from the MIT-licensed `dsh-fetch-timeouts` project (© 2026 Dev Mehra), whose attribution lives in the
-repository's [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). It is not a DSH-native setting, so a
+bundle's [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). It is not a DSH-native setting, so a
 future DSH release may supersede it.
 
 ### Live and persisted semantics
@@ -446,8 +446,9 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
-network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery` and the
-upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema or constant drift fails loudly.
+network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
+vendored Cordis 4.1.0, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh
 copy parity (134 keys), the offered ten retryable codes vs the five defaults (the exported offered-code
@@ -468,6 +469,10 @@ provider directory join and every degradation path, the route-card behavior (fam
 user-layer seeding, protocol display, advisories, active-only gate, Unlimited preset, zero rejection),
 the fetch-timeout dispatcher against a recording fake dispatcher and the Host's real `undici` globals
 (install/fill/restore/dispose/`NODE_USE_ENV_PROXY`, plus a missing-`undici` child-process run), the
+real-Cordis admission smoke test (the post-rc.5 traceable-service failure shape, the nested
+`connection.authentication` scope, and the rc.5-tag fallback without that sub-service), the gate that
+resolves every README/CONTRACT citation and checks each citation into this bundle against the symbol it
+names, the
 manual same-turn retry (the listener awaiting `next()` first, the desk's watcher window/timeout/cap and
 nonce/stale handling, the authenticated route's guards/envelopes/error codes, and the dock's
 render/poll/decide behavior), and the field tables in this README and CONTRACT.md. The "managed elsewhere" classification is tested only as a
@@ -491,6 +496,7 @@ wire contract and the dispatcher's shape, not the wire's timing.
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client` injects, `exports`, `files`). |
 | `verify.mjs` | Hermetic self-check for the manifest, both halves, the rules, and the documented tables. |
 | `CONTRACT.md` | Frozen interface: identity, fields, addresses, operation shapes, persistence, limits. |
+| `THIRD-PARTY-NOTICES.md` | Third-party attribution and the MIT license texts this bundle ships (adapted `dsh-fetch-timeouts` wrapper). |
 
 ## Limitations
 
@@ -551,9 +557,23 @@ The full list is in [CONTRACT.md](CONTRACT.md); the ones a user is most likely t
   server in the Host process; there is no per-provider HTTP timeout. An unset timer leaves the Host
   default alone, `0` disables that timer, and a per-request timeout set by a caller always wins.
 - **The fetch dispatcher wrapper is a stopgap**, adapted from the MIT-licensed
-  `dsh-fetch-timeouts` project; attribution and provenance are in the repository's
-  [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md). It is not a DSH-native setting.
+  `dsh-fetch-timeouts` project; attribution and provenance are in the bundle's
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). It is not a DSH-native setting.
 - **The live timing is not provable offline.** `verify.mjs` pins the dispatcher's install/fill/restore
   shape against a recording fake dispatcher, but it cannot prove that a real request times out after the
   configured milliseconds; that is a deployment check.
 - **Not published to npm**, and the plugin performs no migration on install or uninstall.
+
+## License
+
+The bundles in this repository are licensed under **GPL-3.0-or-later**. The canonical GNU GPL v3 text
+ships with the package as [LICENSE](LICENSE); the "or later" grant lives in the `license` field of
+`package.json` and in this notice, not in the unchanged license text.
+
+Third-party attribution (the adapted `dsh-fetch-timeouts` wrapper) is recorded in this bundle's
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Copyright (c) 2026 Luchang Jin.
+
+Nothing here is published to an npm registry: installing a bundle means a local checkout, a local
+`npm pack` tarball, or a Git URL pointing at this repository.

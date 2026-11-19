@@ -159,6 +159,8 @@ check('the manifest is a published ESM bundle with load-bearing export targets',
   assert.equal(manifest.name, 'dsh-use-repo-tmp')
   assert.equal(manifest.private, false)
   assert.equal(manifest.type, 'module')
+  assert.equal(manifest.version, '0.2.2-rc.5')
+  assert.equal(manifest.engines?.dsh, '^0.2.2-rc.5')
   assert.equal(manifest.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(manifest.main, undefined)
   assert.equal(manifest.dsh.client, undefined)

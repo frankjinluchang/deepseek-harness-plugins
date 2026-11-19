@@ -139,7 +139,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 - **`0` = 禁用**——真实的写入（`{ op: 'set', path: ['<key>'], value: 0 }`），在视觉上与空输入不同，表示“禁用该计时器”，而不是“未设置”。
 - **正整数 = 自定义毫秒数**，最大 `2147483647`。
 
-该效果是**进程级**的：宿主包装当前全局 undici 调度器，只在请求自身未设置 `headersTimeout`/`bodyTimeout` 时填入这两个值，因此进程内所有提供方路由、联网搜索与 HTTP MCP 服务器共享它。请求自带的超时始终优先。包装仅在两个值中至少一个为数字时惰性安装；清除最后一个值会恢复宿主原有调度器（且仅当该包装仍是当前调度器时），之后的实时保存会重新安装。这是一个**过渡方案**：改编自 MIT 许可的 `dsh-fetch-timeouts` 项目（© 2026 Dev Mehra），署名与来源记录在仓库根目录的 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。它不是 DSH 原生设置，未来的 DSH 版本可能取代它。
+该效果是**进程级**的：宿主包装当前全局 undici 调度器，只在请求自身未设置 `headersTimeout`/`bodyTimeout` 时填入这两个值，因此进程内所有提供方路由、联网搜索与 HTTP MCP 服务器共享它。请求自带的超时始终优先。包装仅在两个值中至少一个为数字时惰性安装；清除最后一个值会恢复宿主原有调度器（且仅当该包装仍是当前调度器时），之后的实时保存会重新安装。这是一个**过渡方案**：改编自 MIT 许可的 `dsh-fetch-timeouts` 项目（© 2026 Dev Mehra），署名与来源记录在本插件包的 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。它不是 DSH 原生设置，未来的 DSH 版本可能取代它。
 
 ### 生效与持久化语义
 
@@ -187,7 +187,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/verify.mjs
 ```
 
-在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery` 与上游 `retry-policy.ts`，因此 schema 或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（134 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十个可重试错误码与五个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
+在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.1.0 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（134 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十个可重试错误码与五个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection.authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
 
 一次绿色运行会对全部检查报告 `0 failed, 0 skipped` 并以 `0` 退出。这是离线契约检查，不是真实 GUI 测试：它不启动 Host 或浏览器，也不会执行真实设置保存、真实导航行、下一请求延迟、一次真实 HTTP 请求在已安装调度器下真正超时的验证，或真实提供方路由因超时中止慢速首个 token 的验证。这些仍属于部署检查；套件证明的是线格式契约与调度器形状，而不是真实计时。
 
@@ -202,6 +202,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 | `package.json` | Bundle manifest（`dsh.bundle.patch`、`dsh.client` injects、`exports`、`files`）。 |
 | `verify.mjs` | 覆盖 manifest、两半代码、规则与文档表格的封闭自检。 |
 | `CONTRACT.md` | 冻结接口：身份、字段、地址、操作形状、持久化、限制。 |
+| `THIRD-PARTY-NOTICES.md` | 本插件包随附的第三方声明与 MIT 许可证全文（改编自 `dsh-fetch-timeouts` 的包装）。 |
 
 ## 限制
 
@@ -226,6 +227,16 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 - **超时警告只是启发式，不是强制。** 它在本地比较卡片草稿值与进程级抓取正文超时草稿；通过直接写入或其他命名空间层级设置的更短期限不会被发现，且警告从不阻止保存。
 - **`connectTimeoutMs` 不在范围内。** undici 6/7/8 没有按请求的 connect 超时；传输层连接上限应在上游 `packages/util/http-proxy/src/install.ts` 修复，而不是本页面。
 - **抓取计时器是进程级的。** 它们作用于 Host 进程内所有提供方路由、联网搜索与 HTTP MCP 服务器；没有按提供方区分的 HTTP 超时。`unset` 保持宿主默认不变，`0` 禁用该计时器，调用方为单次请求设置的超时始终优先。
-- **抓取调度器包装是过渡方案**，改编自 MIT 许可的 `dsh-fetch-timeouts` 项目；署名与来源记录在仓库根目录的 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。它不是 DSH 原生设置。
+- **抓取调度器包装是过渡方案**，改编自 MIT 许可的 `dsh-fetch-timeouts` 项目；署名与来源记录在本插件包的 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。它不是 DSH 原生设置。
 - **真实计时无法离线证明。** `verify.mjs` 只是用记录型假调度器固定安装/填充/恢复的形状，无法证明真实请求会在配置的毫秒数后超时；那属于部署检查。
 - **未发布到 npm**，插件在安装或卸载时不执行任何迁移。
+
+## 许可证
+
+本仓库的插件包按 **GPL-3.0-or-later** 授权。规范的 GNU GPL v3 文本以 [LICENSE](LICENSE) 随包提供；“or later”（或其后续版本）的授权体现在 `package.json` 的 `license` 字段和本声明中，而不在未改动的许可证文本里。
+
+第三方声明（改编自 `dsh-fetch-timeouts` 的包装）记录在本插件包的 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+Copyright (c) 2026 Luchang Jin.
+
+本仓库不会向 npm 注册表发布任何内容：安装插件包意味着使用本地检出、本地 `npm pack` 生成的 tarball，或指向本仓库的 Git URL。

@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
      * `maxTokens` are ever legitimately blank (no schema default), and `retainRatio`
      * carries its unset default as a placeholder. `default` mirrors the host
      * `OPTION_SPECS` code default (`index.js:149-250`, cited per entry) — only
-     * `react` may be required (`verify.mjs:682`); `undefined` = unset upstream.
+     * `react` may be required (`verify.mjs:726`); `undefined` = unset upstream.
      */
     const FIELDS = [
       { key: 'thresholdRatio', kind: 'ratio', default: 0.8 }, // index.js:153
@@ -1513,7 +1513,7 @@ window.__ModuleLoader__.load({
      * both asserted exactly by the offline suite — never change.
      *
      * Declared below the last line CONTRACT.md cites (`client.js:1492`) on
-     * purpose: `verify.mjs:898` resolves every documentation citation against
+     * purpose: `verify.mjs:944` resolves every documentation citation against
      * the current file, so a helper inserted mid-file would invalidate the
      * frozen citation set and fail the suite.
      * @param field - one FIELDS entry; it carries the mirrored code default.

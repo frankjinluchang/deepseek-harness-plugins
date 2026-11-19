@@ -51,19 +51,25 @@ argv, or a launcher that never exits).
 
 ## Verify
 
-- Self-check: `node dsh-backend-restart/verify.mjs` parses the manifest and both halves, then asserts
-  the channel contract, the refusal rules, the mounted route's trust fence and Connection-shaped envelope
-  round-trip (guards, failure results, and handler-failure framing), the supervisor's flags and probes,
-  and the spawn-failure classification. Thirteen checks, hermetic: it never restarts anything.
+- Self-check: `DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-backend-restart/verify.mjs`
+  parses the manifest and both halves, then asserts the channel contract, the refusal rules, the mounted
+  route's trust fence and Connection-shaped envelope round-trip (guards, failure results, and
+  handler-failure framing), the scoped-admission handoff both Host generations require, and the
+  supervisor's flags, probes, and spawn-failure classification. Sixteen checks, hermetic: it never
+  restarts anything. The scoped-admission checks boot the checkout's vendored Cordis 4.1.0, so
+  `DSH_HARNESS_CHECKOUT` is a hard prerequisite and the suite fails loudly without it.
 - Syntax and manifest: `node --check dsh-backend-restart/index.js dsh-backend-restart/restart-helper.js
   dsh-backend-restart/verify.mjs` and `node -e "JSON.parse(require('node:fs').readFileSync('dsh-backend-restart/package.json'))"`.
 - Supervisor behavior without a Host: the supervisor is a plain ESM module; its exported
   `parseArguments`, `probePort`, `waitForSlot`, `startSuccessor`, and `supervise` are exercised directly by
   passing flags on the command line and reading the exit codes documented in the module header.
 - Host half without a browser: the plugin's `apply()` only needs a Cordis context exposing
-  `webServer.register`, `webServer.getOrigin`, `connection.admit`, and `appExit`, so a fake
-  context drives the mounted route with Connection-shaped envelopes and asserts the `status` and `restart`
-  responses, the refusal cases, the trust fence, the request guards, and the launch command it records.
+  `webServer.register`, `webServer.getOrigin`, `connection.admit`, and `appExit`, plus — on post-rc.5
+  Hosts — the `connection.authentication` sub-service its child scope injects; the released rc.5-tag
+  shape (no sub-service) keeps the direct fallback. A fake context drives the mounted route with
+  Connection-shaped envelopes and asserts the `status` and `restart` responses, the refusal cases, the
+  trust fence, the request guards, and the launch command it records; a real vendored Cordis composition
+  then pins the scoped handoff and the rc.5-tag fallback.
 - Full cycle: run an isolated instance with its own `DSH_HOME` on a spare port, mint a browser-session
   cookie from that profile, call `POST /backend-restart/restart`, and watch the pid change across the
   down/up transition.

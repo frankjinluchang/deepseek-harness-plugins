@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "DSH use repo tmp"
+    "title": "DSH use repo tmp",
+    "description": "Prompt guidance that points scratch files at <workspace>/tmp instead of /tmp."
   }
 }

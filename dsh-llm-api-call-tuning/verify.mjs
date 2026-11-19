@@ -3,9 +3,10 @@
  *
  * It is hermetic: no network, no server, no filesystem writes, and no DSH
  * instance. Every check runs against the plugin's own files plus the REAL
- * `@deepseek-ai/schemastery` and the upstream `retry-policy.ts` resolved
- * through `$DSH_HARNESS_CHECKOUT`, so a schema or constant regression cannot
- * hide behind a stand-in. If either cannot be resolved this file FAILS loudly
+ * `@deepseek-ai/schemastery`, the vendored Cordis 4.1.0, and the upstream
+ * `retry-policy.ts` resolved through `$DSH_HARNESS_CHECKOUT`, so a schema,
+ * runtime, or constant regression cannot hide behind a stand-in. If any cannot
+ * be resolved this file FAILS loudly
  * instead of skipping: a silent skip here would green-light a `Config` that
  * renders no settings section, or defaults that no longer match upstream.
  *
@@ -1917,6 +1918,21 @@ const plainCell = text => text.replace(/[`'"]/g, '').replace(/\s+/g, ' ').trim()
 /** Every number token in a piece of text. */
 const numberTokens = text => new Set((text.match(/\d+(?:\.\d+)?/g) ?? []).map(Number))
 
+/**
+ * Whether `text` contains `needle` as a whole token. Word/digit adjacency is the
+ * boundary, so `name` does not match inside `surname` and `0.1` not inside
+ * `0.15`; the dot is deliberately not a boundary (`config.maxTokens`).
+ * @param text - the haystack.
+ * @param needle - the token to look for.
+ * @returns whether the token occurs as a whole value.
+ */
+function containsToken(text, needle) {
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const left = /^[A-Za-z0-9_]/.test(needle) ? '(?<![A-Za-z0-9_])' : ''
+  const right = /[A-Za-z0-9_]$/.test(needle) ? '(?![A-Za-z0-9_])' : ''
+  return new RegExp(left + escaped + right).test(text)
+}
+
 const ALL_OPTIONS = [...host.TUNE_OPTIONS, ...host.FETCH_OPTIONS]
 
 await check('README.md and CONTRACT.md name every owned field and their default cells carry the host defaultText', () => {
@@ -2097,12 +2113,117 @@ await check('the docs point at the MIT attribution and state the stopgap and no-
   for (const [file, text] of [['README.md', readme], ['README.zh.md', readmeZh], ['CONTRACT.md', contract]]) {
     assert.ok(text.includes('THIRD-PARTY-NOTICES.md'), `${file} does not point at THIRD-PARTY-NOTICES.md`)
   }
+  // The notice must be the copy shipped inside this bundle: a link to the
+  // repository root is dead once the tarball is installed elsewhere.
+  const manifest = readJson('package.json')
+  assert.ok(manifest.files.includes('THIRD-PARTY-NOTICES.md'), 'package.json "files" does not ship THIRD-PARTY-NOTICES.md')
+  assert.ok(existsSync(join(here, 'THIRD-PARTY-NOTICES.md')), 'this bundle has no THIRD-PARTY-NOTICES.md of its own')
+  const notices = read('THIRD-PARTY-NOTICES.md')
+  assert.match(notices, /MIT License/, 'the shipped notice does not carry the MIT license text')
+  assert.match(notices, /dsh-fetch-timeouts/, 'the shipped notice does not name the adapted upstream project')
+  for (const doc of ['README.md', 'README.zh.md']) {
+    const text = read(doc)
+    assert.equal(text.includes('../THIRD-PARTY-NOTICES.md'), false, `${doc} links to the repository-root notice, which the tarball does not ship`)
+    assert.match(text, /\[THIRD-PARTY-NOTICES\.md\]\(THIRD-PARTY-NOTICES\.md\)/, `${doc} does not link the shipped notice by its bundle-local path`)
+  }
   assert.match(contract, /MIT/, 'CONTRACT.md does not name the MIT license of the adapted upstream')
   assert.match(contract, /dsh-fetch-timeouts/, 'CONTRACT.md does not name the upstream project')
   assert.match(readme, /stopgap/i, 'README.md does not describe the dispatcher wrapper as a stopgap')
   assert.match(readmeZh, /过渡方案|临时方案/, 'README.zh.md does not describe the dispatcher wrapper as a stopgap')
   assert.match(readme, /live GUI|does not start|offline/i, 'README.md does not caveat that the live dispatcher is not proven offline')
   assert.match(contract, /cannot (?:confirm|prove)|not provable offline|deployment property/i, 'CONTRACT.md does not caveat the offline limits')
+})
+
+/* ══ 7b. docs: every citation resolves and points at the named symbol ═════ */
+
+/**
+ * Where one doc citation target resolves. A bare basename is a doc shorthand and
+ * is pinned here, so a renamed or newly cited target fails loudly instead of
+ * silently resolving to the wrong file. `packages/`/`vendor/`/`apps/` paths are
+ * checkout-relative; everything else is a file of this bundle.
+ * @param target - the cited target as written in the docs.
+ * @returns the absolute path, or undefined when the target is unregistered.
+ */
+function citationTarget(target) {
+  if (LOCAL_CITATION_TARGETS.has(target)) return LOCAL_CITATION_TARGETS.get(target)
+  if (CHECKOUT_CITATION_SHORTHANDS.has(target)) return join(checkout, CHECKOUT_CITATION_SHORTHANDS.get(target))
+  if (/^(?:packages|vendor|apps)\//.test(target)) return join(checkout, target)
+  return undefined
+}
+
+/** Citations into this bundle: the files whose line numbers can rot silently. */
+const LOCAL_CITATION_TARGETS = new Map([
+  ['index.js', join(here, 'index.js')],
+  ['client.js', join(here, 'client.js')],
+  ['verify.mjs', join(here, 'verify.mjs')],
+  ['cordis.patch.yml', join(here, 'cordis.patch.yml')],
+  ['package.json', join(here, 'package.json')],
+  ['CONTRACT.md', join(here, 'CONTRACT.md')],
+  ['README.md', join(here, 'README.md')],
+  ['README.zh.md', join(here, 'README.zh.md')],
+  ['THIRD-PARTY-NOTICES.md', join(here, 'THIRD-PARTY-NOTICES.md')],
+])
+
+/** Doc shorthands for checkout files; a bare basename always names this source. */
+const CHECKOUT_CITATION_SHORTHANDS = new Map([
+  ['retry-policy.ts', 'packages/llm/llm/src/retry-policy.ts'],
+  ['llm-deepseek/src/config.ts', 'packages/llm/llm-deepseek/src/config.ts'],
+  ['llm-deepseek/src/defaults.ts', 'packages/llm/llm-deepseek/src/defaults.ts'],
+  ['llm-deepseek/src/host.ts', 'packages/llm/llm-deepseek/src/host.ts'],
+  ['llm-deepseek-account/src/config.ts', 'packages/llm/llm-deepseek-account/src/config.ts'],
+  ['llm-pi-ai/src/config.ts', 'packages/llm/llm-pi-ai/src/config.ts'],
+  ['llm-pi-ai/src/index.ts', 'packages/llm/llm-pi-ai/src/index.ts'],
+  ['ui-settings-models/src/client/store.ts', 'packages/client/ui-settings-models/src/client/store.ts'],
+  ['ui-settings/src/client/config-form.ts', 'packages/client/ui-settings/src/client/config-form.ts'],
+  ['ui-settings/src/client/contract/slots.ts', 'packages/client/ui-settings/src/client/contract/slots.ts'],
+])
+
+/** A source line that is only a comment cannot vouch for a symbol. */
+function isCommentLine(line) {
+  const trimmed = line.trim()
+  return trimmed.startsWith('*') || trimmed.startsWith('//') || trimmed.startsWith('/*')
+    || trimmed.startsWith('#') || trimmed.startsWith('<!--') || trimmed.startsWith('-->')
+}
+
+await check('every doc citation resolves, and every citation into this bundle names a symbol on the cited lines', () => {
+  assert.ok(checkout !== '', 'DSH_HARNESS_CHECKOUT is unset; the docs cite upstream sources that cannot be resolved without it')
+  let citations = 0
+  let localCitations = 0
+  for (const [doc, text] of [['README.md', readme], ['README.zh.md', readmeZh], ['CONTRACT.md', contract]]) {
+    // `file:12`, `file:12-14` and `file:12,14,105` are all citations.
+    for (const match of text.matchAll(/`([^`\n]+?):(\d+(?:,\d+)*)(?:-(\d+))?`/g)) {
+      citations += 1
+      const [, target, firstText, lastText] = match
+      const linesOf = firstText.split(',').map(Number)
+      const first = linesOf[0]
+      const last = lastText === undefined ? linesOf[linesOf.length - 1] : Number(lastText)
+      const where = `${doc}:${text.slice(0, match.index).split('\n').length} ${match[0]}`
+      const path = citationTarget(target)
+      assert.ok(path !== undefined, `${where} uses the unregistered citation target "${target}"; register it in citationTarget()`)
+      assert.ok(existsSync(path), `${where} resolves to ${path}, which does not exist`)
+      const fileLines = readFileSync(path, 'utf8').split('\n')
+      assert.ok(first >= 1 && last <= fileLines.length, `${where} is outside ${target} (${fileLines.length} lines)`)
+      const body = fileLines.slice(first - 1, last).filter(line => line.trim() !== '' && !isCommentLine(line)).join('\n')
+      assert.ok(body.trim() !== '', `${where} points at comments or blank lines only, not at code`)
+      if (!LOCAL_CITATION_TARGETS.has(target)) continue
+      // The nearest backticked spans before the citation are its symbol anchors;
+      // one of them must occur on a non-comment line of the cited range.
+      localCitations += 1
+      const before = text.slice(Math.max(0, match.index - 600), match.index)
+      const anchors = [...before.matchAll(/`([^`\n]+)`/g)]
+        .map(span => span[1].replace(/\(\)$/, '').trim())
+        .reverse()
+        .filter(anchor => anchor.length >= 2 && anchor.length <= 90 && !anchor.includes(':'))
+        .slice(0, 6)
+      assert.ok(anchors.length > 0, `${where} has no backticked symbol anchor before it`)
+      assert.ok(
+        anchors.some(anchor => containsToken(body, anchor)),
+        `${where} does not contain any nearby anchor symbol ${JSON.stringify(anchors)} on a non-comment line (${target} lines ${first}-${last})`,
+      )
+    }
+  }
+  assert.ok(citations >= 75, `expected the full doct citation set, found only ${citations}`)
+  assert.ok(localCitations >= 8, `expected at least the eight citations into this bundle's own files, found ${localCitations}`)
 })
 
 await check('the docs describe the real refusal path and mark managed-elsewhere as defensive-only', () => {
@@ -4736,6 +4857,174 @@ function ctxEffectsOf(ctx) {
 }
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */
+
+/* ══ 18. real Cordis 4.1.0: scoped admission and the rc.5-tag fallback ═════ */
+
+/** The checkout's vendored Cordis entry: the exact runtime the Host runs. */
+const cordisPath = join(checkout, 'vendor/cordis/lib/index.js')
+
+/**
+ * Load the checkout's vendored `@deepseek-ai/cordis` (4.1.0). Loud, never a
+ * skip: these checks exist because the unit doubles cannot model traceable
+ * services, the blind spot that hid the post-rc.5 admission regression.
+ * @returns the real `Context` and `Service` constructors.
+ */
+function loadRealCordis() {
+  assert.ok(checkout !== '', 'DSH_HARNESS_CHECKOUT is unset; the real-Cordis admission checks need the vendored @deepseek-ai/cordis')
+  assert.ok(existsSync(cordisPath), `DSH_HARNESS_CHECKOUT does not contain ${cordisPath}`)
+  const cordis = createRequire(join(checkout, 'package.json'))(cordisPath)
+  assert.equal(typeof cordis.Context, 'function', 'the vendored Cordis no longer exports Context')
+  assert.equal(typeof cordis.Service, 'function', 'the vendored Cordis no longer exports Service')
+  return cordis
+}
+
+/** Wait one turn for the real-Cordis fibers to settle. */
+const settleCordis = () => new Promise(resolve => { realSetTimeout(resolve, 60) })
+
+/**
+ * Compose a real-Cordis app with the Host-shaped services the retry route needs.
+ * `withAuthentication: true` models the post-rc.5 Host: the credential registry
+ * exists and `admit()` re-resolves it on the CALLING context. `false` models the
+ * released 0.2.2-rc.5 tag: no sub-service, and `admit()` needs no inject.
+ * @param options.withAuthentication - whether the credential registry exists.
+ * @returns the app plus the routes the fake webServer captured.
+ */
+async function realCordisHost({ withAuthentication }) {
+  const { Context, Service } = loadRealCordis()
+  const app = new Context()
+  const state = { routes: [] }
+  class RealWebServer extends Service {
+    constructor(ctx) { super(ctx, 'webServer') }
+    register(route) {
+      state.routes.push(route)
+      return () => { state.routes = state.routes.filter(candidate => candidate !== route) }
+    }
+  }
+  if (withAuthentication) {
+    class RealAuthentication extends Service {
+      constructor(ctx) { super(ctx, 'connection.authentication') }
+      authenticate() { return { peer: { id: 'real-cordis-peer' } } }
+    }
+    class RealConnection extends Service {
+      constructor(ctx) {
+        super(ctx, 'connection')
+        this.authentication = ctx['connection.authentication']
+      }
+      /** Mirrors HostConnectionService.admit(): registry read on the caller's context. */
+      admit(request) { return this.authentication.authenticate(request) }
+    }
+    app.plugin({
+      name: 'real-host',
+      inject: [],
+      apply(ctx) {
+        new RealWebServer(ctx)
+        new RealAuthentication(ctx)
+        ctx.inject(['connection.authentication'], connectionCtx => { new RealConnection(connectionCtx) })
+      },
+    })
+  } else {
+    class TagConnection extends Service {
+      constructor(ctx) { super(ctx, 'connection') }
+      /** rc.5-tag-shaped admission: apply the fence, verify, no caller inject. */
+      admit() { return { peer: { id: 'tag-peer' } } }
+    }
+    app.plugin({
+      name: 'tag-host',
+      inject: [],
+      apply(ctx) {
+        new RealWebServer(ctx)
+        new TagConnection(ctx)
+      },
+    })
+  }
+  await settleCordis()
+  app.plugin({ name: 'llm-api-call-tuning', inject: [], apply: host.apply })
+  await settleCordis()
+  return { app, state }
+}
+
+/** Drive the mounted retry route once with a valid `state` request. */
+async function callRealCordisRoute(route) {
+  const req = retryReq({
+    method: 'POST',
+    url: '/llm-api-call-tuning/state',
+    contentType: 'application/json',
+    body: JSON.stringify({
+      type: 'client-request', rpcId: 'rpc-real-cordis', method: 'state', payload: { sessionId: 'sess-real-cordis' },
+    }),
+  })
+  const res = retryRes()
+  await route.handler(req, res)
+  return res.out
+}
+
+await check('real Cordis 4.1.0: admission re-resolves connection.authentication on the calling context', async () => {
+  const { Context, Service } = loadRealCordis()
+  const app = new Context()
+  class ShapeAuthentication extends Service {
+    constructor(ctx) { super(ctx, 'connection.authentication') }
+    authenticate() { return { peer: { id: 'shape-peer' } } }
+  }
+  class ShapeConnection extends Service {
+    constructor(ctx) {
+      super(ctx, 'connection')
+      this.authentication = ctx['connection.authentication']
+    }
+    admit(request) { return this.authentication.authenticate(request) }
+  }
+  app.plugin({
+    name: 'shape-host',
+    inject: [],
+    apply(ctx) {
+      new ShapeAuthentication(ctx)
+      ctx.inject(['connection.authentication'], connectionCtx => { new ShapeConnection(connectionCtx) })
+    },
+  })
+  await settleCordis()
+  const observed = {}
+  app.plugin({
+    name: 'shape-consumer',
+    inject: ['connection'],
+    apply(ctx) {
+      try { observed.direct = ctx.connection.admit({}) } catch (error) { observed.directError = String(error?.message ?? error) }
+      ctx.inject(['connection', 'connection.authentication'], scope => {
+        try { observed.scoped = scope.connection.admit({}) } catch (error) { observed.scopedError = String(error?.message ?? error) }
+      })
+    },
+  })
+  await settleCordis()
+  assert.equal(observed.direct, undefined, 'a consumer that injected only connection admitted a request')
+  assert.match(
+    String(observed.directError),
+    /cannot get property "connection\.authentication" without inject/,
+    `the regression shape no longer throws the traceable-service error: ${String(observed.directError)}`,
+  )
+  assert.equal(observed.scopedError, undefined, `the child-scope admission threw: ${String(observed.scopedError)}`)
+  assert.deepEqual(plain(observed.scoped), { peer: { id: 'shape-peer' } }, 'the child-scope admission did not reach the credential registry')
+})
+
+await check('the manual-retry route admits through its own nested scoped inject on a real Cordis app', async () => {
+  const { state } = await realCordisHost({ withAuthentication: true })
+  assert.equal(state.routes.length, 1, `the plugin mounted ${state.routes.length} routes on a real Cordis app`)
+  const route = state.routes[0]
+  assert.equal(route.path, '/llm-api-call-tuning', 'the mounted route path drifted')
+  const reply = await callRealCordisRoute(route)
+  assert.equal(reply.status, 200, `the scoped admission did not reach the endpoint: HTTP ${reply.status} ${JSON.stringify(reply.body)}`)
+  const json = JSON.parse(reply.body)
+  assert.equal(json.type, 'server-response', 'the admission answer is not a server-response envelope')
+  assert.deepEqual(json.result, { ok: true, value: { pending: null } }, `the scoped admission reply drifted: ${reply.body}`)
+})
+
+await check('the manual-retry route stays active on a real Cordis Host without connection.authentication (rc.5-tag fallback)', async () => {
+  const { app, state } = await realCordisHost({ withAuthentication: false })
+  let authentication
+  try { authentication = app.get('connection.authentication') } catch { authentication = undefined }
+  assert.equal(authentication, undefined, 'the fallback Host unexpectedly provides connection.authentication')
+  assert.equal(state.routes.length, 1, `the plugin mounted ${state.routes.length} routes on a Host without the credential registry`)
+  const reply = await callRealCordisRoute(state.routes[0])
+  assert.equal(reply.status, 200, `the direct-admit fallback answered HTTP ${reply.status} ${JSON.stringify(reply.body)}`)
+  assert.equal(JSON.parse(reply.body).type, 'server-response', 'the fallback answer is not a server-response envelope')
+})
 
 /* ══ summary ═══════════════════════════════════════════════════════════════ */
 

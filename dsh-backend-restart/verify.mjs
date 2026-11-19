@@ -1,22 +1,29 @@
 /**
  * Self-check for this bundle: manifest metadata, the Host half's mounted route
- * and its Connection-shaped wire contract, the refusal rules, the supervisor's
- * argument and probe behavior, and the spawn-failure classification.
+ * and its Connection-shaped wire contract, the refusal rules, the scoped
+ * admission the post-rc.5 Host requires, the supervisor's argument and probe
+ * behavior, and the spawn-failure classification.
  *
  * It is hermetic: it never calls `restart`, never reaches the network outside
  * loopback, and the only successor it spawns is a path that cannot exist. The
- * full replacement cycle is a browser-and-instance test, not this file.
+ * scoped-admission checks boot the checkout's own vendored Cordis 4.1.0, so
+ * `DSH_HARNESS_CHECKOUT` is a hard prerequisite (the suite fails loudly without
+ * it). The full replacement cycle is a browser-and-instance test, not this file.
  *
- * Run: `node dsh-backend-restart/verify.mjs`
+ * Run: `DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-backend-restart/verify.mjs`
  */
 
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apply, currentOrigin, launchCommand, registerChannel, restartBlocker } from './index.js'
 import { originEndpoint, parseArguments, probePort, startSuccessor, waitForSlot } from './restart-helper.js'
+
+const HARNESS = process.env.DSH_HARNESS_CHECKOUT ?? ''
+const CORDIS_VERSION = '4.1.0'
 
 let checks = 0
 
@@ -184,6 +191,126 @@ async function post(ctx, endpoint, rpcId = `${endpoint}-rpc`, payload = {}) {
   return exchange
 }
 
+/**
+ * Load the checkout's vendored Cordis, loudly refusing to run without it.
+ *
+ * The scoped-admission regression lives in Cordis 4.1.0's traceable service
+ * association, which no hand-built context double models. This suite therefore
+ * boots the real `vendor/cordis` build from `$DSH_HARNESS_CHECKOUT`.
+ * @returns {{ Context: Function, Service: Function }} the vendored Cordis exports this check needs.
+ */
+function loadVendoredCordis() {
+  assert.ok(
+    HARNESS !== '',
+    'DSH_HARNESS_CHECKOUT is unset: export it to a DSH source checkout — the real-Cordis scoped-admission check requires the checkout\'s vendor/cordis 4.1.0',
+  )
+  const cordisDir = join(HARNESS, 'vendor', 'cordis')
+  assert.ok(
+    existsSync(join(cordisDir, 'lib', 'index.js')),
+    `${cordisDir}/lib/index.js is missing: point DSH_HARNESS_CHECKOUT at a built DSH checkout`,
+  )
+  const require = createRequire(join(HARNESS, 'package.json'))
+  const cordis = require(join(cordisDir, 'lib', 'index.js'))
+  assert.equal(typeof cordis.Context, 'function', 'the checkout does not export a vendored Cordis Context')
+  assert.equal(typeof cordis.Service, 'function', 'the checkout does not export a vendored Cordis Service')
+  const { version } = JSON.parse(readFileSync(join(cordisDir, 'package.json'), 'utf8'))
+  assert.equal(
+    version,
+    CORDIS_VERSION,
+    `the vendored Cordis moved off ${CORDIS_VERSION} (found ${String(version)}): re-validate the scope regression check, then update this pin`,
+  )
+  return cordis
+}
+
+/** Let Cordis activate the applied plugin and its injected children before asserting. */
+const settle = () => new Promise(resolve => { setTimeout(resolve, 25) })
+
+/**
+ * Boot a real Cordis app shaped like one of the two Host generations.
+ *
+ * `withAuthentication: true` is post-rc.5 master: `connection` is registered on
+ * a child scope that injected `connection.authentication`, and `admit()` reads
+ * that registry through `this.authentication` exactly like `HostConnectionService`
+ * (`packages/client/connection/src/rpc-host.ts:80,120`). `false` is the released
+ * rc.5-tag host: `connection` exists, the credential registry does not, and
+ * `admit()` needs no inject.
+ * @param {{ withAuthentication: boolean }} shape - which Host generation to model.
+ * @returns {{ app: object, routes: object[], admissions: { path: 'scoped' | 'direct', request: object }[] }} the app, its mounted routes, and admission records.
+ */
+function makeRealHost({ withAuthentication }) {
+  const { Context, Service } = loadVendoredCordis()
+  const routes = []
+  const admissions = []
+  const app = new Context()
+
+  class HostWebServer extends Service {
+    constructor(ctx) { super(ctx, 'webServer') }
+    getOrigin() { return 'http://127.0.0.1:3099' }
+    register(route) {
+      routes.push(route)
+      return () => {
+        const at = routes.indexOf(route)
+        if (at !== -1) routes.splice(at, 1)
+      }
+    }
+  }
+
+  if (withAuthentication) {
+    class HostAuthentication extends Service {
+      constructor(ctx) { super(ctx, 'connection.authentication') }
+      authenticate(request) {
+        admissions.push({ path: 'scoped', request })
+        return { peer: { id: 'browser-peer' } }
+      }
+    }
+    class HostConnection extends Service {
+      constructor(ctx) {
+        super(ctx, 'connection')
+        this.authentication = ctx['connection.authentication']
+      }
+      admit(request) { return this.authentication.authenticate(request) }
+    }
+    app.plugin({
+      name: 'fake-post-rc5-host',
+      apply(ctx) {
+        new HostWebServer(ctx)
+        new HostAuthentication(ctx)
+        ctx.inject(['connection.authentication'], connectionCtx => { new HostConnection(connectionCtx) })
+      },
+    })
+  } else {
+    class HostConnection extends Service {
+      constructor(ctx) { super(ctx, 'connection') }
+      admit(request) {
+        admissions.push({ path: 'direct', request })
+        return { peer: { id: 'browser-peer' } }
+      }
+    }
+    app.plugin({
+      name: 'fake-rc5-tag-host',
+      apply(ctx) {
+        new HostWebServer(ctx)
+        new HostConnection(ctx)
+      },
+    })
+  }
+
+  return { app, routes, admissions }
+}
+
+/**
+ * Apply the plugin under test to one real Cordis app, as the Host loader would:
+ * its own fiber, injecting only the services its manifest lists.
+ * @param {object} app - real Cordis `Context` modelled by {@link makeRealHost}.
+ */
+function applyToRealHost(app) {
+  app.plugin({
+    name: 'backend-restart-under-test',
+    inject: ['connection', 'webServer'],
+    apply: ctx => { apply(ctx) },
+  })
+}
+
 const packageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
 const patch = readFileSync(new URL('./cordis.patch.yml', import.meta.url), 'utf8')
 
@@ -202,6 +329,11 @@ await check('the manifest names the bundle, its patch, and every runtime file', 
     if (entry.includes('*')) continue
     assert.ok(existsSync(new URL(`./${entry}`, import.meta.url)), `${entry} is listed but missing`)
   }
+})
+
+await check('the manifest pins the rc.5 release version and the DSH engine range', () => {
+  assert.equal(packageJson.version, '0.2.2-rc.5', `version drifted to ${String(packageJson.version)}`)
+  assert.equal(packageJson.engines?.dsh, '^0.2.2-rc.5', `engines.dsh drifted to ${String(packageJson.engines?.dsh)}`)
 })
 
 await check('the bundle patch inserts this plugin exactly once', () => {
@@ -258,6 +390,73 @@ await check('the channel mounts one authenticated prefix route and disposes it',
 
   ctx.effects.forEach(entry => { if (typeof entry.disposer === 'function') entry.disposer() })
   assert.deepEqual(ctx.routes, [])
+})
+
+await check('a real Cordis 4.1.0 scope reproduces the admission regression and the plugin\'s child scope repairs it', async () => {
+  const host = makeRealHost({ withAuthentication: true })
+  await settle()
+
+  // (a) The regression shape: a consumer injecting only `connection` cannot
+  // reach the credential registry on the calling context, so its admit() call
+  // throws the exact error the scoped fix exists for.
+  let refusal
+  host.app.plugin({
+    name: 'consumer-without-credential-inject',
+    inject: ['connection'],
+    apply(ctx) {
+      try {
+        ctx.connection.admit({ headers: {}, method: 'POST', url: '/backend-restart/status' })
+      } catch (error) {
+        refusal = error
+      }
+    },
+  })
+  await settle()
+  assert.ok(refusal instanceof Error, 'a consumer injecting only `connection` was expected to fail its admit() call')
+  assert.match(
+    String(refusal.message),
+    /cannot get property "connection\.authentication" without inject/,
+    `the regression error shape drifted: ${String(refusal?.message)}`,
+  )
+
+  // (b) The shipped child scope repairs it: the mounted route admits through a
+  // context that injected `connection.authentication`.
+  applyToRealHost(host.app)
+  await settle()
+  assert.equal(host.routes.length, 1, 'the plugin mounted no route on the real post-rc.5 Host')
+  assert.deepEqual(host.admissions, [], 'the fixture admitted before any request arrived')
+  const admitted = await send({ routes: host.routes }, {
+    url: '/backend-restart/status',
+    body: JSON.stringify(clientRequest('scope-rpc', 'status')),
+  })
+  assert.equal(admitted.res.status, 200, `the scoped repair did not admit: ${String(admitted.res.body)}`)
+  assert.deepEqual(host.admissions, [{
+    path: 'scoped',
+    request: { headers: { 'content-type': 'application/json' }, method: 'POST', url: '/backend-restart/status' },
+  }])
+})
+
+await check('the plugin stays active on an rc.5-tag-shaped Host without connection.authentication', async () => {
+  const host = makeRealHost({ withAuthentication: false })
+  await settle()
+  assert.equal(
+    'connection.authentication' in host.app.reflect.props,
+    false,
+    'the rc.5-shaped fixture unexpectedly provides the credential registry',
+  )
+
+  applyToRealHost(host.app)
+  await settle()
+  assert.equal(host.routes.length, 1, 'the plugin did not mount its route on a Host without connection.authentication')
+  const admitted = await send({ routes: host.routes }, {
+    url: '/backend-restart/status',
+    body: JSON.stringify(clientRequest('fallback-rpc', 'status')),
+  })
+  assert.equal(admitted.res.status, 200, `the direct-admit fallback did not answer: ${String(admitted.res.body)}`)
+  assert.deepEqual(host.admissions, [{
+    path: 'direct',
+    request: { headers: { 'content-type': 'application/json' }, method: 'POST', url: '/backend-restart/status' },
+  }])
 })
 
 await check('the client-request envelope round-trips status and refuses an unknown endpoint', async () => {

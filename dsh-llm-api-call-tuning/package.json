@@ -32,7 +32,8 @@
     "README.md",
     "README.zh.md",
     "CONTRACT.md",
-    "LICENSE"
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
   ],
   "scripts": {
     "verify": "node verify.mjs"
