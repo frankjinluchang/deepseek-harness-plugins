@@ -68,7 +68,7 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | Locale namespace | `llm-api-call-tuning` |
 | Host `name` export | `llm-api-call-tuning` (`index.js:633`) |
 | Host module surface | `name`, `Config`, `DEFAULT_TUNE`, `TUNE_KEYS`, `TUNE_OPTIONS`, `TUNE_PROBLEMS`, `RETRY_MODES`, `RETRYABLE_CODES`, `OFFERED_RETRYABLE_CODES`, `DEFAULT_FETCH`, `FETCH_KEYS`, `FETCH_OPTIONS`, `PROVIDER_TIMEOUT_FIELDS`, `PROVIDER_TIMEOUT_KEYS`, `PROVIDER_TIMEOUT_OPTIONS`, `schemaLibrary`, `validateTune`, `apply`; **no** default export |
-| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)` |
+| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `0.2.2-rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
 | Host side effect | A process-wide undici dispatcher wrapper, installed only while at least one fetch value is a number; the previous dispatcher is restored on clear/dispose only while the wrapper is still the current dispatcher. With both values `unset` — the shipped default — nothing is installed. Separately, one **in-memory** manual-retry desk per activation (no persisted state) and one authenticated prefix route on `/llm-api-call-tuning`. |
 | Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2724`) |
 | Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2771-2779`) |
@@ -693,6 +693,10 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
+   On Cordis 4.1.0 (post-`0.2.2-rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   **calling** plugin's context, so it is invoked through a nested scope that injected
+   `connection.authentication`; on the released `0.2.2-rc.5` tag that sub-service does not exist and the
+   direct call is the fallback (the plugin stays active on either Host generation).
 2. Endpoint segment: only `state` and `decide` under the channel prefix, exactly one segment matching
    `[A-Za-z0-9_$.-]+`; anything else is `404`.
 3. Method: `POST` only; anything else is `405` with `allow: POST`.
@@ -734,7 +738,9 @@ nothing when no decision is pending.
   error row. No path throws into the Host.
 - **A headless Host is never prompted**: the route needs `connection` and `webServer`, and the
   listener's watcher gate needs a recent page poll, so the plugin still boots and degrades to the old
-  failure path.
+  failure path. The nested `connection.authentication` inject is optional in the same way: an
+  unsatisfied `ctx.inject` never fails the plugin, so the row also stays active on the released
+  `0.2.2-rc.5` tag, whose `admit()` needs no inject.
 - **Crash-closed turns are out of reach.** A turn already closed by a Host crash/restart (`interrupted`)
   or a headless run keeps today's behavior: there is no browser to prompt and no live waterfall to park.
 

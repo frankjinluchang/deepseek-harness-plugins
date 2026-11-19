@@ -104,14 +104,26 @@ export function currentOrigin(ctx) {
  * Hosts, so in its absence the channel fails closed rather than dispatching an
  * unauthenticated request.
  *
+ * Hosts with the credential-provider rework (post-rc.5 master and later) read
+ * their credential registry as the context property `connection.authentication`
+ * inside `admit()`, resolved through Cordis's traceable service association
+ * against the *calling* context. A caller that does not inject that sub-service
+ * therefore throws `cannot get property "connection.authentication" without
+ * inject`, which the Web carrier reports as a bare 400. `scoped` carries an
+ * admission callable bound to a child context that injects the sub-service, so
+ * those Hosts resolve it. Hosts that predate the sub-service never populate
+ * `scoped`, and the direct call preserves the published rc.5-tag behavior.
+ *
  * @param {import('@deepseek-ai/cordis').Context} ctx - the plugin's context (injects connection).
  * @param {import('node:http').IncomingMessage} req - request entering the channel.
+ * @param {{ value: ((request: object) => object) | undefined }} scoped - admission bound to a context that injects the credential registry, when the Host provides one.
  * @returns {401 | 403 | 503 | undefined} status refusing the request, or undefined when it is admitted.
  */
-function admissionStatus(ctx, req) {
+function admissionStatus(ctx, req, scoped) {
   const connection = ctx.connection
   if (typeof connection?.admit !== 'function') return 503
-  const admission = connection.admit({ headers: req.headers, method: req.method, url: req.url })
+  const request = { headers: req.headers, method: req.method, url: req.url }
+  const admission = scoped.value === undefined ? connection.admit(request) : scoped.value(request)
   return 'rejection' in admission ? admission.rejection : undefined
 }
 
@@ -133,16 +145,17 @@ function admissionStatus(ctx, req) {
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx - the plugin's context (injects connection + webServer).
  * @param {(endpoint: string, payload: unknown) => Promise<object>} handler - decoded endpoint handler.
+ * @param {{ value: ((request: object) => object) | undefined }} [scoped] - admission bound to the credential-registry scope, absent on older Hosts.
  * @returns {() => void} synchronous route disposer, owned by the caller's effect.
  */
-export function registerChannel(ctx, handler) {
+export function registerChannel(ctx, handler, scoped = { value: undefined }) {
   return ctx.webServer.register({
     kind: 'prefix',
     path: CHANNEL,
     handler: async (req, res) => {
       // Connection's fence owns trust and credential verification; it answers
       // before any method, body, or envelope decision, as its own adapter does.
-      const rejection = admissionStatus(ctx, req)
+      const rejection = admissionStatus(ctx, req, scoped)
       if (rejection !== undefined) {
         res.writeHead(rejection)
         res.end(rejection === 401 ? 'unauthorized'
@@ -298,6 +311,21 @@ function isRecord(value) {
  * @param {import('@deepseek-ai/cordis').Context} ctx - the plugin's context.
  */
 export function apply(ctx) {
+  /**
+   * Admission callable bound to a context that injects the credential registry.
+   * The child fiber only activates when the Host provides
+   * `connection.authentication`; on Hosts without that sub-service (the
+   * published rc.5 tag and earlier) `scoped.value` stays undefined and
+   * `admissionStatus` uses the direct `admit()` call it always used, so this
+   * plugin still activates there.
+   */
+  const scoped = { value: undefined }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['connection', 'connection.authentication'], (scope) => {
+      scoped.value = (request) => scope.connection.admit(request)
+      return () => { scoped.value = undefined }
+    })
+  }
   /** Current restart phase; a pending restart owns the process until it exits. */
   let phase = 'running'
   /** Fiber-owned exit timer, so unloading the plugin inside the grace cancels the exit. */
@@ -373,7 +401,7 @@ export function apply(ctx) {
         case 'restart': return requestRestart()
         default: return failure('unknown-endpoint', `unknown endpoint ${JSON.stringify(endpoint)}`)
       }
-    })
+    }, scoped)
     return () => { void dispose() }
   }, 'backend-restart: restart channel')
 }

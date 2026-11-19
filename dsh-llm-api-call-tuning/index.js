@@ -1465,11 +1465,17 @@ function handleRetryRequest(desk, endpoint, payload) {
  * channel-relative endpoint, JSON media type, bounded body), the
  * `client-request` envelope parse, and the `server-response` framing.
  *
+ * On Cordis 4.1.0 `admit()` re-resolves `connection.authentication` on the
+ * CALLING plugin's context, so the caller passes the admission bound to a scope
+ * that injected that sub-service; Hosts without it (the released 0.2.2-rc.5
+ * tag) keep the direct call, which needs no inject there.
+ *
  * @param {object} ctx - a context that injects `connection` and `webServer`.
  * @param {object} desk - the desk from {@link createRetryDesk}.
+ * @param {{ value: ((request: object) => object) | undefined }} [scoped] - admission bound to a context that injected `connection.authentication`; unset on Hosts without it.
  * @returns {() => void} the route disposer, owned by the caller's effect.
  */
-function registerRetryChannel(ctx, desk) {
+function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
   const webServer = ctx.webServer ?? ctx.get?.('webServer')
   const connection = ctx.connection ?? ctx.get?.('connection')
   if (webServer === undefined || typeof webServer.register !== 'function'
@@ -1486,7 +1492,13 @@ function registerRetryChannel(ctx, desk) {
       // adapter does. `admit` replaced `requestRejection` upstream: the
       // admission's rejection status is the refusal Connection would have
       // reported, and 503 means no authentication provider could decide.
-      const rejection = connection.admit({ headers: req.headers, method: req.method, url: req.url })?.rejection
+      // The scoped callable exists where the Host exposes
+      // `connection.authentication`; Cordis 4.1.0 resolves that registry on the
+      // calling context, so the direct call is only safe on older Hosts.
+      const admission = scoped.value === undefined
+        ? connection.admit({ headers: req.headers, method: req.method, url: req.url })
+        : scoped.value({ headers: req.headers, method: req.method, url: req.url })
+      const rejection = admission?.rejection
       if (rejection !== undefined) {
         res.writeHead(rejection)
         res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
@@ -1578,9 +1590,11 @@ function registerRetryChannel(ctx, desk) {
  *    installed and the Host's dispatcher is untouched.
  * 3. Offer the manual same-turn retry (see {@link createRetryDesk}): the
  *    waterfall listener is fiber-owned, and the authenticated decision route
- *    mounts only where the Host serves `connection` and `webServer`. A headless
- *    Host therefore still boots and never parks a turn for a page that cannot
- *    exist.
+ *    mounts only where the Host serves `connection` and `webServer`, calling
+ *    `connection.admit()` through a scope that injected
+ *    `connection.authentication` where that post-rc.5 sub-service exists. A
+ *    headless Host therefore still boots and never parks a turn for a page that
+ *    cannot exist.
  *
  * The page itself edits provider rows through the settings form API, and the
  * host half stores no projection state.
@@ -1655,8 +1669,24 @@ export function apply(ctx, config = {}) {
   // recent `state` poll from that same page.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection', 'webServer'], child => child.effect(() => {
+      // Bind the admission to a scope that injected the credential registry:
+      // on Cordis 4.1.0 the `admit()` property read re-resolves
+      // `connection.authentication` on the CALLING context, so a scope that
+      // injected only `connection` throws and the web server blanks the reply
+      // to an empty 400. The nested scope is registered only where the
+      // sub-service exists (post-rc.5 Hosts); the released 0.2.2-rc.5 tag
+      // predates it and its `admit()` needs no inject, so the direct call
+      // stays the fallback. An unsatisfied `ctx.inject` never fails the
+      // plugin, so this row stays active on either Host generation.
+      const scoped = { value: undefined }
+      if (typeof child.inject === 'function') {
+        child.inject(['connection', 'connection.authentication'], scope => {
+          scoped.value = (request) => scope.connection.admit(request)
+          return () => { scoped.value = undefined }
+        })
+      }
       try {
-        return registerRetryChannel(child, desk)
+        return registerRetryChannel(child, desk, scoped)
       } catch (error) {
         warn(ctx, `${name}: the manual-retry channel could not be mounted: ${errorMessage(error)}`)
         return () => {}

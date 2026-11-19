@@ -90,6 +90,16 @@ The Host exposes the Connection service and the Web carrier. The plugin mounts i
 `webServer` prefix route owned by its own fiber, so unloading the plugin removes it; each request asks
 `ctx.connection.admit({ headers, method, url })` for the trust fence before anything is parsed.
 
+On Hosts that include the credential-provider rework (post-`0.2.2-rc.5` master and later, where
+`connection.authentication` is provided), `admit()` reads its credential registry as the context
+property `connection.authentication`, resolved through Cordis's traceable service association against
+the *calling* context. A caller that injects only `connection` therefore throws
+`cannot get property "connection.authentication" without inject`, and the Web carrier answers a bare
+400. The plugin makes its admission from a child scope that injects `connection.authentication` and
+falls back to the direct `admit()` call on Hosts without that sub-service (the published `0.2.2-rc.5`
+tag and earlier). The plugin's own inject list stays `['connection', 'webServer']`, so its fiber still
+activates on either Host generation.
+
 The route is deliberately **not** registered through `ctx.connection.rpc.handle()`. The defect is in
 the Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
 `:189-210`, throw at `:207`) together with the Cordis 4.1.0 core rework: `this.ctx` inside that
