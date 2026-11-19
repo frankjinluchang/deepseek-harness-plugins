@@ -9,7 +9,7 @@ DSH resolves one model-request **retry policy** for every provider route it regi
 (`packages/llm/llm/src/retry-policy.ts` `RetryPolicySchema`): a retry mode (`normal` | `always`), a
 bounded retry count, the failure codes eligible for a retry, and a bounded exponential backoff with
 symmetric jitter. Those values are **provider-owned**: `llm-deepseek` and `llm-deepseek-account` read
-`retryPolicy` at their own settings root (`llm-deepseek/src/config.ts:110`, `llm-deepseek-account/src/config.ts:21-31`
+`retryPolicy` at their own settings root (`llm-deepseek/src/config.ts:119`, `llm-deepseek-account/src/config.ts:21-31`
 spreads the shared `deepSeekConfigFields`), and `llm-pi-ai` reads
 `providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:348,353`). DSH ships
 **no** global settings namespace, CLI flag, environment variable, or GUI-core control for them, so a
@@ -122,7 +122,7 @@ resolves to.
 | `initialDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(500).volatile()` | `500` | finite and > 0, at most 2147483647; must not exceed maxDelayMs (upstream schema `retry-policy.ts:85`; load-time asserts `retry-policy.ts:133-141`; the order rule is cross-field and lives in `validateTune`) |
 | `maxDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(10000).volatile()` | `10000` | finite and > 0, at most 2147483647; must not be below initialDelayMs (upstream schema `retry-policy.ts:86`; load-time asserts `retry-policy.ts:136-141`) |
 | `jitterRatio` | `number().min(0).max(1).default(0.1).volatile()` | `0.1` | number in [0, 1] (upstream schema `retry-policy.ts:87`; load-time assert `retry-policy.ts:142-144`) |
-| `retryableCodes` | `array(union(ten consts)).min(1).default(the five upstream codes).volatile()` — the union is `OFFERED_RETRYABLE_CODES` | `'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` | non-empty array of unique codes from the ten offered codes; defaults to the five upstream codes (upstream schema `retry-policy.ts:95-96` is `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`: the const branches publish the built-in choices to forms while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array; the executor matches exact strings, `packages/llm/llm-retry/src/index.ts:212`; upstream load-time asserts `retry-policy.ts:176-184` cover non-empty, non-empty-string and uniqueness only; the membership narrowing and the uniqueness guard on this plugin's own row are cross-field and live in `validateTune`) |
+| `retryableCodes` | `array(union(ten consts)).min(1).default(the five upstream codes).volatile()` — the union is `OFFERED_RETRYABLE_CODES` | `'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` | non-empty array of unique codes from the ten offered codes; defaults to the five upstream codes (upstream schema `retry-policy.ts:95-96` is `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`: the const branches publish the built-in choices to forms while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array; the executor matches exact strings, `packages/llm/llm-retry/src/index.ts:213`; upstream load-time asserts `retry-policy.ts:176-184` cover non-empty, non-empty-string and uniqueness only; the membership narrowing and the uniqueness guard on this plugin's own row are cross-field and live in `validateTune`) |
 | `headersTimeoutMs` | `number().step(1).min(0).max(2147483647).volatile()` — deliberately **no** `.default()` | `unset` | `unset` (absent materializes as `undefined`; `null` in `DEFAULT_FETCH`), or integer `0..2147483647`; `0` disables the timer (Host schema; `.step(1)` refuses fractions, `.min(0)` allows disabled, `.max` is the timer cap) |
 | `bodyTimeoutMs` | `number().step(1).min(0).max(2147483647).volatile()` — deliberately **no** `.default()` | `unset` | `unset` (absent materializes as `undefined`; `null` in `DEFAULT_FETCH`), or integer `0..2147483647`; `0` disables the timer (same Host schema bounds) |
 
@@ -172,7 +172,7 @@ refusal, and the page's own pre-check uses the same `> 0` rule.
   (`retry-policy.ts:95-96`), so it publishes the built-in choices as constants, admits any non-empty
   string, and rejects an empty array; the resolver's load-time asserts still reject empty strings and
   duplicates (`retry-policy.ts:176-184`) and the executor compares the stored strings with
-  `includes` (`packages/llm/llm-retry/src/index.ts:212`). The five-code list is **this plugin's own
+  `includes` (`packages/llm/llm-retry/src/index.ts:213`). The five-code list is **this plugin's own
   default**, not an upstream limit. This page offers the ten `OFFERED_RETRYABLE_CODES`; a hand-written
   provider `retryPolicy` naming another string is shown as the offered subset (unknown entries are dropped
   from the draft; an all-unknown list falls back to the five defaults), and the code list is only
@@ -312,8 +312,8 @@ address:
 | `deepseek-account` | `llm-deepseek-account` | `[]` | `['retryPolicy']` |
 | any `llm-pi-ai` route (e.g. `openrouter`) | `llm-pi-ai` | `['providers', <id>]` | `['providers', <id>, 'retryPolicy']` |
 
-`settingsNs` is whatever the adapter declares (`ctx.fiber.entry?.options.id ?? name`, e.g.
-`llm-pi-ai/src/index.ts:139` for the path and `llm-deepseek/src/index.ts` for the namespace), so a
+`settingsNs` is whatever the adapter declares (`ctx.fiber.entry?.options.id ?? NS`, e.g.
+`llm-pi-ai/src/index.ts:178` for the path and `llm-deepseek/src/index.ts` for the namespace), so a
 profile that renames the row still works; the page never hardcodes a provider namespace. Only rows that
 are **active** (present in `listProviders()`), declare a non-empty `settingsNs`, and hold a live shared
 form are addressable: they are the only routes the picker offers and the only ones a deviating list can
@@ -553,13 +553,13 @@ retry ops only.
 
 `ConfigFormController.mutate()` converts **every** failed `settings/mutate` reply into `false`
 (`packages/client/ui-settings/src/client/config-form.ts:135-137`): the gateway client returns
-`{ ok: false, error }` envelopes for Host refusals (`packages/api/gateway/src/client/index.ts:461-472`),
+`{ ok: false, error }` envelopes for Host refusals (`packages/api/gateway/src/client/index.ts:462-473`),
 the controller performs its own recovery read and resolves `false`. The refusal reason is therefore
 **not observable** through the page's write API.
 
 Consequently **every Host refusal — including one caused by a home patch or `--patch` overlay owning
 the row (`packages/api/settings-controller/src/index.ts:257-267`; marker
-`packages/boot/config-editor/src/index.ts:139`) — shows the generic refusal copy (`error.refused`)**,
+`packages/boot/config-editor/src/index.ts:138`) — shows the generic refusal copy (`error.refused`)**,
 and the fields re-seed from the Host's recovery read. The page does **not** claim to distinguish a
 managed row through this path.
 
@@ -567,7 +567,7 @@ managed row through this path.
 carries code `settings/rejected` or the config editor's override marker. That branch is **defensive
 only and unreachable through `ConfigForm`**: the controller never rejects for a Host refusal; the only
 realistic rejection is a local "no active Connection" assembly fault
-(`packages/api/gateway/src/client/index.ts:456`), which is a transport failure, not a managed row.
+(`packages/api/gateway/src/client/index.ts:457`), which is a transport failure, not a managed row.
 The branch is retained so a direct `RemoteError` caller/harness gets the right copy, and `verify.mjs`
 exercises it as a unit test of the classification path, explicitly marked defensive.
 
@@ -578,12 +578,12 @@ exercises it as a unit test of the classification path, explicitly marked defens
   profile's `cordis.patch.yml` (the profile's own patch, next to its `package.json`). The plugin ships
   no storage of its own.
 - Retry-policy changes are expected to take effect on the **next model request**, with **no backend
-  restart**: every consumer captures a route's policy at **registration** (`packages/llm/llm/src/index.ts:435-470`,
+  restart**: every consumer captures a route's policy at **registration** (`packages/llm/llm/src/index.ts:419-441`,
   `prepareRoutes`), and each provider re-registers its routes when the loader reports a changed
-  volatile value. `llm-deepseek`/`llm-deepseek-account` do that in `llm-deepseek/src/host.ts:82-90`;
+  volatile value. `llm-deepseek`/`llm-deepseek-account` do that in `llm-deepseek/src/host.ts:84-93`;
   `llm-pi-ai` does it by including `retryPolicy` in its `registrationFacts()` and re-registering on
-  `loader/volatile-update` (`llm-pi-ai/src/index.ts:108-120,289-319`). That event is emitted after a
-  volatile config commit (`vendor/loader/src/config/entry.ts:181-195`). `verify.mjs` pins the write
+  `loader/volatile-update` (`llm-pi-ai/src/index.ts:126-137,354-360`). That event is emitted after a
+  volatile config commit (`vendor/loader/src/config/entry.ts:202-210`). `verify.mjs` pins the write
   path and the page contract, not a live save; the live latency is a deployment property.
 - **A request already in flight keeps the policy it started with.** There is no mid-request update.
 - **Route-card timeout changes persist in the provider's namespace** and are picked up with the next
@@ -769,7 +769,7 @@ nothing when no decision is pending.
   decision deadline are the only bounds; `maxRetries` and `retryableCodes` are not consulted and no
   `llm/retry` event is logged, so this path is not part of the automatic retry accounting.
 - **Per route, not per model, and there is no per-model seam.** DSH captures one retry policy per
-  **provider route** at adapter registration (`packages/llm/llm/src/index.ts:465-471`, `packages/llm/llm/src/retry-policy.ts:79-80`), and
+  **provider route** at adapter registration (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:79-80`), and
   the agent/request-error payload carries the provider but no model
   (`packages/core/agent/src/runtime-types.ts:390`). A per-model override would be stored and rendered
   but never applied, so the page deliberately does not offer one and does not relabel routes as models.
@@ -785,7 +785,7 @@ nothing when no decision is pending.
 - **The provider directory is read once, when the section mounts.** `readProviders()` runs in one
   mount effect (`client.js:2099-2108`) and the page does **not** subscribe to
   `llm/adapters-updated`, `settings/document-updated`, or `connection/reset` the way the Models page
-  does (`packages/client/ui-settings-models/src/client/index.ts:122-128`). Provider **form** snapshots
+  does (`packages/client/ui-settings-models/src/client/index.ts:129-136`). Provider **form** snapshots
   are subscribed, so the deviating list and the picker still recompute when a provider form changes;
   the directory itself is only re-read when the section remounts. Navigating away and back re-reads; a
   provider added or removed while the page stays open needs a page reload.
@@ -794,7 +794,7 @@ nothing when no decision is pending.
   guess namespaces.
 - **The offered list is a page-level subset, and the five-code default is this plugin's own.** Upstream's
   schema is `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)` (`retry-policy.ts:95-96`) and the executor matches exact
-  string codes (`packages/llm/llm-retry/src/index.ts:212`), so upstream is not limited to five and does
+  string codes (`packages/llm/llm-retry/src/index.ts:213`), so upstream is not limited to five and does
   not check membership. The page offers ten codes and defaults to the five upstream ones; a hand-stored
   code outside the ten is not a Host error, is shown by normalizing the draft to the offered subset, and
   is only dropped from the user layer when the code list is actually rewritten (a route save writes only
@@ -808,9 +808,9 @@ nothing when no decision is pending.
   that preset.
 - **`CONTEXT_WINDOW_EXCEEDED` and `IMAGE_OFFLOAD_REQUIRED` are deliberately not offered.** In `normal`
   mode a listed code is retried by the retry executor **before** it delegates to `next()`
-  (`packages/llm/llm-retry/src/index.ts:212`), so retrying those failures would never reach the handlers
+  (`packages/llm/llm-retry/src/index.ts:213`), so retrying those failures would never reach the handlers
   that actually fix them — `compaction-basic`
-  (`packages/compaction/compaction-basic/src/index.ts:213,217`) and `compaction-image-offload`
+  (`packages/compaction/compaction-basic/src/index.ts:228,232`) and `compaction-image-offload`
   (`packages/compaction/compaction-image-offload/src/index.ts:27,28`). Adding them would burn retry
   attempts instead of compacting or offloading the content. Do not add them.
 - **Duplicate codes are not a `Config` error.** Only `validateTune()` refuses them; a direct Host write
@@ -884,7 +884,7 @@ The restructure adds **no** new nav row: the whole merged page is this one `sett
 
 A slot component receives more than the injected face. `TuningSection` gets the renderer **kit**
 (standard hooks and the framework `t` seat), the injected face `{ form, t, getForm, readProviders }`,
-and the owner `close` prop (`packages/client/ui-renderer/src/client/scoped-slots.tsx:598-624`); it
+and the owner `close` prop (`packages/client/ui-settings/src/client/contract/slots.ts:151-153`); it
 destructures the four injected members and ignores `close`. The injected `t` overrides the kit's seat
 and is the same bound function as the declared `locale` seat, so the duplication is harmless. Route
 cards are a separate `RouteCard` child component rendered with `{ row, t, form, defaultsValues,
@@ -960,7 +960,7 @@ deviating list and the picker.
   route is never listed in the first place.
 - `ConfigForms.get()` never throws for an unserved namespace; it returns a controller whose snapshot
   reports `unavailable`, which a card renders as its own note
-  (`ui-settings/src/client/config-form.ts:270-282`).
+  (`ui-settings/src/client/config-form.ts:187-192`).
 - The page's own card renders `status.loading`, `status.unavailable` (the deployment does not serve
   `llm-api-call-tuning`), or `status.readOnly` instead of pretending to write.
 

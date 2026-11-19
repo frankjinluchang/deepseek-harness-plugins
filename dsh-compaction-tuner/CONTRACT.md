@@ -91,7 +91,7 @@ so a table with no filled override is submitted as `unset`.
 
 `.volatile()` is what makes a save commit into the running fiber without a remount, and what makes
 the loader emit `loader/volatile-update` to the owning fiber
-(`loader/volatile-update` `vendor/loader/src/index.ts:29-34`, `loader/volatile-update` `vendor/loader/src/config/entry.ts:188-195`). That covers **this
+(`loader/volatile-update` `vendor/loader/src/index.ts:29-34`, `loader/volatile-update` `vendor/loader/src/config/entry.ts:202-210`). That covers **this
 tuner's own namespace**; it does not by itself guarantee that the preset rows follow — see *Live save
 behaviour*. The volatile-array field rides the same path: `equalExceptVolatile` short-circuits on
 the volatile flag before any type check (`schema?.meta?.volatile` `vendor/loader/src/config/diff.ts:18`), and
@@ -154,9 +154,9 @@ The tuner then projects the same values into the preset rows the resolved editor
 `entry.options.name === '@deepseek-ai/dsh-agent-preset'`. "Push" means a whole-config replacement:
 
 - A patch **replaces a row's entire `config`** — the patch loop copies each override key onto the row,
-  so a `config` override is not merged (`overrides` `vendor/include/src/patch.ts:63-105`).
+  so a `config` override is not merged (`overrides` `vendor/include/src/patch.ts:137-173`).
 - Preset **children are not addressable**: the include recursion only indexes rows where
-  `entry.group && Array.isArray(entry.config)` (`vendor/include/src/patch.ts:55`), so a nested
+  `options.group && Array.isArray(options.config)` (`vendor/include/src/patch.ts:111-121`), so a nested
   `compaction-basic` row is never a patch target.
 - `withTune()` therefore returns a deep clone of the preset's config in which the existing
   `compaction-basic` child's config is replaced by `{...existing, ...projectedTune(values)}`, with both
@@ -345,7 +345,7 @@ regardless (see *Live save behaviour*).
 - `loader/volatile-update`, which the loader dispatches to the **owning fiber only**, i.e. this
   plugin's own volatile commits. A save on the Settings page is what this carries.
 - `app-boot/config-reload`, the profile-reconcile completion signal (declared at
-  `packages/boot/app-boot/src/index.ts:56`, emitted by `ctx.emit` at `:421`), so a live save is followed even when
+  `packages/boot/app-boot/src/index.ts:58`, emitted by `ctx.emit` at `:424`), so a live save is followed even when
   the volatile-diff branch never reports it; the settings service consumes the same event
   (`ctx.on` `packages/settings/settings/src/index.ts:234`).
 - `loader/entry-init` for a row whose `name` is `@deepseek-ai/dsh-agent-preset`, so a preset that

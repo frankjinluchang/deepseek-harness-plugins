@@ -56,10 +56,10 @@ The preset comes from the **authoritative live projection**,
 the registry initializes from the creation header and advances on every
 `agent-preset/selected` event
 (`packages/preset/agent-preset-registry/src/session.ts:38-46`, read through
-`.../src/index.ts:89`). A session's header `agentPreset` is a **creation fact**,
+`.../src/index.ts:88`). A session's header `agentPreset` is a **creation fact**,
 as the kernel says in its own words: "The header is only a creation fact; the
 presets plugin reconstructs a session's composition from the projection"
-(`packages/bundle/headless/src/index.ts:199-221`). It is stamped at creation and
+(`packages/bundle/headless/src/index.ts:197-220`). It is stamped at creation and
 never re-stamped — not on resume, not when a blank session is re-presetted — so
 it must never decide the current preset. The plugin does not read it for
 classification at all.
@@ -79,7 +79,7 @@ keeps its full surface either way.
 Service resolution is deliberately lazy. The preset registry is its own plugin
 row whose `Service.init` is async, so at this plugin's `apply()` the handle is
 legitimately absent — `ctx.get()` is strict and only returns a service whose
-provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:225-248`). The plugin
+provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:269-278`). The plugin
 therefore resolves the services at classification time, re-runs reconciliation
 when they become available (`ctx.inject(['agentPresets'], ...)` and, because a
 profile may have no Team bundle, `ctx.inject(['agentTeams'], ...)`), and

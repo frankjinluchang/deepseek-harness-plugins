@@ -17,15 +17,15 @@
  * - The values are `.volatile()`: a settings edit commits straight into the
  *   running fiber without a remount (`vendor/loader/src/config/entry.ts`
  *   `_commitVolatile`), and the loader then emits `loader/volatile-update` to the
- *   OWNING fiber only (`entry.ts:188-195`). That event is the trigger for a
+ *   OWNING fiber only (`entry.ts:202-210`). That event is the trigger for a
  *   retune pass, so the presets follow the control while the Host is running.
  *   A volatile ARRAY field (the `modelPolicies` table) rides the same path:
  *   `equalExceptVolatile` short-circuits on `schema.meta.volatile` before any
- *   type check (`vendor/loader/src/config/diff.ts:14`), and `volatileEntries`
+ *   type check (`vendor/loader/src/config/diff.ts:18`), and `volatileEntries`
  *   finds the wrapper at its own path (`vendor/cosmokit/src/volatile.ts:62-76`).
  * - The push goes through `ctx.configEditor`: `edit(entry, change)` validates the
  *   next config on the row's own fiber runtime before it persists anything
- *   (`packages/boot/config-editor/src/index.ts:102-104,142`), so a per-field
+ *   (`packages/boot/config-editor/src/index.ts:102-104,140`), so a per-field
  *   range/step violation is refused by the row's own schema and never reaches the
  *   profile patch.
  * - The cross-field rules (`retainRatio < thresholdRatio`, `retainRatio` XOR
@@ -39,7 +39,7 @@
  * - A preset row that already carries the live values is skipped without a write
  *   (`sameTune` compare-and-skip), so an unchanged profile is not rewritten on
  *   every pass, and a row whose edit is rejected (a home patch or `--patch`
- *   overlay owning that id, `config-editor/src/index.ts:139-141`) is reported and
+ *   overlay owning that id, `config-editor/src/index.ts:137-141`) is reported and
  *   left alone while the remaining rows are still tuned.
  *
  * The module has no default export: the loader reads `name`, `inject`, `Config`,
@@ -871,7 +871,7 @@ export function withTune(config, values) {
  *    with no `compaction-basic` child at all, are skipped with no write, which
  *    is what keeps an unchanged profile untouched;
  * 3. a rejected `edit()` (for example an id owned by a home patch or a
- *    `--patch` overlay, `config-editor/src/index.ts:139-141`) is logged with the
+ *    `--patch` overlay, `config-editor/src/index.ts:137-141`) is logged with the
  *    entry id and does not stop the remaining rows.
  * @param {object} editor - the configuration editor (`ctx.configEditor`).
  * @param {object} [config] - this plugin's own possibly-wrapped row config.
@@ -985,10 +985,10 @@ function configEditorsOf(ctx) {
  *
  * - `loader/volatile-update` fires on the OWNING fiber when this row's own
  *   volatile config is committed without a remount
- *   (`vendor/loader/src/index.ts:29-34`, `entry.ts:188-195`), which is how a
+ *   (`vendor/loader/src/index.ts:29-34`, `entry.ts:202-210`), which is how a
  *   settings edit reaches the presets while the Host runs;
  * - `app-boot/config-reload` is the profile-reconcile completion signal
- *   (`packages/boot/app-boot/src/index.ts:392,411`), so a live Settings save is
+ *   (`packages/boot/app-boot/src/index.ts:424`), so a live Settings save is
  *   followed even when the volatile-diff branch never reports it;
  * - `loader/entry-init` fires as an entry is constructed (`entry.ts:60`), so a
  *   preset row that activates later is tuned too.
@@ -1105,7 +1105,7 @@ export function apply(ctx, config = {}) {
       // The observed failure: a live Settings save reported `applies: "live"`
       // and did reach the running config, yet the preset rows kept the retired
       // tune until the next boot. The loader commits volatile values into the
-      // refs it finds in `fiber.config` (`vendor/loader/src/config/entry.ts:164-186`),
+      // refs it finds in `fiber.config` (`vendor/loader/src/config/entry.ts:178-205`),
       // and that is not necessarily the object `apply` captured, so read the
       // pass's values from the fiber's own resolved config at pass time, keeping
       // the captured object as the fallback for a context without a fiber.
@@ -1165,7 +1165,7 @@ export function apply(ctx, config = {}) {
   // The settings-write path's OWN completion signal. `configEditor.edit()`
   // reconciles the profile patch through `reconcileProfilePatches`, which
   // updates the include entry and then emits this once every entry update
-  // settled (`packages/boot/app-boot/src/index.ts:392,411`; declared at `:54`,
+  // settled (`packages/boot/app-boot/src/index.ts:424`; declared at `:58`,
   // and the settings service consumes it the same way at
   // `packages/settings/settings/src/index.ts:234`). Subscribing here is what
   // makes a live save propagate even when the volatile-diff branch above never

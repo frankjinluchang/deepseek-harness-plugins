@@ -118,9 +118,9 @@ function admissionStatus(ctx, req) {
 /**
  * Mount the restart channel as an authenticated Web route.
  *
- * `ctx.connection.rpc.handle()` cannot be used here. On Cordis 4.0.0-rc.11 the
+ * `ctx.connection.rpc.handle()` cannot be used here. On Cordis 4.1.0 the
  * Connection provider resolves `webServer` through its own def-site inject list
- * (`['credentials']`), so that call is refused with "cannot get property
+ * (`['connection.authentication']`), so that call is refused with "cannot get property
  * webServer without inject" even though this plugin declares and can read
  * `webServer`; no caller-side scope reaches through the provider's fiber.
  *

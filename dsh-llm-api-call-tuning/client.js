@@ -46,7 +46,7 @@
  * value out of the provider form's snapshot and writes leaf-path operations
  * back through the same form. The entity is the PROVIDER ROUTE, never a model:
  * DSH resolves retry and timeout policy once per route, with no per-model hook
- * (`packages/llm/llm/src/index.ts:465-471`,
+ * (`packages/llm/llm/src/index.ts:432-438`,
  * `packages/llm/llm/src/retry-policy.ts:79-80`), so no per-model config
  * dict is stored or rendered.
  *
@@ -167,7 +167,7 @@ window.__ModuleLoader__.load({
      * code.
      *
      * This is also an EXACT mirror of the host's `DEFAULT_TUNE`
-     * (`index.js:389`), exposed as `plugin.CODE_RETRY_DEFAULTS` so `verify.mjs`
+     * (`index.js:396`), exposed as `plugin.CODE_RETRY_DEFAULTS` so `verify.mjs`
      * can deep-equal the two halves; the client cannot import the host module,
      * and a silent divergence would change what "Reset" and "Save" mean.
      * `retryPolicyDiffOps` uses it to decide whether an `unset` can express a
@@ -271,7 +271,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The config-editor refusal a home patch or command-line overlay produces
-     * (`packages/boot/config-editor/src/index.ts:139`); the settings RPC wraps
+     * (`packages/boot/config-editor/src/index.ts:138`); the settings RPC wraps
      * it as `settings/rejected`. Either form means the value is managed
      * outside this page, so it gets its own copy instead of "refused".
      */
@@ -1495,7 +1495,7 @@ window.__ModuleLoader__.load({
      * Resolve each editable row's config form once, when the directory loads.
      * `ConfigForms.get()` never throws for an unserved namespace: it returns a
      * controller whose snapshot reports `unavailable` itself
-     * (`ui-settings/src/client/config-form.ts:270-282`), which the row renders
+     * (`ui-settings/src/client/config-form.ts:187-192`), which the row renders
      * as its own note. No per-row catch is needed.
      * @param state - the directory state.
      * @param getForm - namespace -> shared config form.
@@ -2860,7 +2860,7 @@ window.__ModuleLoader__.load({
       name: 'dsh-llm-api-call-tuning',
       inject: ['slots', 'locale', 'configForms', 'remote', 'connection'],
       /**
-       * The client's mirror of the host's `DEFAULT_TUNE` (`index.js:389`),
+       * The client's mirror of the host's `DEFAULT_TUNE` (`index.js:396`),
        * exposed only so `verify.mjs` can deep-equal the two halves: the page
        * falls back to these values and "Reset to global" decides with them
        * whether an `unset` can express a global value. Not part of the plugin

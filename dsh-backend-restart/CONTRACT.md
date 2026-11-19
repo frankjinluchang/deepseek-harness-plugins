@@ -91,10 +91,10 @@ The Host exposes the Connection service and the Web carrier. The plugin mounts i
 `ctx.connection.admit({ headers, method, url })` for the trust fence before anything is parsed.
 
 The route is deliberately **not** registered through `ctx.connection.rpc.handle()`. The defect is in
-the Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:105-112`, `register()` at
-`:253-277`, throw at `:274`) together with the Cordis 4.0.0-rc.11 core rework: `this.ctx` inside that
+the Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
+`:189-210`, throw at `:207`) together with the Cordis 4.1.0 core rework: `this.ctx` inside that
 service method resolves as the Connection provider's def-site context, whose inject list is
-`['credentials']`, not the caller's `['connection', 'webServer']`. The accessor therefore throws
+`['connection.authentication']`, not the caller's `['connection', 'webServer']`. The accessor therefore throws
 `cannot get property "webServer" without inject` even though this plugin declares and can read
 `webServer`, and no caller-side scope (`ctx.root`, `ctx.get`, `ctx.inject(...)`) repairs it. Mounting the
 route here keeps the wire contract above on current Hosts without a composition patch; do not revert to

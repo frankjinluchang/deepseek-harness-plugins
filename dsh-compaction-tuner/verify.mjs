@@ -654,7 +654,7 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
 
 await check('the manifest declares the frozen identity, bundle patch, and web client', () => {
   assert.equal(manifest.name, 'dsh-compaction-tuner', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.2.2-rc.3', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.version, '0.2.2-rc.5', `version drifted to ${String(manifest.version)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
@@ -839,7 +839,7 @@ await check('the volatile modelPolicies array survives volatileForm (the setting
   assert.ok(form !== undefined, 'volatileForm(Config) is undefined: the settings page would disappear')
   assert.deepEqual(Object.keys(form.dict).sort(), [...TUNE_ORDER].sort(), `the settings form is missing options: ${JSON.stringify(Object.keys(form.dict))}`)
   assert.equal(form.dict.modelPolicies.type, 'array', 'modelPolicies must project into the form as an array field')
-  assert.equal(host.Config.dict.modelPolicies.meta.volatile, true, 'the modelPolicies array must be volatile: equalExceptVolatile short-circuits on that flag before any type check (vendor/loader/src/config/diff.ts:14)')
+  assert.equal(host.Config.dict.modelPolicies.meta.volatile, true, 'the modelPolicies array must be volatile: equalExceptVolatile short-circuits on that flag before any type check (vendor/loader/src/config/diff.ts:18)')
   // `settings.write()` refuses any op path that is not volatile
   // (packages/settings/settings/src/index.ts:387-389), so the same seam decides
   // whether a one-op modelPolicies write is accepted. Faithful copy of

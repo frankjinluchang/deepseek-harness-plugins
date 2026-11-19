@@ -1566,7 +1566,7 @@ window.__ModuleLoader__.load({
     /**
      * The page's `connection/reset` seat. Every established connection
      * generation emits that context event
-     * (`packages/client/connection/src/client/index.ts:28`), which is how the
+     * (`packages/client/connection/src/client/index.ts:30`), which is how the
      * in-tree pages re-pull their wire-derived caches; re-reading the catalog
      * on it is what keeps a mount-time failure from sticking. The context
      * listener exists only while a page seat is subscribed, and a context with

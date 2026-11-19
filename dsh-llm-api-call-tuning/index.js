@@ -37,7 +37,7 @@
  *   (`retry-policy.ts:92,15`);
  * - `initialDelayMs` / `maxDelayMs`: finite and positive, at most
  *   `MAX_TIMER_DELAY_MS` = `2147483647`, defaults `500` / `10000`
- *   (`retry-policy.ts:85-86,15-16,133-138`);
+ *   (`retry-policy.ts:85-86,16-17,133-138`);
  * - `jitterRatio`: `0..1`, default `0.1` (`retry-policy.ts:87,18`);
  * - `retryableCodes`: non-empty array drawn from the codes this plugin OFFERS
  *   (the five upstream codes plus five opt-in extras, see
@@ -125,7 +125,7 @@ function hostAnchors() {
  * Resolution anchors the RUNNING Host offers, ahead of the module anchors.
  *
  * `ctx.baseUrl` is the Host's own base URL: the boot path sets it to the
- * profile directory (`packages/boot/app-boot/src/index.ts:1223`), and every
+ * profile directory (`packages/boot/app-boot/src/index.ts:1290`), and every
  * plugin context inherits it. That directory is where the Host actually
  * resolves its plugins from, so `<profile>/node_modules` holds the packages a
  * real deployment uses (including `undici`), which `createRequire` reaches by
@@ -256,7 +256,7 @@ export const RETRY_MODES = Object.freeze(['normal', 'always'])
  * Upstream does NOT restrict the array to these five: its schema is
  * `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)),
  * z.string().min(1)])).min(1)` (`retry-policy.ts:95-96`) and the executor
- * matches exact code strings (`packages/llm/llm-retry/src/index.ts:212`). The
+ * matches exact code strings (`packages/llm/llm-retry/src/index.ts:213`). The
  * narrowing lives
  * only in this plugin, so it can widen what the page offers without changing
  * what an unconfigured policy resolves to.
@@ -274,10 +274,10 @@ export const RETRYABLE_CODES = Object.freeze([
  * defaults, then five opt-in extras.
  *
  * `STREAM_CLOSED` / `MALFORMED_RESPONSE` / `PI_AI_ERROR` are the llm-pi-ai
- * failure codes (`packages/llm/llm-pi-ai/src/stream.ts:67`,
- * `packages/llm/llm-pi-ai/src/stream.ts:40-41`); `HTTP_408` / `HTTP_409` are
+ * failure codes (`packages/llm/llm-pi-ai/src/stream.ts:75`,
+ * `packages/llm/llm-pi-ai/src/stream.ts:228,253`); `HTTP_408` / `HTTP_409` are
  * the status-shaped codes the DeepSeek transport produces
- * (`packages/llm/llm-deepseek/src/transport.ts:35`).
+ * (`packages/llm/llm-deepseek/src/transport.ts:47`).
  *
  * OPT-IN ONLY: every default, every fallback and every unset leaf still
  * resolves to `RETRYABLE_CODES`, so a fresh install and every existing stored
@@ -788,7 +788,7 @@ function fetchValue(source, key) {
  * plain numbers: a volatile settings edit commits new values into the running
  * fiber's config in place. The fiber's resolved config is authoritative because
  * the loader commits the new values into the refs it finds THERE
- * (`vendor/loader/src/config/entry.ts:164-186`), which is not necessarily the
+ * (`vendor/loader/src/config/entry.ts:178-205`), which is not necessarily the
  * object `apply()` captured; the captured object is the fallback for a context
  * without a fiber (the offline doubles).
  * @param {object} ctx - the plugin context.
