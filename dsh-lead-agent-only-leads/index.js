@@ -699,7 +699,7 @@ function constrain(agent, config, ctx) {
   let reachable
 
   try {
-    const available = scopedTools.schemas(agent).map(schema => schema.name)
+    const available = scopedTools.getAll(agent).map(definition => definition.name)
     reachable = available
     // The class-`guard` rows (the Team tools and the delegation tool) are
     // ordinary inherited tools in the current Host, so a restriction hides them

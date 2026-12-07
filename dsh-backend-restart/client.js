@@ -508,12 +508,12 @@ window.__ModuleLoader__.load({
         // A composition without the shared Host transport cannot reach this
         // backend: contribute nothing instead of a dead action.
         if (ctx.get('connection') === undefined) return;
-        // The row closes the General column: after every feature preference
-        // and immediately above the version row (`current-version`, order 100).
-        ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-          name: 'settings.general.item',
+        // The row sits in the Updates group, immediately above the version row
+        // (`current-version` is `settings.general.group.updates.item` order 101).
+        ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
+          name: 'settings.general.group.updates.item',
           id: 'backend-restart',
-          order: 99,
+          order: 100.5,
           locale: NS,
           inject: () => ({ callHost }),
         }, RestartAction));

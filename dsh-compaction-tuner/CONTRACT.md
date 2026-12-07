@@ -53,8 +53,8 @@ The *Code default* column is the upstream `compaction-basic` resolution fallback
 (`packages/compaction/compaction-basic/src/config.ts:20,23,75-76,102-103,105-108,244-245`); the
 *Range (enforced by)* column is the load-time assert. **Precisely:** upstream's own `Config` declares
 **no `.max()`** and leaves the two ratio nodes bare `z.number()`
-(`packages/compaction/compaction-basic/src/index.ts:87,89,123,125`), so the `(0, 1]` ratio bound lives
-ONLY in `assertRatio`; the token/count nodes do carry `.min(0)`/`.min(1)` (`index.ts:88,90,93-95`).
+(`packages/compaction/compaction-basic/src/index.ts:105,107,141,143`), so the `(0, 1]` ratio bound lives
+ONLY in `assertRatio`; the token/count nodes do carry `.min(0)`/`.min(1)` (`index.ts:106,108,111-113`).
 **Nothing is seeded.** `cordis.patch.yml` inserts the row with no `config`, so the *Code default* column
 is also the value a fresh install runs, and a preset that omits the keys is already in tune.
 
@@ -124,7 +124,7 @@ than repeating a seed; `verify.mjs` checks the note against that rule.
 The eleven values live in the **tuner row's `config`** — `compaction-tuner` — in the active profile's
 `cordis.patch.yml`. The bundle mount patch seeds nothing, so a fresh install stores no values and the
 tuner runs the upstream code defaults; the first save writes the edited values into the profile's own
-patch file, which is `PROFILE_PATCH_FILENAME = 'cordis.patch.yml'` (`packages/boot/app-boot/src/profile.ts:42`).
+patch file, which is `PROFILE_PATCH_FILENAME = 'cordis.patch.yml'` (`packages/boot/app-boot/src/profile.ts:43`).
 A profile that installed an earlier revision still stores the legacy seed `0.5 / 0.15 / 2` in its own
 patch file, and there is **no automatic migration** (see *Install behaviour change* and *Reset to system
 defaults*).
@@ -165,7 +165,7 @@ The tuner then projects the same values into the preset rows the resolved editor
   removes. Every other child row, every other key of the compaction child, and every
   `{__jsExpr: "..."}` expression map is preserved verbatim; `deepClone()` passes any value with a
   non-plain prototype through untouched. On write, the editor turns single-key `{__jsExpr}` maps back
-  into `!!js` tags (`visit(document` `packages/boot/config-editor/src/index.ts:127-133`).
+  into `!!js` tags (`visit(document` `packages/boot/config-editor/src/index.ts:262-268`).
 - `projectedTune(values)` is the exact key set written: the live/default value of each owned key, the
   retention pair resolved to exactly one form, and `maxTokens` resolved as
   `liveMaxTokens ?? liveHeadroomTokens` — upstream's derivation order (`config.maxTokens ?? headroomTokens` `config.ts:76`) applied to the
@@ -182,8 +182,8 @@ The tuner then projects the same values into the preset rows the resolved editor
   because it skips such a row first.
 
 `configEditor.edit()` re-validates the next config on the row's own fiber runtime before it writes
-anything — `resolveConfig` at `packages/boot/config-editor/src/index.ts:102-103`, atomic write at
-`:140` — so a per-field range/step violation never reaches the profile patch.
+anything — `resolveConfig` at `packages/boot/config-editor/src/index.ts:190-191`, atomic write at
+`:277` — so a per-field range/step violation never reaches the profile patch.
 
 ### Install behaviour change (the ten projected keys)
 
@@ -287,7 +287,7 @@ apart from "already in tune".
    (counted in `skipped`, no write, no warning). The tuner pushes into an existing child and never
    inserts rows into a preset.
 4. **Isolation.** A rejected `edit()` — for example an id owned by a home patch or a `--patch` overlay
-   (`effective` `packages/boot/config-editor/src/index.ts:137-139`) — is caught, logged as a warning naming the
+   (`effective` `packages/boot/config-editor/src/index.ts:273-275`) — is caught, logged as a warning naming the
    entry id, and does **not** stop the remaining rows.
 5. **Match by plugin name, never by preset id.** No shipped preset id is hardcoded, so any preset row
    in the profile is tuned, including presets a later bundle adds.
@@ -376,9 +376,9 @@ Module artifact: one `window.__ModuleLoader__.load({ id: 'dsh-compaction-tuner',
 closure (`__ModuleLoader__.load` `client.js:54`). The factory requests exactly one module-table entry, `react`
 (`React` `client.js:57`), and returns `{ name, inject, apply }` with
 `inject = ['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1448`).
-`remote` is the client Remote parent service; the plugin resolves the nested session catalog through
-`ctx.get('remote.session')` rather than `ctx.get('remote').session`, which cordis rejects with
-`cannot get property "remote.session" without inject`.
+`remote` is the client Remote parent service; the plugin resolves the nested models catalog through
+`ctx.get('remote.models')` rather than `ctx.get('remote').models`, which cordis rejects with
+`cannot get property "remote.models" without inject`.
 
 `apply(ctx)`:
 
@@ -389,8 +389,8 @@ closure (`__ModuleLoader__.load` `client.js:54`). The factory requests exactly o
    `ctx.get('connection')` on every call and rejects when the service or `connection.rpc.call` is
    absent, so a composition without the connection service still registers the page.
 4. Wraps the model-catalog read lazily (`readCatalog`, `client.js:1476`): it reads
-   `ctx.get('remote.session')` and resolves a refusal envelope when `session.modelCatalog` is absent,
-   so a composition without the Remote session service still registers the page and renders the
+   `ctx.get('remote.models')` and resolves a refusal envelope when `models.catalog` is absent,
+   so a composition without the Remote models service still registers the page and renders the
    "catalog not available" note.
 5. Registers the section with a `label` function (required; an omitted label renders an empty nav row),
    `locale: 'compaction-tuner'`, and an inject face exposing `{ form, t, callBackend, readCatalog }`
@@ -525,7 +525,7 @@ copy with the action disabled. The manifest declares the connection client in `d
   replaces it. There is deliberately no "clear every preset's table" expression. The page checks the
   picker's box values (including each entry's resolved cap), and `tuneProblem()` re-checks it Host-side before any
   write, mirroring `resolveConfig()`'s per-entry cap resolution (`policy.maxTokens` `config.ts:83-90`), so an accepted
-  table cannot abort compaction-basic load at the next boot (`constructor` `index.ts:145-149`) — a property that no
+  table cannot abort compaction-basic load at the next boot (`constructor` `index.ts:163-167`) — a property that no
   longer depends on `projectedTune()` happening to emit a top-level `maxTokens`.
 - **The integer range is narrower than upstream's.** Every integer field, and the DERIVED `maxTokens`
   value, is checked with `Number.isSafeInteger` Host-side and page-side, so `9007199254740993` and `1e21`
@@ -542,7 +542,7 @@ copy with the action disabled. The manifest declares the connection client in `d
   `@deepseek-ai/dsh-compaction-tool-result-pruner` (`thresholdChars`, `headChars`, `tailChars`, defaults
   `8192` / `4096` / `1024`, with `headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`)
   is a different plugin with its own `Config`; shipped presets already set those values
-  (`tailChars` `standard.patch.yml:85-88`), and it is a second row family. This contract never matches, reads or
+  (`tailChars` `standard.patch.yml:82-85`), and it is a second row family. This contract never matches, reads or
   writes a pruner row — `withTune()` targets only the `compaction-basic` child
   (`COMPACTION_ROW_ID` / `COMPACTION_PLUGIN`). Making it tunable is a separate change with its own
   contract, not an omission here.

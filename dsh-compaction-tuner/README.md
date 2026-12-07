@@ -17,8 +17,8 @@ Every option is documented and rendered with **both** facts the request asks for
   *Use* table below; and
 - its **allowed range** — the load-time asserts it runs (`validatePolicy` `config.ts:277-304`, `assertRatio` `config.ts:358-361`),
   which its own schema does NOT carry: that `Config` declares **no `.max()`** and leaves the two ratio
-  nodes bare `z.number()` (`packages/compaction/compaction-basic/src/index.ts:87,89,123,125`); only the
-  token/count nodes carry `.min(0)`/`.min(1)` (`index.ts:88,90,93-95`). So the `(0, 1]` ratio bound
+  nodes bare `z.number()` (`packages/compaction/compaction-basic/src/index.ts:105,107,141,143`); only the
+  token/count nodes carry `.min(0)`/`.min(1)` (`index.ts:106,108,111-113`). So the `(0, 1]` ratio bound
   lives solely in `assertRatio`, and the tuner's schema carries its own bounds and its checks mirror
   the asserts.
 
@@ -118,7 +118,7 @@ stored tune starts at these defaults and the page shows them until a value is ed
 
 `modelPolicies` is the one structured option, and the page edits it without any JSON: the **provider**
 and **model** selects are populated from the deployment's own model catalog (read through the nested
-`ctx.get('remote.session')` namespace, `session.modelCatalog()` — no provider or model id is hardcoded), **Add
+`ctx.get('remote.models')` namespace, `models.catalog()` — no provider or model id is hardcoded), **Add
 override** appends the selected pair, and each override card carries one labelled box for each of the
 nine policy keys —
 
@@ -252,10 +252,10 @@ deliberate change: the request was to use the system defaults rather than an ins
 They were never carried over from a shipped preset patch. An earlier revision of this file claimed
 `packages/bundle/web-app/presets/standard.patch.yml` committed those numbers; that was false. The
 standard preset declares its `compaction-basic` child with **no** config of its own
-(`compaction-basic` `standard.patch.yml:79-80`), and a grep of every `*.yml`/`*.yaml` in the checkout finds no preset or
+(`compaction-basic` `standard.patch.yml:76-77`), and a grep of every `*.yml`/`*.yaml` in the checkout finds no preset or
 bundle row that sets any **compaction-basic** option — only snapshot fixtures under `snapshots/` set
 them. (The sibling pruner's `thresholdChars` / `headChars` / `tailChars` **are** set by shipped
-presets, e.g. `tailChars` `standard.patch.yml:85-88`; this tuner does not touch that plugin.)
+presets, e.g. `tailChars` `standard.patch.yml:82-85`; this tuner does not touch that plugin.)
 
 The consequence is a real behaviour statement, not a formality: because `retune()` reads this row's
 live values and `withTune()` projects them into every preset's `compaction-basic` child, a preset that
@@ -559,7 +559,7 @@ exercised on a live profile.
   is a *different plugin* with its own `Config` and its own three options (`thresholdChars`, `headChars`,
   `tailChars`, defaults `8192` / `4096` / `1024`) and a constraint no per-field schema can express
   (`headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`). Shipped presets already set
-  them (`tailChars` `standard.patch.yml:85-88`), it is a second row family, and this tuner's `withTune()` matches only
+  them (`tailChars` `standard.patch.yml:82-85`), it is a second row family, and this tuner's `withTune()` matches only
   the `compaction-basic` child (`index.js` `COMPACTION_ROW_ID` / `COMPACTION_PLUGIN`) so it never reads
   or writes a pruner row. Making it tunable is a separate change with its own contract.
 - **A reliable live-save path, arm B, the four-pass breakdown, the browser/GUI path, a real process

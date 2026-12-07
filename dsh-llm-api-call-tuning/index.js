@@ -29,20 +29,20 @@
  * point of a preset.
  *
  * `Config` bounds mirror the upstream schema and load-time asserts
- * (`retry-policy.ts:82-109` and `:133-147`):
+ * (`retry-policy.ts:83-110` and `:134-148`):
  *
  * - `mode`: `'normal'` | `'always'`, default `'normal'` (resolved default of an
- *   omitted policy, `retry-policy.ts:159-165`);
+ *   omitted policy, `retry-policy.ts:160-166`);
  * - `maxRetries`: integer `0..Number.MAX_SAFE_INTEGER`, default `5`
- *   (`retry-policy.ts:92,15`);
+ *   (`retry-policy.ts:93,15`);
  * - `initialDelayMs` / `maxDelayMs`: finite and positive, at most
  *   `MAX_TIMER_DELAY_MS` = `2147483647`, defaults `500` / `10000`
- *   (`retry-policy.ts:85-86,16-17,133-138`);
- * - `jitterRatio`: `0..1`, default `0.1` (`retry-policy.ts:87,18`);
+ *   (`retry-policy.ts:86-87,16-17,134-139`);
+ * - `jitterRatio`: `0..1`, default `0.1` (`retry-policy.ts:88,18`);
  * - `retryableCodes`: non-empty array drawn from the codes this plugin OFFERS
- *   (the five upstream codes plus five opt-in extras, see
- *   `OFFERED_RETRYABLE_CODES`), defaulting to exactly the five upstream codes
- *   (`retry-policy.ts:95-96,19-25,176-184`). Upstream accepts any non-empty
+ *   (the six upstream codes plus five opt-in extras, see
+ *   `OFFERED_RETRYABLE_CODES`), defaulting to exactly the six upstream codes
+ *   (`retry-policy.ts:96-97,19-26,177-185`). Upstream accepts any non-empty
  *   string here (`z.array(z.union([...RETRY_CODE_CHOICES.map(code =>
  *   z.const(code)), z.string().min(1)])).min(1)`): the const branches publish
  *   the stored built-in choices to forms, but a provider-specific string is
@@ -52,7 +52,7 @@
  *   can add.
  *
  * One upstream rule cannot be expressed in a schema: `initialDelayMs` must not
- * exceed `maxDelayMs` (`retry-policy.ts:139-141`). It is enforced by
+ * exceed `maxDelayMs` (`retry-policy.ts:140-142`). It is enforced by
  * `validateTune()`, which the settings page uses before every write and which
  * `verify.mjs` exercises directly.
  *
@@ -240,22 +240,22 @@ function resolveUndici(extraAnchors = []) {
 /**
  * Largest delay `setTimeout` accepts, matching `@deepseek-ai/dsh-timeout`
  * `MAX_TIMER_DELAY_MS` (`packages/util/timeout/src/index.ts:25`) and the
- * upstream retry-policy schema (`retry-policy.ts:85-86`).
+ * upstream retry-policy schema (`retry-policy.ts:86-87`).
  */
 const MAX_TIMER_DELAY_MS = 2_147_483_647
 
-/** Retry modes DSH accepts (`retry-policy.ts:37-58`). */
+/** Retry modes DSH accepts (`retry-policy.ts:38-59`). */
 export const RETRY_MODES = Object.freeze(['normal', 'always'])
 
 /**
  * The failure codes the upstream retry policy ships with
- * (`retry-policy.ts:19-25`), and this plugin's global DEFAULT code list.
+ * (`retry-policy.ts:19-26`), and this plugin's global DEFAULT code list.
  * `EMPTY_RESPONSE` is `EMPTY_RESPONSE_CODE` in
- * `packages/llm/llm/src/error.ts`; the other four are literal strings.
+ * `packages/llm/llm/src/error.ts`; the other five are literal strings.
  *
- * Upstream does NOT restrict the array to these five: its schema is
+ * Upstream does NOT restrict the array to these six: its schema is
  * `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)),
- * z.string().min(1)])).min(1)` (`retry-policy.ts:95-96`) and the executor
+ * z.string().min(1)])).min(1)` (`retry-policy.ts:96-97`) and the executor
  * matches exact code strings (`packages/llm/llm-retry/src/index.ts:213`). The
  * narrowing lives
  * only in this plugin, so it can widen what the page offers without changing
@@ -263,6 +263,7 @@ export const RETRY_MODES = Object.freeze(['normal', 'always'])
  */
 export const RETRYABLE_CODES = Object.freeze([
   'EMPTY_RESPONSE',
+  'INVALID_TOOL_ARGUMENTS',
   'RATE_LIMIT',
   'SERVER',
   'TIMEOUT',
@@ -270,7 +271,7 @@ export const RETRYABLE_CODES = Object.freeze([
 ])
 
 /**
- * The codes the settings page OFFERS, in checkbox order: the five upstream
+ * The codes the settings page OFFERS, in checkbox order: the six upstream
  * defaults, then five opt-in extras.
  *
  * `STREAM_CLOSED` / `MALFORMED_RESPONSE` / `PI_AI_ERROR` are the llm-pi-ai
@@ -281,7 +282,7 @@ export const RETRYABLE_CODES = Object.freeze([
  *
  * OPT-IN ONLY: every default, every fallback and every unset leaf still
  * resolves to `RETRYABLE_CODES`, so a fresh install and every existing stored
- * config keep the exact five-code policy. An extra code is written only when a
+ * config keep the exact six-code policy. An extra code is written only when a
  * user ticks it.
  */
 export const OFFERED_RETRYABLE_CODES = Object.freeze([
@@ -304,18 +305,18 @@ const OFFERED_RETRYABLE_CODE_SET = new Set(OFFERED_RETRYABLE_CODES)
  *
  * `build(lib)` returns the exact schemastery field, `.volatile()` included.
  * `default` is the upstream retry-policy code default recorded by
- * `retry-policy.ts:15-25`; `range` is the upstream schema bound plus the
+ * `retry-policy.ts:15-26`; `range` is the upstream schema bound plus the
  * load-time assertion when the two differ.
  *
  * The delay fields use `.min(Number.MIN_VALUE)` — the smallest positive double
- * — matching upstream's own schema bound (`retry-policy.ts:85-86`) and its
+ * — matching upstream's own schema bound (`retry-policy.ts:86-87`) and its
  * `resolveBackoff` rejection of non-finite values and `<= 0`
- * (`retry-policy.ts:133-138`): schemastery has no exclusive minimum, and
+ * (`retry-policy.ts:134-139`): schemastery has no exclusive minimum, and
  * `0 < Number.MIN_VALUE`, so `0` and every negative value are refused while any
  * positive configured delay passes.
  * `retryableCodes` uses a union of consts for the allowlist and `.min(1)` for
  * "must not be empty"; duplicates are not expressible in the schema and are
- * left to `validateTune()` (`retry-policy.ts:182-184`).
+ * left to `validateTune()` (`retry-policy.ts:183-185`).
  */
 const TUNE_FIELDS = Object.freeze([
   {
@@ -362,8 +363,8 @@ const TUNE_FIELDS = Object.freeze([
     key: 'retryableCodes',
     kind: 'retryableCodes',
     default: RETRYABLE_CODES,
-    defaultText: "'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'",
-    range: 'non-empty array of unique codes from the ten offered codes; defaults to the five upstream codes',
+    defaultText: "'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'",
+    range: 'non-empty array of unique codes from the eleven offered codes; defaults to the six upstream codes',
     build: lib => lib.array(lib.union(OFFERED_RETRYABLE_CODES.map(code => lib.const(code))))
       .min(1)
       .default([...RETRYABLE_CODES])
@@ -388,8 +389,8 @@ export const TUNE_OPTIONS = Object.freeze(TUNE_FIELDS.map(field => Object.freeze
 })))
 
 /**
- * Upstream retry-policy code defaults (`retry-policy.ts:15-25`), also the
- * values an unconfigured provider route resolves to (`:159-165`). Frozen, and
+ * Upstream retry-policy code defaults (`retry-policy.ts:15-26`), also the
+ * values an unconfigured provider route resolves to (`:160-166`). Frozen, and
  * `retryableCodes` is a frozen copy, so a consumer cannot mutate the preset
  * through this object.
  */
@@ -658,12 +659,12 @@ export const TUNE_PROBLEMS = Object.freeze({
  *
  * This is the cross-field half of the contract the schema cannot express. The
  * rules are exactly the upstream load-time asserts
- * (`retry-policy.ts:133-147,173-184`): a mode of `'normal'` or `'always'`, a
+ * (`retry-policy.ts:134-148,174-185`): a mode of `'normal'` or `'always'`, a
  * non-negative safe-integer `maxRetries`, two finite positive delays no larger
  * than `2147483647` with `initialDelayMs <= maxDelayMs`, a `jitterRatio` within
  * `[0, 1]`, and a non-empty, duplicate-free `retryableCodes` array drawn from
- * `OFFERED_RETRYABLE_CODES` (the five upstream defaults plus the opt-in extras;
- * an absent value still falls back to the five).
+ * `OFFERED_RETRYABLE_CODES` (the six upstream defaults plus the opt-in extras;
+ * an absent value still falls back to the six).
  *
  * Fields that are `undefined` fall back to `DEFAULT_TUNE`, so a page draft that
  * omits an untouched field still validates. The function never throws: it
@@ -1467,7 +1468,7 @@ function handleRetryRequest(desk, endpoint, payload) {
  *
  * On Cordis 4.1.0 `admit()` re-resolves `connection.authentication` on the
  * CALLING plugin's context, so the caller passes the admission bound to a scope
- * that injected that sub-service; Hosts without it (the released 0.2.2-rc.5
+ * that injected that sub-service; Hosts without it (the released rc.5
  * tag) keep the direct call, which needs no inject there.
  *
  * @param {object} ctx - a context that injects `connection` and `webServer`.
@@ -1674,7 +1675,7 @@ export function apply(ctx, config = {}) {
       // `connection.authentication` on the CALLING context, so a scope that
       // injected only `connection` throws and the web server blanks the reply
       // to an empty 400. The nested scope is registered only where the
-      // sub-service exists (post-rc.5 Hosts); the released 0.2.2-rc.5 tag
+      // sub-service exists (post-rc.5 Hosts); the released rc.5 tag
       // predates it and its `admit()` needs no inject, so the direct call
       // stays the fallback. An unsatisfied `ctx.inject` never fails the
       // plugin, so this row stays active on either Host generation.

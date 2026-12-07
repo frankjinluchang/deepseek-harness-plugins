@@ -12,7 +12,7 @@
   一个**保存全局设置**会把六个重试叶子与两个抓取叶子放在同一次写入中；**恢复系统默认**只清除两个抓取计时器。
 - **各路由覆盖（其下）**——一个路由区：列表上方是原生**路由选择器**，然后每个**偏离**的提供方路由一张**合并卡片**，卡片以两个子分组（**重试策略** / **超时**）同时容纳该路由的重试策略与应用层超时。重试与超时不再是独立区块。路由满足以下条件之一时出现：其**生效的已存重试策略至少有一个叶子**与全局重试值不同，或该路由**显式存有任一超时叶子**；与全局值相同的已存条目会被隐藏。路由卡片通过**叶子路径操作直接写入该提供方自己的设置命名空间**，并且在你编辑字段之前不会写入任何内容。
 
-**扩展的重试错误码是可选的，默认关闭。** `normal` 模式下错误码清单提供**十个**失败错误码，但默认恰好选中**五个上游错误码**（全新安装，以及任何尚未显式指定扩展码的已存策略都是如此）：`EMPTY_RESPONSE`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`。五个扩展码——`STREAM_CLOSED`、`MALFORMED_RESPONSE`、`PI_AI_ERROR`、`HTTP_408`、`HTTP_409`——在你勾选并保存之前不会改变任何行为，因此升级后只会多出五个**未勾选**的复选框，其余行为完全不变。保存一个未改动或默认的路由**完全不会写入 `retryableCodes` 变更**：路由卡片现在只写入你实际改动过的叶子。全局卡片的预设（以及在你没有在全局卡片上勾选扩展码时的**应用默认值到全部**）仍然恰好是这五个。
+**扩展的重试错误码是可选的，默认关闭。** `normal` 模式下错误码清单提供**十一个**失败错误码，但默认恰好选中**六个上游错误码**（全新安装，以及任何尚未显式指定扩展码的已存策略都是如此）：`EMPTY_RESPONSE`、`INVALID_TOOL_ARGUMENTS`、`RATE_LIMIT`、`SERVER`、`TIMEOUT`、`TRANSPORT`。五个扩展码——`STREAM_CLOSED`、`MALFORMED_RESPONSE`、`PI_AI_ERROR`、`HTTP_408`、`HTTP_409`——在你勾选并保存之前不会改变任何行为。保存一个未改动或默认的路由**完全不会写入 `retryableCodes` 变更**：路由卡片只写入你实际改动过的叶子。全局卡片的预设（以及在你没有在全局卡片上勾选扩展码时的**应用默认值到全部**）仍然恰好是这六个。
 
 列表规则刻意不对称：重试是否偏离按**值**比较（与全局重试值比较），超时是否偏离按**存在性**判断，因为全局抓取计时器是 undici 的**传输层**计时器，而路由的 `streamIdleTimeoutMs` / `timeoutMs` / `filesApiTimeoutMs` 是应用层**看门狗**——它们是不同的开关，没有可比较的全局对应值。这些实体是**提供方路由，绝不是模型**：DSH 按路由解析一次重试与超时策略。
 
@@ -67,27 +67,28 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 | `initialDelayMs` | 本地调度的首次重试延迟，单位毫秒。 | 大于 0 的有限数，最大 2147483647；不得大于 maxDelayMs | `500` |
 | `maxDelayMs` | 本地调度或接受的提供方延迟上限，单位毫秒。 | 大于 0 的有限数，最大 2147483647；不得小于 initialDelayMs | `10000` |
 | `jitterRatio` | 每个本地延迟周围的对称随机倍数：`0` 关闭抖动，`1` 最多翻倍。 | 0 到 1 之间的数 | `0.1` |
-| `retryableCodes` | `normal` 模式会重试的失败错误码。五个上游错误码默认选中；新增的五个提供方/HTTP 错误码为可选，未勾选时不生效。 | 来自十个可选错误码的非空且不重复的数组；默认为五个上游错误码 | `'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` |
+| `retryableCodes` | `normal` 模式会重试的失败错误码。六个上游错误码默认选中；新增的五个提供方/HTTP 错误码为可选，未勾选时不生效。 | 来自十一个可选错误码的非空且不重复的数组；默认为六个上游错误码 | `'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` |
 | `headersTimeoutMs` | 进程级 HTTP 响应头超时，单位毫秒，由宿主应用到所有提供方、联网搜索与 HTTP MCP 服务器共用的 fetch 调度器上。 | `unset`（保持系统/DSH 默认不变），或 0..2147483647 的整数；`0` 表示禁用该计时器 | `unset`（未设置） |
 | `bodyTimeoutMs` | 同一 fetch 调度器上的进程级 HTTP 响应正文（分块）超时，单位毫秒。 | `unset`（保持系统/DSH 默认不变），或 0..2147483647 的整数；`0` 表示禁用该计时器 | `unset`（未设置） |
 
-重试行的**代码默认值**列是上游解析回退值（`retry-policy.ts:15-25`），也是未配置的提供方路由实际运行的值。bundle 不写入任何初始值，因此页面从这些值开始。两个抓取行的代码默认值是 **`unset`**，而不是数字：schema 刻意没有 `.default()`，所以全新安装不会物化任何计时器，宿主自己的调度器默认值继续生效。`unset` 表示不改变行为；`0` 是真实取值，表示禁用该计时器；正整数表示设置该值。
+重试行的**代码默认值**列是上游解析回退值（`retry-policy.ts:15-26`），也是未配置的提供方路由实际运行的值。bundle 不写入任何初始值，因此页面从这些值开始。两个抓取行的代码默认值是 **`unset`**，而不是数字：schema 刻意没有 `.default()`，所以全新安装不会物化任何计时器，宿主自己的调度器默认值继续生效。`unset` 表示不改变行为；`0` 是真实取值，表示禁用该计时器；正整数表示设置该值。
 
-### 可重试错误码（可选扩展）
+### 可重试错误码
 
-`normal` 模式提供十个复选框。其中五个是上游错误码默认值且默认选中；另外五个是本页面提供、但绝不会自行启用的扩展：
+`normal` 模式提供十一个复选框。其中六个是上游错误码默认值且默认选中；另外五个是本页面提供、但绝不会自行启用的扩展：
 
 | 错误码 | 含义 |
 | --- | --- |
 | `STREAM_CLOSED` | 流在终止事件之前结束——响应中途连接断开或被截断。 |
-| `MALFORMED_RESPONSE` | 畸形的或无效的流帧（例如无效 JSON，或无效的工具参数）。 |
+| `INVALID_TOOL_ARGUMENTS` | 已完成的工具调用的参数是无效 JSON 或不是 JSON 对象。该次尝试在任何工具运行前失败，并以新采样重新请求；这是**默认**重试错误码（上游重试策略自带），不是可选扩展码。 |
+| `MALFORMED_RESPONSE` | 提供方流/协议违规，例如畸形的或无效的流帧。无效的已完成工具参数现在报告为 `INVALID_TOOL_ARGUMENTS`。 |
 | `PI_AI_ERROR` | `llm-pi-ai` 无法归类到更具体错误码的失败。 |
 | `HTTP_408` | DeepSeek 传输层在 HTTP 408 时产生的状态形错误码。 |
 | `HTTP_409` | DeepSeek 传输层在 HTTP 409 时产生的状态形错误码。 |
 
-**可选语义。** 未勾选的扩展码不属于策略。页面只在你勾选并保存后才记住某个扩展码；已经存有扩展码的列表会保持勾选。若已存列表为空或不包含本页面认识的任何错误码，则回退到五个默认值——绝不会回退到十个。未改动的列表不会被路由卡片重写，因此保存不会悄悄启用某个错误码。
+**可选语义。** 未勾选的扩展码不属于策略。页面只在你勾选并保存后才记住某个扩展码；已经存有扩展码的列表会保持勾选。若已存列表为空或不包含本页面认识的任何错误码，则回退到六个默认值——绝不会回退到十一个。未改动的列表不会被路由卡片重写，因此保存不会悄悄启用某个错误码。
 
-**上游并不限于五个。** 重试 schema 是 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`（`packages/llm/llm/src/retry-policy.ts:95-96`）：常量分支把内建错误码发布给表单，字符串分支仍接受任意非空的自定义错误码，`.min(1)` 拒绝空数组；解析器另外拒绝空字符串与重复项（`retry-policy.ts:176-184`）——任何一层都不校验成员资格。执行器按精确字符串比较错误码（`packages/llm/llm-retry/src/index.ts:213`）。五个错误码的默认值是本插件自己的策略，不是上游限制；十个错误码是本页面提供的列表，手工存储的列表外错误码只会在错误码列表真正被重写时才从草稿中丢弃（路由卡片只写改动过的叶子；全局卡片的保存总是重写它的六个默认叶子，因此会把本插件自己的预设规范化）。
+**上游并不限于五个。** 重试 schema 是 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`（`packages/llm/llm/src/retry-policy.ts:96-97`）：常量分支把内建错误码发布给表单，字符串分支仍接受任意非空的自定义错误码，`.min(1)` 拒绝空数组；解析器另外拒绝空字符串与重复项（`retry-policy.ts:177-185`）——任何一层都不校验成员资格。执行器按精确字符串比较错误码（`packages/llm/llm-retry/src/index.ts:213`）。六个错误码的默认值是本插件自己的策略，不是上游限制；十一个错误码是本页面提供的列表，手工存储的列表外错误码只会在错误码列表真正被重写时才从草稿中丢弃（路由卡片只写改动过的叶子；全局卡片的保存总是重写它的六个默认叶子，因此会把本插件自己的预设规范化）。
 
 **绝不要加入 `CONTEXT_WINDOW_EXCEEDED` 或 `IMAGE_OFFLOAD_REQUIRED`。** `normal` 模式下，命中列表的错误码会在执行器委托给 `next()` **之前**就被重试，因此该失败永远不会到达真正修复它们的处理器——`compaction-basic`（`packages/compaction/compaction-basic/src/index.ts:228,232`）与 `compaction-image-offload`（`packages/compaction/compaction-image-offload/src/index.ts:27,28`）。重试它们只会浪费重试次数，而不是压缩或卸载内容；因此页面刻意不提供它们。
 
@@ -119,9 +120,11 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 | 字段 | 适用路由 | 命名空间 / 路径 | 默认值 | 接受范围 |
 | --- | --- | --- | --- | --- |
-| `streamIdleTimeoutMs` | 所有已激活路由 | `llm-pi-ai` → `providers.<route>.streamIdleTimeoutMs`；`llm-deepseek` / `llm-deepseek-account` → `streamIdleTimeoutMs` | `300000` 毫秒（5 分钟） | 留空（包默认）或 1..2147483647 的整数；`0` 被拒绝 |
-| `timeoutMs` | 仅 `llm-pi-ai` 路由 | `llm-pi-ai` → `providers.<route>.timeoutMs` | 未设置 = SDK 默认（约 `600000` 毫秒） | 留空（SDK 默认）或 1..2147483647 的整数；`0` 被拒绝 |
+| `streamIdleTimeoutMs` | 所有已激活路由 | `llm-pi-ai` → `providers.<route>.streamIdleTimeoutMs`，或在提供方行根 → `streamIdleTimeoutMs`；`llm-deepseek` / `llm-deepseek-account` → `streamIdleTimeoutMs` | `300000` 毫秒（5 分钟） | 留空（包默认）或 1..2147483647 的整数；`0` 被拒绝 |
+| `timeoutMs` | 仅 `llm-pi-ai` 路由 | `llm-pi-ai` → `providers.<route>.timeoutMs`，或在提供方行根 → `timeoutMs` | 未设置 = SDK 默认（约 `600000` 毫秒） | 留空（SDK 默认）或 1..2147483647 的整数；`0` 被拒绝 |
 | `filesApiTimeoutMs` | 仅 `llm-deepseek` 与 `llm-deepseek-account` | `llm-deepseek` / `llm-deepseek-account` 命名空间根 → `filesApiTimeoutMs` | `20000` 毫秒（20 秒） | 留空（包默认）或 1..2147483647 的整数；`0` 被拒绝 |
+
+**提供方行与超时族。** `llm-pi-ai` 路由也可以由 `@deepseek-ai/dsh-llm-pi-ai/provider` 行提供，而不是 `providers` 字典。此时该行的整个配置段就是 profile，因此超时叶子位于该行命名空间的**根**（`streamIdleTimeoutMs`、`timeoutMs`），与 DeepSeek 路由的扁平叶子一致。卡片按结构判断所属超时族：以 `providers` 开头的路径是字典式 pi-ai 路由；空路径是行根路由——提供方 id 为 `deepseek-official` 或 `deepseek-account` 时属于 DeepSeek，否则属于 pi-ai（DSH 自带的 DeepSeek 适配器是仅有的非 pi-ai LLM 提供方）。若第三方适配器以其他提供方 id 暴露行根 profile，页面会按 pi-ai 字段集显示；DSH 不自带此类适配器，且页面仍只写入你实际编辑的叶子。
 
 为什么拒绝 `0` 而没有关闭开关：DeepSeek 与流空闲 schema 要求严格为正（加载期断言拒绝 `<= 0`），而 SDK 请求超时为 0 会让每个请求立即中止。这些 schema 没有“禁用”状态，因此**不限**预设写入 `2147483647` 毫秒上限（这是上限，不是关闭开关，约 24.8 天）——一个极大的上限，而不是禁用。直接调用 `settings.mutate`（或手工编辑 profile patch）仍可能持久化 `0`；对两个看门狗而言这会触发提供方加载期断言失败，路由随之无法解析——这正是页面要阻止的情况。
 
@@ -187,7 +190,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/verify.mjs
 ```
 
-在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.1.0 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（134 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十个可重试错误码与五个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection.authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
+在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.1.0 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（135 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十一个可重试错误码与六个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection.authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
 
 一次绿色运行会对全部检查报告 `0 failed, 0 skipped` 并以 `0` 退出。这是离线契约检查，不是真实 GUI 测试：它不启动 Host 或浏览器，也不会执行真实设置保存、真实导航行、下一请求延迟、一次真实 HTTP 请求在已安装调度器下真正超时的验证，或真实提供方路由因超时中止慢速首个 token 的验证。这些仍属于部署检查；套件证明的是线格式契约与调度器形状，而不是真实计时。
 
@@ -216,12 +219,12 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 - **崩溃关闭的回合与无头运行不会获得手动重试。** 已被 Host 崩溃/重启标记为 `interrupted` 的回合，以及任何没有活动浏览器页面的运行，都回退到自动链的结果。
 - **手动重试可能重复副作用。** 之前的工具结果仍保留在历史中，但重试的调用可能再次发起相同工具调用并再次执行；本功能不做去重。
 - **失败负载没有模型字段。** 重试条显示提供方与失败错误码/消息，而不是模型。
-- **按路由，而不是按模型。** DSH 在适配器注册时按**提供方路由**捕获一份重试策略（`packages/llm/llm/src/index.ts:432-438`、`packages/llm/llm/src/retry-policy.ts:79-80`），而 agent/request-error 负载只携带提供方、不携带模型（`packages/core/agent/src/runtime-types.ts:390`）。按模型覆盖会被存储和渲染，但永远不会生效，因此页面不提供该能力。
+- **按路由，而不是按模型。** DSH 在适配器注册时按**提供方路由**捕获一份重试策略（`packages/llm/llm/src/index.ts:432-438`、`packages/llm/llm/src/retry-policy.ts:80-81`），而 agent/request-error 负载只携带提供方、不携带模型（`packages/core/agent/src/runtime-types.ts:390`）。按模型覆盖会被存储和渲染，但永远不会生效，因此页面不提供该能力。
 - **休眠路由、没有设置命名空间的路由，以及命名空间不可用的路由不会被列出，也无法选择。** 没有生效的配置表单就无法证明其偏离，而写入超时叶子会生成不完整的提供方配置并可能激活休眠路由。
 - **与全局值相同的已存覆盖会被隐藏。** 列表是偏离列表，而不是存储状态列表：与全局重试值完全相同的 `retryPolicy`（或只存有等于包默认值的超时叶子）不会生成卡片。超时叶子仍按存在性视为偏离，因为没有全局对应值可比较。
 - **提供方目录每次挂载只读取一次**，没有实时刷新：页面保持打开时新增或移除的提供方需要刷新页面。
 - **不存在命令行、环境变量或 GUI 核心设置**——本页面是唯一受支持的 UI；手工编辑 profile patch 会绕过其校验。
-- **新增的重试错误码是可选的，默认关闭。** 页面提供十个错误码，但默认预选五个上游错误码；只有显式勾选后才会写入扩展码，未改动或默认路由的保存不会写入任何 `retryableCodes` 变更。五个错误码的默认值是本插件自己的策略，不是上游限制；十个错误码的列表是页面的 UX 子集，而不是 DSH 强制的白名单。
+- **新增的重试错误码是可选的，默认关闭。** 页面提供十一个错误码，但默认预选六个上游错误码；只有显式勾选后才会写入扩展码，未改动或默认路由的保存不会写入任何 `retryableCodes` 变更。六个错误码的默认值是本插件自己的策略，不是上游限制；十一个错误码的列表是页面的 UX 子集，而不是 DSH 强制的白名单。
 - **`CONTEXT_WINDOW_EXCEEDED` 与 `IMAGE_OFFLOAD_REQUIRED` 刻意不在提供之列。** `normal` 模式下对已列错误码的重试会绕过 `next()`，从而跳过真正修复这两类失败的 compaction-basic / compaction-image-offload 处理器。
 - **提供方超时按路由生效，且拒绝 `0`。** 页面拒绝 `0`，因为 DeepSeek/流空闲 schema 拒绝它，而 SDK 请求超时为 0 会让每个请求立即中止；**不限**预设写入 `2147483647` 毫秒上限（约 24.8 天）而不是关闭开关。直接调用 `settings.mutate` 仍可持久化 `0`，这会触发提供方加载期断言失败并使路由无法解析。
 - **超时警告只是启发式，不是强制。** 它在本地比较卡片草稿值与进程级抓取正文超时草稿；通过直接写入或其他命名空间层级设置的更短期限不会被发现，且警告从不阻止保存。

@@ -25,7 +25,7 @@
  * — the Host profile row that carries the tuner's config — so the page owns no
  * copy of another plugin's state and makes no cross-plugin value import. The
  * per-model picker enumerates providers/models through the client Remote
- * service (`ctx.remote.session.modelCatalog()`), which the plugin injects as
+ * service (`ctx.remote.models.catalog()`), which the plugin injects as
  * `remote`; that read is the only other service this page uses.
  *
  * The cross-field rules (`retainRatio` XOR `retainTokens` and below the
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
     const PER_MODEL_KEYS = MODEL_POLICY_KEYS.filter(key => key !== 'provider' && key !== 'model');
 
     /**
-     * Normalize one `ctx.remote.session.modelCatalog()` reply into what the
+     * Normalize one `ctx.remote.models.catalog()` reply into what the
      * picker renders. The reply is the Remote result envelope
      * (`{ok:true, value}` / `{ok:false, error}`); a provider with no routable
      * model is dropped, because it cannot be selected. No provider or model id
@@ -1474,17 +1474,17 @@ window.__ModuleLoader__.load({
          * @returns the Remote result envelope.
          */
         const readCatalog = () => {
-          // Nested namespace: reading `.session` off the parent proxy throws without an inject.
-          const session = ctx.get('remote.session');
-          if (session === undefined || session === null
-            || typeof session.modelCatalog !== 'function') {
+          // Nested namespace: reading `.models` off the parent proxy throws without an inject.
+          const models = ctx.get('remote.models');
+          if (models === undefined || models === null
+            || typeof models.catalog !== 'function') {
             return Promise.resolve({
               ok: false,
-              error: { code: 'compaction-tuner/remote-unavailable', message: 'the client Remote service does not expose session.modelCatalog' },
+              error: { code: 'compaction-tuner/remote-unavailable', message: 'the client Remote service does not expose models.catalog' },
             });
           }
           try {
-            return Promise.resolve(session.modelCatalog());
+            return Promise.resolve(models.catalog());
           } catch (error) {
             return Promise.reject(error);
           }
@@ -1543,7 +1543,7 @@ window.__ModuleLoader__.load({
     const CATALOG_RETRY_DELAYS = [300, 1200];
 
     /**
-     * The diagnostic form of one failed `session.modelCatalog()` attempt. The
+     * The diagnostic form of one failed `models.catalog()` attempt. The
      * refusal code, its message and the raw reply (or the rejection value) used
      * to be discarded, which left the page's `perModel.error` note
      * undiagnosable; `watchCatalog` emits this beside its console line instead.

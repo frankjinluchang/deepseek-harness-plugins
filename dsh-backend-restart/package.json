@@ -1,6 +1,6 @@
 {
   "name": "dsh-backend-restart",
-  "version": "0.2.2-rc.5",
+  "version": "0.2.3-alpha.4",
   "private": false,
   "type": "module",
   "description": "Settings-page action that restarts the DSH backend process.",
@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/jinluchang/deepseek-harness-plugins/tree/main/dsh-backend-restart",
   "bugs": { "url": "https://github.com/jinluchang/deepseek-harness-plugins/issues" },
-  "engines": { "dsh": "^0.2.2-rc.5" },
+  "engines": { "dsh": "^0.2.3-alpha.4" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

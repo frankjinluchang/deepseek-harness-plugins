@@ -76,7 +76,7 @@ Beyond a local checkout, the bundle travels by tarball or Git: `npm pack` in thi
 produces a tarball that installs by absolute path (or an `https:` URL), and a clone installs by Git with a
 subdirectory selector, because this repository has no root `package.json`. Only the path/`link:` route is
 registry-free, because the Host supplies the dependency; a tarball or Git install also resolves its one
-declared dependency, `@deepseek-ai/schemastery@3.19.0`, from the registry, so it needs a reachable
+declared dependency, `@deepseek-ai/schemastery@3.20.0-alpha.3`, from the registry, so it needs a reachable
 registry, or that dependency already present on the host:
 
 ```sh
@@ -240,7 +240,7 @@ restrict is pruned rather than fatal; an explicit empty `leadTools` keeps
 node verify.mjs
 ```
 
-Fifty-nine checks on a checkout whose `js-yaml` is reachable: the pure helpers,
+Sixty checks on a checkout whose `js-yaml` is reachable: the pure helpers,
 the `Config` schema shape, the catalog and its defaults (the reading tools off,
 `exit_plan_mode` and `present` on, in catalog order), the config-aware contract text
 (the frozen no-argument bytes and hash, the no-plan-mode invariant, the merged
@@ -286,7 +286,7 @@ Copyright (c) 2026 Luchang Jin.
 `cordis.patch.yml` embeds an 11-line plan-mode system-prompt section reproduced unchanged from DeepSeek
 Harness, which is licensed under the MIT License (Copyright (c) 2026 DeepSeek). The MIT License applies to
 that embedded text alone and does not extend to the rest of this bundle. Provenance:
-`packages/bundle/web-app/presets/standard.patch.yml:61`, 2,361 bytes, sha256
+`packages/bundle/web-app/presets/standard.patch.yml:58`, 2,361 bytes, sha256
 `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`. See
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the complete notice; the MIT text follows.
 

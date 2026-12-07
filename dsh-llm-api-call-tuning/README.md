@@ -31,14 +31,13 @@ The page is organised in **two tiers**:
   edit a field.
 
 **The extended retry codes are opt-in and off by default.** In `normal` mode the code checklist offers
-**ten** failure codes, but exactly the **five upstream codes** are selected by default, on a fresh
+**eleven** failure codes, but exactly the **six upstream codes** are selected by default, on a fresh
 install and for every stored policy that does not already name an extra: `EMPTY_RESPONSE`,
-`RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`. The five extras — `STREAM_CLOSED`,
-`MALFORMED_RESPONSE`, `PI_AI_ERROR`, `HTTP_408`, `HTTP_409` — change nothing until you tick one and
-save, so upgrading shows five additional **unchecked** checkboxes and nothing else changes. Saving an
-untouched or default route writes **no `retryableCodes` change at all**: route saves now write only the
-leaves you actually touched. The global card's preset (and therefore **Apply defaults to all** when you
-have not ticked an extra there) remains exactly the five.
+`INVALID_TOOL_ARGUMENTS`, `RATE_LIMIT`, `SERVER`, `TIMEOUT`, `TRANSPORT`. The five extras —
+`STREAM_CLOSED`, `MALFORMED_RESPONSE`, `PI_AI_ERROR`, `HTTP_408`, `HTTP_409` — change nothing until you
+tick one and save. Saving an untouched or default route writes **no `retryableCodes` change at all**:
+route saves write only the leaves you actually touched. The global card's preset (and therefore **Apply
+defaults to all** when you have not ticked an extra there) remains exactly the six.
 
 The listing rule is deliberately asymmetric: retry deviation is **value-based** (compared with the
 global retry values), while timeout deviation is **presence-based**, because the global fetch timers are
@@ -129,43 +128,44 @@ follow:
 | `initialDelayMs` | First locally scheduled retry delay, in milliseconds. | finite and > 0, at most 2147483647; must not exceed maxDelayMs | `500` |
 | `maxDelayMs` | Cap on a locally scheduled or accepted provider delay, in milliseconds. | finite and > 0, at most 2147483647; must not be below initialDelayMs | `10000` |
 | `jitterRatio` | Symmetric random multiplier around each local delay: `0` disables jitter, `1` allows up to double. | number in [0, 1] | `0.1` |
-| `retryableCodes` | Failure codes `normal` mode retries. The five upstream codes are selected by default; the five added provider/HTTP codes are opt-in and stay inactive until ticked. | non-empty array of unique codes from the ten offered codes; defaults to the five upstream codes | `'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` |
+| `retryableCodes` | Failure codes `normal` mode retries. The six upstream codes are selected by default; the five added provider/HTTP codes are opt-in and stay inactive until ticked. | non-empty array of unique codes from the eleven offered codes; defaults to the six upstream codes | `'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` |
 | `headersTimeoutMs` | Process-wide HTTP response-headers timeout, in milliseconds, applied by the Host to the fetch dispatcher that every provider route, web search, and HTTP MCP server shares. | `unset` (leave the system/DSH default untouched), or integer 0..2147483647; `0` disables the timer | `unset` |
 | `bodyTimeoutMs` | Process-wide HTTP response-body (chunk) timeout, in milliseconds, on that same fetch dispatcher. | `unset` (leave the system/DSH default untouched), or integer 0..2147483647; `0` disables the timer | `unset` |
 
 The **Code default** column for the retry rows is the upstream resolution fallback
-(`retry-policy.ts:15-25`), also what an unconfigured provider route runs. The bundle seeds nothing, so
+(`retry-policy.ts:15-26`), also what an unconfigured provider route runs. The bundle seeds nothing, so
 the page starts on those values. For the two fetch rows the code default is **`unset`**, not a number:
 the schema deliberately has no `.default()`, so a fresh install materializes no timer and the Host's own
 dispatcher defaults apply. `unset` means no behavior change; `0` is a real value that disables that one
 timer; a positive integer sets it.
 
-### Retryable codes (opt-in extras)
+### Retryable codes
 
-`normal` mode offers ten checkboxes. Five are the upstream code defaults and start selected; the other
+`normal` mode offers eleven checkboxes. Six are the upstream code defaults and start selected; the other
 five are additions this page offers but never enables on its own:
 
 | Code | Meaning |
 | --- | --- |
+| `INVALID_TOOL_ARGUMENTS` | A completed tool call's arguments were invalid JSON or not a JSON object. The attempt fails before any tool runs and a fresh sample is requested; it is a **default** retry code (shipped by the upstream retry policy), not an opt-in extra. |
 | `STREAM_CLOSED` | The stream ended before a terminal event — a dropped or truncated connection mid-response. |
-| `MALFORMED_RESPONSE` | A garbled or invalid stream frame (for example invalid JSON, or invalid tool arguments). |
+| `MALFORMED_RESPONSE` | A provider stream/protocol violation, for example a garbled or invalid stream frame. Invalid completed tool arguments are reported as `INVALID_TOOL_ARGUMENTS` instead. |
 | `PI_AI_ERROR` | An `llm-pi-ai` failure the adapter could not classify into a more specific code. |
 | `HTTP_408` | The status-shaped fallback the DeepSeek transport produces for HTTP 408. |
 | `HTTP_409` | The status-shaped fallback the DeepSeek transport produces for HTTP 409. |
 
 **Opt-in semantics.** An unchecked extra is not part of the policy. The page remembers an extra only
 after you tick it and save, and a stored list that already names an extra stays ticked. If a stored list
-is empty or contains no code this page recognizes, it falls back to the five defaults — never to the
-ten. An untouched list is never rewritten by a route card, so a save cannot silently activate a code.
+is empty or contains no code this page recognizes, it falls back to the six defaults — never to the
+eleven. An untouched list is never rewritten by a route card, so a save cannot silently activate a code.
 
 **Upstream is not limited to five.** The retry schema is
 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`
-(`packages/llm/llm/src/retry-policy.ts:95-96`): the const branches publish the built-in choices to forms
+(`packages/llm/llm/src/retry-policy.ts:96-97`): the const branches publish the built-in choices to forms
 while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array;
-the resolver additionally rejects empty strings and duplicates (`retry-policy.ts:176-184`) — no layer
+the resolver additionally rejects empty strings and duplicates (`retry-policy.ts:177-185`) — no layer
 checks membership. The executor compares exact code strings
-(`packages/llm/llm-retry/src/index.ts:213`). The five-code default is this plugin's own policy, not an
-upstream limit; the ten-code list is what this page offers, and a hand-stored code outside it is dropped
+(`packages/llm/llm-retry/src/index.ts:213`). The six-code default is this plugin's own policy, not an
+upstream limit; the eleven-code list is what this page offers, and a hand-stored code outside it is dropped
 from the draft only when the code list is actually rewritten (a route card writes only touched leaves; the
 global card's Save always rewrites its six default leaves, so it normalizes the plugin's own preset).
 
@@ -267,9 +267,19 @@ Defaults are the upstream package/SDK values; a blank field writes nothing, so t
 
 | Field | Applies to | Namespace / path | Default | Accepts |
 | --- | --- | --- | --- | --- |
-| `streamIdleTimeoutMs` | every active route | `llm-pi-ai` → `providers.<route>.streamIdleTimeoutMs`; `llm-deepseek` / `llm-deepseek-account` → `streamIdleTimeoutMs` | `300000` ms (5 min) | blank (package default) or integer 1..2147483647; `0` is refused |
-| `timeoutMs` | `llm-pi-ai` routes only | `llm-pi-ai` → `providers.<route>.timeoutMs` | unset = SDK default (about `600000` ms) | blank (SDK default) or integer 1..2147483647; `0` is refused |
+| `streamIdleTimeoutMs` | every active route | `llm-pi-ai` → `providers.<route>.streamIdleTimeoutMs`, or `streamIdleTimeoutMs` at a provider-row root; `llm-deepseek` / `llm-deepseek-account` → `streamIdleTimeoutMs` | `300000` ms (5 min) | blank (package default) or integer 1..2147483647; `0` is refused |
+| `timeoutMs` | `llm-pi-ai` routes only | `llm-pi-ai` → `providers.<route>.timeoutMs`, or `timeoutMs` at a provider-row root | unset = SDK default (about `600000` ms) | blank (SDK default) or integer 1..2147483647; `0` is refused |
 | `filesApiTimeoutMs` | `llm-deepseek` and `llm-deepseek-account` only | `llm-deepseek` / `llm-deepseek-account` namespace root → `filesApiTimeoutMs` | `20000` ms (20 s) | blank (package default) or integer 1..2147483647; `0` is refused |
+
+**Provider rows and families.** An `llm-pi-ai` route can also be served by an
+`@deepseek-ai/dsh-llm-pi-ai/provider` row instead of the `providers` dict. The row's whole config
+section is then the profile, so its timeout leaves sit at that row namespace's **root**
+(`streamIdleTimeoutMs`, `timeoutMs`) exactly like a DeepSeek route's flat leaves. The card derives the
+family structurally: a path starting with `providers` is a dict pi-ai route; an empty path is a row-root
+route, which is DeepSeek when the provider id is `deepseek-official` or `deepseek-account` and pi-ai
+otherwise (the shipped DeepSeek adapters are the only non-pi-ai LLM providers). A third-party adapter
+that exposed a row-root profile under some other provider id would be shown the pi-ai field set;
+DSH ships no such adapter, and the page still writes only the leaves you edit.
 
 Why `0` is refused and there is no off switch: the DeepSeek and stream-idle schemas require a strictly
 positive value (the load-time asserts reject `<= 0`), and a zero SDK request timeout would abort every
@@ -451,7 +461,7 @@ vendored Cordis 4.1.0, and the upstream `retry-policy.ts` through `$DSH_HARNESS_
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh
-copy parity (134 keys), the offered ten retryable codes vs the five defaults (the exported offered-code
+copy parity (135 keys), the offered eleven retryable codes vs the six defaults (the exported offered-code
 order, the `Config` union/default split, and `validateTune` membership), the client/host retry-default
 mirror (`CODE_RETRY_DEFAULTS` deep-equalled against the host `DEFAULT_TUNE`), the rendered two-tier layout
 (the single global card precedes the per-route
@@ -520,7 +530,7 @@ The full list is in [CONTRACT.md](CONTRACT.md); the ones a user is most likely t
 - **The failure payload has no model field.** The bar shows the provider plus the failure code and
   message, not the model.
 - **Per route, not per model.** DSH captures one retry policy per **provider route** when the adapter
-  registers it (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:79-80`), and the agent/request-error payload
+  registers it (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and the agent/request-error payload
   carries the provider but no model (`packages/core/agent/src/runtime-types.ts:390`). A per-model
   override would be stored and rendered but never applied, so the page does not offer one.
 - **Dormant routes, routes without a settings namespace, and routes whose namespace is not served are
@@ -535,9 +545,9 @@ The full list is in [CONTRACT.md](CONTRACT.md); the ones a user is most likely t
   while the page stays open needs a page reload.
 - **No CLI, environment, or GUI-core setting exists** — this page is the only supported UI; hand-editing
   the profile patch bypasses its validation.
-- **The added retry codes are opt-in and off by default.** Ten codes are offered but the five upstream
+- **The added retry codes are opt-in and off by default.** Eleven codes are offered but the six upstream
   codes are pre-selected; an extra is written only after an explicit tick, and an untouched/default
-  route save writes no `retryableCodes` change. The five-code default is this plugin's own, not an
+  route save writes no `retryableCodes` change. The six-code default is this plugin's own, not an
   upstream limit, and the offered list is the page's UX subset rather than a whitelist enforced by DSH.
 - **`CONTEXT_WINDOW_EXCEEDED` and `IMAGE_OFFLOAD_REQUIRED` are deliberately not offered.** Normal-mode
   retry on a listed code bypasses `next()`, so it would skip the compaction-basic / compaction-image-offload

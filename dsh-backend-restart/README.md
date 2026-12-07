@@ -55,8 +55,8 @@ argv, or a launcher that never exits).
   parses the manifest and both halves, then asserts the channel contract, the refusal rules, the mounted
   route's trust fence and Connection-shaped envelope round-trip (guards, failure results, and
   handler-failure framing), the scoped-admission handoff both Host generations require, and the
-  supervisor's flags, probes, and spawn-failure classification. Sixteen checks, hermetic: it never
-  restarts anything. The scoped-admission checks boot the checkout's vendored Cordis 4.1.0, so
+  supervisor's flags, probes, and spawn-failure classification. Seventeen checks, hermetic: it never
+  restarts anything. The scoped-admission checks boot the checkout's vendored Cordis 4.2.0-alpha.3, so
   `DSH_HARNESS_CHECKOUT` is a hard prerequisite and the suite fails loudly without it.
 - Syntax and manifest: `node --check dsh-backend-restart/index.js dsh-backend-restart/restart-helper.js
   dsh-backend-restart/verify.mjs` and `node -e "JSON.parse(require('node:fs').readFileSync('dsh-backend-restart/package.json'))"`.

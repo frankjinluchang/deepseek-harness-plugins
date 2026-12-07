@@ -120,7 +120,7 @@ function makeAgent({ preset = 'lead-agent-only-leads', role = 'lead', header = {
   // Agent-layer exemption; `constrain()` names them in the allow list instead.
   const visible = () => (allow ?? INHERITED_SURFACE)
   const tools = {
-    schemas: () => visible().map(name => ({ name })),
+    getAll: () => visible().map(name => ({ name })),
     restrict: filter => {
       const names = filter.allow ?? []
       const restrictable = new Set(INHERITED_SURFACE)
@@ -262,9 +262,9 @@ const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
 
 // --- manifest ---------------------------------------------------------------
 
-check('the manifest pins the rc.5 version and engines', () => {
-  assert.equal(manifest.version, '0.2.2-rc.5', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.2.2-rc.5', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+check('the manifest pins the 0.2.3-alpha.4 version and engines', () => {
+  assert.equal(manifest.version, '0.2.3-alpha.4', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.2.3-alpha.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
 })
 
 // --- pure helpers -----------------------------------------------------------
@@ -530,7 +530,7 @@ check('the registered contract follows the resolved policy (delegation opt-in sh
 
 check('a scope that does not mount exit_plan_mode names only the tools it really keeps', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
-  lead.agent.ctx.tools.schemas = () => INHERITED_SURFACE.filter(name => name !== 'exit_plan_mode').map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => INHERITED_SURFACE.filter(name => name !== 'exit_plan_mode').map(name => ({ name }))
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
   assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
@@ -736,7 +736,7 @@ check('A keep list naming a tool the registry rejects is pruned, not fatal', () 
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   // An Agent-scope tool: `tools.restrict()` cannot name it, so the candidate
   // list is pruned from the registry's own rejection instead of giving up.
-  lead.agent.ctx.tools.schemas = () => [...INHERITED_SURFACE, 'action_card'].map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => [...INHERITED_SURFACE, 'action_card'].map(name => ({ name }))
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { leadTools: ['read', 'action_card', 'glob'] })
   assert.deepEqual(lead.activeAllow(), ['read', 'glob'])
@@ -753,7 +753,7 @@ check('A keep list naming a tool the registry rejects is pruned, not fatal', () 
 
 check('(b) LEGACY leadTools naming only absent tools keeps the preset tools and warns', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
-  lead.agent.ctx.tools.schemas = () => [].map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => []
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { leadTools: ['pwsh'] })
   assert.equal(lead.activeAllow(), undefined, 'an explicit legacy keep list is the ONE retained warn-and-keep path')
@@ -765,7 +765,7 @@ check('(a) TOGGLE-derived keep list of only absent tools keeps only the Team too
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   // A scope without `pwsh` (platform-conditional row); every whitelist toggle is
   // off, so the only kept names are the always-named guard rows.
-  lead.agent.ctx.tools.schemas = () => INHERITED_SURFACE.filter(name => name !== 'pwsh').map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => INHERITED_SURFACE.filter(name => name !== 'pwsh').map(name => ({ name }))
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { tools: { ...ALL_WHITELIST_OFF, pwsh: true } })
   assert.deepEqual(lead.activeAllow(), GUARD_NAMES, 'a toggle-derived list resolving to no preset tool still fails closed onto the Team tools')
@@ -782,7 +782,7 @@ check('(a) TOGGLE-derived keep list of only absent tools keeps only the Team too
 
 check('(c) MIXED toggle list of known and absent tools restricts to the known name only', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
-  lead.agent.ctx.tools.schemas = () => INHERITED_SURFACE.filter(name => name !== 'pwsh').map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => INHERITED_SURFACE.filter(name => name !== 'pwsh').map(name => ({ name }))
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { tools: { ...ALL_WHITELIST_OFF, read: true, pwsh: true } })
   assert.deepEqual(lead.activeAllow(), ['read', ...GUARD_NAMES], 'the known name is kept, the absent one is dropped, and the guard rows stay')
@@ -807,7 +807,7 @@ check('ALL-WHITELIST-OFF intent: every preset tool hidden, the Team tools kept, 
 check('ZERO RESTRICTABLE: a keep list of only own-scope names keeps none of the preset tools', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   // Two tools the Agent's own scope registers: `restrict()` cannot name either.
-  lead.agent.ctx.tools.schemas = () => [...INHERITED_SURFACE, 'action_card', 'structured_output'].map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => [...INHERITED_SURFACE, 'action_card', 'structured_output'].map(name => ({ name }))
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { leadTools: ['action_card', 'structured_output'] })
   assert.deepEqual(lead.activeAllow(), [], 'non-empty intent with zero restrictable names must keep nothing')

@@ -19,7 +19,7 @@ This plugin fills that gap with **one** Settings page, in two tiers:
 
 - a **Global settings** card, first, holding every global knob in two labeled sub-groups inside the one
   card: **Retries** (the six retry values stored as a preset in this plugin's own settings namespace,
-  `llm-api-call-tuning`; the code checklist offers ten codes but defaults to the five upstream ones, and
+  `llm-api-call-tuning`; the code checklist offers eleven codes but defaults to the six upstream ones, and
   the extras are opt-in and off by default) and **Fetch timeouts** (the two **process-wide** HTTP timers
   `headersTimeoutMs`, `bodyTimeoutMs` that the Host applies to the undici dispatcher every provider
   route, web search, and HTTP MCP server shares). Both timers are `unset` by default, so a fresh
@@ -62,17 +62,17 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | --- | --- |
 | Package | `dsh-llm-api-call-tuning` |
 | Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:98-99`) |
-| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2860`) |
+| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2891`) |
 | Loader entry id / row id | `llm-api-call-tuning` (`cordis.patch.yml`) |
 | Settings namespace | `llm-api-call-tuning` — this plugin's own `Config`, read/written with `ctx.configForms.get('llm-api-call-tuning')` |
 | Locale namespace | `llm-api-call-tuning` |
-| Host `name` export | `llm-api-call-tuning` (`index.js:640`) |
+| Host `name` export | `llm-api-call-tuning` (`index.js:641`) |
 | Host module surface | `name`, `Config`, `DEFAULT_TUNE`, `TUNE_KEYS`, `TUNE_OPTIONS`, `TUNE_PROBLEMS`, `RETRY_MODES`, `RETRYABLE_CODES`, `OFFERED_RETRYABLE_CODES`, `DEFAULT_FETCH`, `FETCH_KEYS`, `FETCH_OPTIONS`, `PROVIDER_TIMEOUT_FIELDS`, `PROVIDER_TIMEOUT_KEYS`, `PROVIDER_TIMEOUT_OPTIONS`, `schemaLibrary`, `validateTune`, `apply`; **no** default export |
-| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `0.2.2-rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
+| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
 | Host side effect | A process-wide undici dispatcher wrapper, installed only while at least one fetch value is a number; the previous dispatcher is restored on clear/dispose only while the wrapper is still the current dispatcher. With both values `unset` — the shipped default — nothing is installed. Separately, one **in-memory** manual-retry desk per activation (no persisted state) and one authenticated prefix route on `/llm-api-call-tuning`. |
-| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2861`) |
-| Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2916-2924`) |
-| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2897-2903`) |
+| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2892`) |
+| Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2947-2955`) |
+| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2928-2933`) |
 | Manifest client injects | six entries in `package.json` `dsh.client.inject`: `dsh-client-connection`, `dsh-client-locale`, `dsh-client-ui-conversation` (dock slot), `dsh-client-ui-settings`, `dsh-client-ui-settings-general`, `dsh-api-remotes` |
 | Host ↔ Client wire | Settings reads/writes ride the shared settings form mirror (`configForms`), whose `mutate()` calls the Host `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:129-151`). The provider directory is read from the Client Remote namespace `llm`. The **only** plugin-owned RPC is the authenticated manual-retry route (`/llm-api-call-tuning`, endpoints `state`/`decide`), called through `connection.rpc.call` and specified under *Manual same-turn retry → Wire contract*. |
 | Mount patch seed | **nothing**: the row carries no `config`, so the global defaults start on the upstream code defaults, both fetch timers start `unset`, and a fresh install changes no provider behavior |
@@ -103,26 +103,26 @@ because `volatileForm()` only descends object roots
 whole settings section.
 
 For the six retry rows, the *Code default* column is the upstream resolution fallback
-(`retry-policy.ts:15-25`), also the value an unconfigured provider route resolves to
-(`retry-policy.ts:159-165`). It is recorded once in `index.js` (`DEFAULT_TUNE`, `TUNE_OPTIONS`) and
+(`retry-policy.ts:15-26`), also the value an unconfigured provider route resolves to
+(`retry-policy.ts:160-166`). It is recorded once in `index.js` (`DEFAULT_TUNE`, `TUNE_OPTIONS`) and
 pinned by `verify.mjs` against the upstream file text. The two fetch rows carry `unset` because their
 schema deliberately has no `.default()`: see *Fetch timeout fields (tri-state)*.
 
-`RETRYABLE_CODES` stays exactly the five upstream defaults, and every `.default()`, `DEFAULT_TUNE`,
-`DEFAULT_POLICY` and runtime fallback resolves to that array. `OFFERED_RETRYABLE_CODES` is the **ten**
-codes the schema's union and `validateTune()` accept: the same five followed by the opt-in extras
+`RETRYABLE_CODES` stays exactly the six upstream defaults, and every `.default()`, `DEFAULT_TUNE`,
+`DEFAULT_POLICY` and runtime fallback resolves to that array. `OFFERED_RETRYABLE_CODES` is the **eleven**
+codes the schema's union and `validateTune()` accept: the same six followed by the opt-in extras
 `STREAM_CLOSED`, `MALFORMED_RESPONSE`, `PI_AI_ERROR`, `HTTP_408`, `HTTP_409`. The schema widening only
 changes what may be *written*; it never changes what an absent, empty, or unrecognized stored list
 resolves to.
 
 | Field | Schemastery shape | Code default | Range (enforced by) |
 | --- | --- | --- | --- |
-| `mode` | `union([const('normal'), const('always')]).default('normal').volatile()` | `'normal'` | `'normal'` or `'always'` (upstream `resolveRetryPolicy` switch, `retry-policy.ts:168-201`) |
-| `maxRetries` | `number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(5).volatile()` | `5` | integer 0..9007199254740991 (upstream `number().step(1).min(0).max(Number.MAX_SAFE_INTEGER)`, `retry-policy.ts:92`; load-time `Number.isSafeInteger` assert `retry-policy.ts:173-175`) |
-| `initialDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(500).volatile()` | `500` | finite and > 0, at most 2147483647; must not exceed maxDelayMs (upstream schema `retry-policy.ts:85`; load-time asserts `retry-policy.ts:133-141`; the order rule is cross-field and lives in `validateTune`) |
-| `maxDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(10000).volatile()` | `10000` | finite and > 0, at most 2147483647; must not be below initialDelayMs (upstream schema `retry-policy.ts:86`; load-time asserts `retry-policy.ts:136-141`) |
-| `jitterRatio` | `number().min(0).max(1).default(0.1).volatile()` | `0.1` | number in [0, 1] (upstream schema `retry-policy.ts:87`; load-time assert `retry-policy.ts:142-144`) |
-| `retryableCodes` | `array(union(ten consts)).min(1).default(the five upstream codes).volatile()` — the union is `OFFERED_RETRYABLE_CODES` | `'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` | non-empty array of unique codes from the ten offered codes; defaults to the five upstream codes (upstream schema `retry-policy.ts:95-96` is `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`: the const branches publish the built-in choices to forms while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array; the executor matches exact strings, `packages/llm/llm-retry/src/index.ts:213`; upstream load-time asserts `retry-policy.ts:176-184` cover non-empty, non-empty-string and uniqueness only; the membership narrowing and the uniqueness guard on this plugin's own row are cross-field and live in `validateTune`) |
+| `mode` | `union([const('normal'), const('always')]).default('normal').volatile()` | `'normal'` | `'normal'` or `'always'` (upstream `resolveRetryPolicy` switch, `retry-policy.ts:169-202`) |
+| `maxRetries` | `number().step(1).min(0).max(Number.MAX_SAFE_INTEGER).default(5).volatile()` | `5` | integer 0..9007199254740991 (upstream `number().step(1).min(0).max(Number.MAX_SAFE_INTEGER)`, `retry-policy.ts:93`; load-time `Number.isSafeInteger` assert `retry-policy.ts:174-176`) |
+| `initialDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(500).volatile()` | `500` | finite and > 0, at most 2147483647; must not exceed maxDelayMs (upstream schema `retry-policy.ts:86`; load-time asserts `retry-policy.ts:134-142`; the order rule is cross-field and lives in `validateTune`) |
+| `maxDelayMs` | `number().min(Number.MIN_VALUE).max(2147483647).default(10000).volatile()` | `10000` | finite and > 0, at most 2147483647; must not be below initialDelayMs (upstream schema `retry-policy.ts:87`; load-time asserts `retry-policy.ts:137-142`) |
+| `jitterRatio` | `number().min(0).max(1).default(0.1).volatile()` | `0.1` | number in [0, 1] (upstream schema `retry-policy.ts:88`; load-time assert `retry-policy.ts:143-145`) |
+| `retryableCodes` | `array(union(eleven consts)).min(1).default(the six upstream codes).volatile()` — the union is `OFFERED_RETRYABLE_CODES` | `'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'` | non-empty array of unique codes from the eleven offered codes; defaults to the six upstream codes (upstream schema `retry-policy.ts:96-97` is `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`: the const branches publish the built-in choices to forms while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array; the executor matches exact strings, `packages/llm/llm-retry/src/index.ts:213`; upstream load-time asserts `retry-policy.ts:177-185` cover non-empty, non-empty-string and uniqueness only; the membership narrowing and the uniqueness guard on this plugin's own row are cross-field and live in `validateTune`) |
 | `headersTimeoutMs` | `number().step(1).min(0).max(2147483647).volatile()` — deliberately **no** `.default()` | `unset` | `unset` (absent materializes as `undefined`; `null` in `DEFAULT_FETCH`), or integer `0..2147483647`; `0` disables the timer (Host schema; `.step(1)` refuses fractions, `.min(0)` allows disabled, `.max` is the timer cap) |
 | `bodyTimeoutMs` | `number().step(1).min(0).max(2147483647).volatile()` — deliberately **no** `.default()` | `unset` | `unset` (absent materializes as `undefined`; `null` in `DEFAULT_FETCH`), or integer `0..2147483647`; `0` disables the timer (same Host schema bounds) |
 
@@ -153,29 +153,29 @@ unset default lives; flipping it to a number would seed a timer and is not the s
 
 schemastery has **no exclusive minimum**. Upstream states the same floor in its own schema
 (`initialDelayMs` / `maxDelayMs`: `z.number().min(Number.MIN_VALUE).max(MAX_TIMER_DELAY_MS)`,
-`retry-policy.ts:85-86`) and its `resolveBackoff` rejects non-finite values and `<= 0`
-(`retry-policy.ts:133-138`). `Number.MIN_VALUE` is the smallest positive double, so
+`retry-policy.ts:86-87`) and its `resolveBackoff` rejects non-finite values and `<= 0`
+(`retry-policy.ts:134-139`). `Number.MIN_VALUE` is the smallest positive double, so
 `0 < Number.MIN_VALUE`: `0` and every negative value are refused by `Config` while any positive
 configured delay passes. A delay of exactly `0` is therefore a Host-schema refusal, not a page-only
 refusal, and the page's own pre-check uses the same `> 0` rule.
 
 ### Rules the schema cannot express
 
-- **`initialDelayMs <= maxDelayMs`** (`retry-policy.ts:139-141`). Both fields are individually in range
+- **`initialDelayMs <= maxDelayMs`** (`retry-policy.ts:140-142`). Both fields are individually in range
   and schemastery accepts the tuple; `validateTune()` (Host) and `validateDraft()` (page) refuse it.
-- **Unique `retryableCodes`** (`retry-policy.ts:182-184`). A schemastery array cannot express "no
+- **Unique `retryableCodes`** (`retry-policy.ts:183-185`). A schemastery array cannot express "no
   duplicates", so `Config` accepts `['SERVER','SERVER']` and `validateTune()` is what refuses it. The
   page never submits duplicates, but a direct `settings.mutate` that bypasses the page can persist them
   in this plugin's own defaults row.
 - **The provider-owned schema is looser than this `Config`.** Upstream's schema is
   `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`
-  (`retry-policy.ts:95-96`), so it publishes the built-in choices as constants, admits any non-empty
+  (`retry-policy.ts:96-97`), so it publishes the built-in choices as constants, admits any non-empty
   string, and rejects an empty array; the resolver's load-time asserts still reject empty strings and
-  duplicates (`retry-policy.ts:176-184`) and the executor compares the stored strings with
-  `includes` (`packages/llm/llm-retry/src/index.ts:213`). The five-code list is **this plugin's own
-  default**, not an upstream limit. This page offers the ten `OFFERED_RETRYABLE_CODES`; a hand-written
+  duplicates (`retry-policy.ts:177-185`) and the executor compares the stored strings with
+  `includes` (`packages/llm/llm-retry/src/index.ts:213`). The six-code list is **this plugin's own
+  default**, not an upstream limit. This page offers the eleven `OFFERED_RETRYABLE_CODES`; a hand-written
   provider `retryPolicy` naming another string is shown as the offered subset (unknown entries are dropped
-  from the draft; an all-unknown list falls back to the five defaults), and the code list is only
+  from the draft; an all-unknown list falls back to the six defaults), and the code list is only
   rewritten when the user edits it.
 - **The fetch fields have no cross-field rule.** Their whole contract is the per-field tri-state above,
   so `validateTune()` does not cover them: the schema is the enforcement boundary, and `0` is valid.
@@ -195,7 +195,7 @@ the tune is safe to write:
 | `maxDelayMs` | must be finite, `> 0`, `<= 2147483647` |
 | `delayOrder` | `initialDelayMs` must not exceed `maxDelayMs` (only checked when both are individually valid) |
 | `jitterRatio` | must be finite and within `[0, 1]` |
-| `retryableCodes` | must be a non-empty array of unique strings from the ten offered codes (`OFFERED_RETRYABLE_CODES`); an absent value still falls back to the five upstream codes |
+| `retryableCodes` | must be a non-empty array of unique strings from the eleven offered codes (`OFFERED_RETRYABLE_CODES`); an absent value still falls back to the six upstream codes |
 
 Problem codes are emitted in that field order when several rules fail at once. A direct write of
 `{ initialDelayMs: 20000, maxDelayMs: 10000 }` is thus refused as `['delayOrder']`, not as two field
@@ -216,11 +216,11 @@ preset, never a fallback layer.
 - **The plugin's row is not a fallback.** A provider with no `retryPolicy` keeps resolving the upstream
   code defaults, not this plugin's stored defaults; the defaults are a value the user can copy, not a
   layer that silently feeds every route.
-- **The added retry codes are opt-in and off by default.** The page offers ten codes but every default,
-  every fallback and every untouched draft is the five upstream codes; an extra is written only after an
+- **The added retry codes are opt-in and off by default.** The page offers eleven codes but every default,
+  every fallback and every untouched draft is the six upstream codes; an extra is written only after an
   explicit tick. Route saves write only the leaves the user touched, so saving an untouched or default
-  route emits no `retryableCodes` op at all. The global card's preset starts on the five, and "Apply
-  defaults to all" projects that preset (five, unless the user explicitly ticked an extra on the global
+  route emits no `retryableCodes` op at all. The global card's preset starts on the six, and "Apply
+  defaults to all" projects that preset (six, unless the user explicitly ticked an extra on the global
   card too).
 - **The listing is derived from effective values, not from stored state.** The per-route tier shows a
   route only when it **deviates**: its effective stored retry policy differs in at least one leaf from
@@ -310,11 +310,17 @@ address:
 | --- | --- | --- | --- |
 | `deepseek-official` | `llm-deepseek` | `[]` | `['retryPolicy']` |
 | `deepseek-account` | `llm-deepseek-account` | `[]` | `['retryPolicy']` |
-| any `llm-pi-ai` route (e.g. `openrouter`) | `llm-pi-ai` | `['providers', <id>]` | `['providers', <id>, 'retryPolicy']` |
+| any `llm-pi-ai` DICT route (e.g. `openrouter`) | `llm-pi-ai` | `['providers', <id>]` | `['providers', <id>, 'retryPolicy']` |
+| any `llm-pi-ai` route served by a **provider ROW** | that row's entry id (e.g. `team-gateway`) | `[]` (the whole row config is the profile) | `['retryPolicy']` |
 
 `settingsNs` is whatever the adapter declares (`ctx.fiber.entry?.options.id ?? NS`, e.g.
-`llm-pi-ai/src/index.ts:178` for the path and `llm-deepseek/src/index.ts` for the namespace), so a
-profile that renames the row still works; the page never hardcodes a provider namespace. Only rows that
+`llm-pi-ai/src/index.ts:209` for the namespace and `llm-pi-ai/src/index.ts:192` for both address
+shapes; `llm-deepseek/src/index.ts` for the DeepSeek namespace), so a profile that renames the row
+still works; the page never hardcodes a provider namespace. A route served by a provider row (a
+`@deepseek-ai/dsh-llm-pi-ai/provider` entry) is
+addressed at that row's own namespace root, because the row's whole config section IS the profile;
+the directory distinguishes it from a dict route by its EMPTY `settingsPath`, and from a DeepSeek route
+by its provider id (see *Provider timeout families* below). Only rows that
 are **active** (present in `listProviders()`), declare a non-empty `settingsNs`, and hold a live shared
 form are addressable: they are the only routes the picker offers and the only ones a deviating list can
 contain. A declared-but-dormant directory entry (never in `listProviders()`), a route without a settings
@@ -325,10 +331,11 @@ read.
 The merged card's two halves address the **same provider namespace and the same provider settings
 path**, which is what makes the merge sound: for an `llm-pi-ai` route the retry leaves sit under
 `providers.<route>.retryPolicy` and the timeout leaves under `providers.<route>.` (one level up), and
-for the two DeepSeek routes both sit at the namespace root (`retryPolicy.*` and the flat timeout
-leaves). One card therefore writes one provider family with one save, at one revision fence.
+for a provider-row pi-ai route both sit at the row namespace root (`retryPolicy.*` and the flat timeout
+leaves), exactly like the two DeepSeek routes. One card therefore writes one provider family with one
+save, at one revision fence.
 
-The policy shape follows the upstream union (`retry-policy.ts:37-58`): `normal` carries `mode`,
+The policy shape follows the upstream union (`retry-policy.ts:38-59`): `normal` carries `mode`,
 `maxRetries`, `retryableCodes`, `backoff`; `always` carries `mode` and `backoff`, and the other two
 leaves are inactive. In an `always` draft the code checklist is **hidden**; the maximum-retries input
 stays visible and typable but is **ignored and not validated**, and a save clears any stored
@@ -347,9 +354,22 @@ into the same op list as the card's retry leaves.
 
 | Field | `settingsNs` | `settingsPath` + leaf | Code default | Accepted by the page |
 | --- | --- | --- | --- | --- |
-| `streamIdleTimeoutMs` | `llm-pi-ai`; `llm-deepseek`; `llm-deepseek-account` | `['providers', <route>, 'streamIdleTimeoutMs']`; `['streamIdleTimeoutMs']` at the two DeepSeek roots | `300000` ms (5 min), upstream `DEFAULT_STREAM_IDLE_TIMEOUT_MS` | blank = unset (package default), or integer `1..2147483647`; `0` refused |
-| `timeoutMs` | `llm-pi-ai` only | `['providers', <route>, 'timeoutMs']` | `unset` = SDK default (about `600000` ms); DSH records no default (`z.natural()`) | blank = unset (SDK default), or integer `1..2147483647`; `0` refused |
-| `filesApiTimeoutMs` | `llm-deepseek`; `llm-deepseek-account` only | `['filesApiTimeoutMs']` at the two DeepSeek roots | `20000` ms (20 s), upstream `DEFAULT_FILES_API_TIMEOUT_MS` | blank = unset (package default), or integer `1..2147483647`; `0` refused |
+| `streamIdleTimeoutMs` | `llm-pi-ai`; a pi-ai provider-row id; `llm-deepseek`; `llm-deepseek-account` | `['providers', <route>, 'streamIdleTimeoutMs']`; `['streamIdleTimeoutMs']` at a pi-ai provider-row root and at the two DeepSeek roots | `300000` ms (5 min), upstream `DEFAULT_STREAM_IDLE_TIMEOUT_MS` | blank = unset (package default), or integer `1..2147483647`; `0` refused |
+| `timeoutMs` | `llm-pi-ai`; a pi-ai provider-row id | `['providers', <route>, 'timeoutMs']`; `['timeoutMs']` at a pi-ai provider-row root | `unset` = SDK default (about `600000` ms); DSH records no default (`z.natural()`) | blank = unset (SDK default), or integer `1..2147483647`; `0` refused |
+| `filesApiTimeoutMs` | `llm-deepseek`; `llm-deepseek-account` only | `['filesApiTimeoutMs']` at the two DeepSeek roots (never a pi-ai route) | `20000` ms (20 s), upstream `DEFAULT_FILES_API_TIMEOUT_MS` | blank = unset (package default), or integer `1..2147483647`; `0` refused |
+
+**Provider timeout families.** The card renders its family's fields: `streamIdleTimeoutMs` for both
+families, `timeoutMs` for pi-ai and `filesApiTimeoutMs` for DeepSeek. The family is derived
+structurally from the joined directory row. A `providers` first segment is an `llm-pi-ai` DICT route.
+An EMPTY `settingsPath` is a **row-root** address, which is DeepSeek when the provider id is
+`deepseek-official` or `deepseek-account`, and pi-ai otherwise: the two shipped DeepSeek adapters are
+the only non-pi-ai LLM providers, so an `llm-pi-ai/provider` row is the only other row-root shape the
+Host can produce. Any other (unrecognized) path shape keeps the previous DeepSeek fallback.
+**Limitation:** a third-party adapter that exposed a row-root profile under a non-DeepSeek provider id
+would be rendered with the pi-ai field set; DSH ships no such adapter, and the page still writes only
+the leaves the user edits, at the row root the directory declared. `verify.mjs` pins the two DeepSeek
+provider ids to the adapters that register them, so a rename fails loudly instead of silently changing
+the family.
 
 **Blank = unset = keep the package/SDK default.** The card seeds the timeout draft from the **user
 layer** only: a stored override paints its number, and an untouched route paints blank even when the
@@ -406,14 +426,14 @@ Every write is one atomic list of **leaf-path operations** (`SettingsPathOp`):
     { "op": "set", "path": ["initialDelayMs"], "value": 500 },
     { "op": "set", "path": ["maxDelayMs"], "value": 10000 },
     { "op": "set", "path": ["jitterRatio"], "value": 0.1 },
-    { "op": "set", "path": ["retryableCodes"], "value": ["EMPTY_RESPONSE", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"] },
+    { "op": "set", "path": ["retryableCodes"], "value": ["EMPTY_RESPONSE", "INVALID_TOOL_ARGUMENTS", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"] },
     { "op": "set", "path": ["headersTimeoutMs"], "value": 0 },
     { "op": "unset", "path": ["bodyTimeoutMs"] }
   ]
   ```
 
   Both sub-groups travel in that ONE write at ONE revision fence. The global card always writes all
-  six retry leaves, so its `retryableCodes` leaf is the card's current draft: the five defaults on a
+  six retry leaves, so its `retryableCodes` leaf is the card's current draft: the six defaults on a
   fresh or untouched card, and an extra only after the user explicitly ticks it here. The global card's
   **Reset to system defaults** is the fetch-only Reset documented below; the six retry defaults have no
   reset op (saving the code-default values is the equivalent).
@@ -440,7 +460,7 @@ Every write is one atomic list of **leaf-path operations** (`SettingsPathOp`):
   collapse below stays sound (an all-unset list means the route is at the code defaults). That is also
   what keeps the opt-in code list inert: an untouched `retryableCodes` list produces no op, so a default
   route can never gain an extra code from Save. `retryableCodes` is compared as an ordered list over the
-  ten offered codes. In an `always` draft the two normal-only leaves are inactive, so a stored
+  eleven offered codes. In an `always` draft the two normal-only leaves are inactive, so a stored
   `maxRetries`/`retryableCodes` is `unset` instead (regardless of dirtiness, because the mode change
   deactivates them), keeping the upstream union's shape. When the resulting list is non-empty and
   contains **only** unsets, it collapses into the single reset op:
@@ -498,13 +518,13 @@ Every write is one atomic list of **leaf-path operations** (`SettingsPathOp`):
 - **Route card Reset to global** — one write that copies the **SAVED** global retry preset onto the
   route and clears the timeout overrides, in that order. Every managed retry leaf is `set` (iterated
   from `RETRY_FIELDS`, so all six are always covered; `retryableCodes` carries exactly the saved global
-  code list, never the offered ten unless the preset stores an extra). The paths are the same
+  code list, never the offered eleven unless the preset stores an extra). The paths are the same
   `retryPolicy` / `backoff` paths Save uses, and in `always` mode the two normal-only leaves are still
   written: the upstream union accepts them (`ALWAYS_POLICY_KEYS`) and ignores them until the route
   returns to `normal`. The timeout half is the inherit-style `timeoutResetOps` list, because a timeout
   has no per-provider global counterpart — inheriting the package/SDK default is its global-effective
   state. For a saved preset of `{ mode: 'normal', maxRetries: 7, initialDelayMs: 800, maxDelayMs:
-  20000, jitterRatio: 0.2, retryableCodes: [the five defaults] }` the write is:
+  20000, jitterRatio: 0.2, retryableCodes: [the six defaults] }` the write is:
 
   ```json
   [
@@ -513,7 +533,7 @@ Every write is one atomic list of **leaf-path operations** (`SettingsPathOp`):
     { "op": "set", "path": ["providers", "openrouter", "retryPolicy", "backoff", "initialDelayMs"], "value": 800 },
     { "op": "set", "path": ["providers", "openrouter", "retryPolicy", "backoff", "maxDelayMs"], "value": 20000 },
     { "op": "set", "path": ["providers", "openrouter", "retryPolicy", "backoff", "jitterRatio"], "value": 0.2 },
-    { "op": "set", "path": ["providers", "openrouter", "retryPolicy", "retryableCodes"], "value": ["EMPTY_RESPONSE", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"] },
+    { "op": "set", "path": ["providers", "openrouter", "retryPolicy", "retryableCodes"], "value": ["EMPTY_RESPONSE", "INVALID_TOOL_ARGUMENTS", "RATE_LIMIT", "SERVER", "TIMEOUT", "TRANSPORT"] },
     { "op": "unset", "path": ["providers", "openrouter", "streamIdleTimeoutMs"] },
     { "op": "unset", "path": ["providers", "openrouter", "timeoutMs"] }
   ]
@@ -693,9 +713,9 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
-   On Cordis 4.1.0 (post-`0.2.2-rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   On Cordis 4.1.0 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
    **calling** plugin's context, so it is invoked through a nested scope that injected
-   `connection.authentication`; on the released `0.2.2-rc.5` tag that sub-service does not exist and the
+   `connection.authentication`; on the released `rc.5` tag that sub-service does not exist and the
    direct call is the fallback (the plugin stays active on either Host generation).
 2. Endpoint segment: only `state` and `decide` under the channel prefix, exactly one segment matching
    `[A-Za-z0-9_$.-]+`; anything else is `404`.
@@ -740,7 +760,7 @@ nothing when no decision is pending.
   listener's watcher gate needs a recent page poll, so the plugin still boots and degrades to the old
   failure path. The nested `connection.authentication` inject is optional in the same way: an
   unsatisfied `ctx.inject` never fails the plugin, so the row also stays active on the released
-  `0.2.2-rc.5` tag, whose `admit()` needs no inject.
+  `rc.5` tag, whose `admit()` needs no inject.
 - **Crash-closed turns are out of reach.** A turn already closed by a Host crash/restart (`interrupted`)
   or a headless run keeps today's behavior: there is no browser to prompt and no live waterfall to park.
 
@@ -775,7 +795,7 @@ nothing when no decision is pending.
   decision deadline are the only bounds; `maxRetries` and `retryableCodes` are not consulted and no
   `llm/retry` event is logged, so this path is not part of the automatic retry accounting.
 - **Per route, not per model, and there is no per-model seam.** DSH captures one retry policy per
-  **provider route** at adapter registration (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:79-80`), and
+  **provider route** at adapter registration (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and
   the agent/request-error payload carries the provider but no model
   (`packages/core/agent/src/runtime-types.ts:390`). A per-model override would be stored and rendered
   but never applied, so the page deliberately does not offer one and does not relabel routes as models.
@@ -789,7 +809,7 @@ nothing when no decision is pending.
   a route's deviation cannot be proven, and writing a timeout leaf would materialize a partial provider
   profile and could activate a dormant route. Such a route therefore never appears and is never written.
 - **The provider directory is read once, when the section mounts.** `readProviders()` runs in one
-  mount effect (`client.js:2236-2245`) and the page does **not** subscribe to
+  mount effect (`client.js:2266-2276`) and the page does **not** subscribe to
   `llm/adapters-updated`, `settings/document-updated`, or `connection/reset` the way the Models page
   does (`packages/client/ui-settings-models/src/client/index.ts:129-136`). Provider **form** snapshots
   are subscribed, so the deviating list and the picker still recompute when a provider form changes;
@@ -798,19 +818,19 @@ nothing when no decision is pending.
 - **Only the deployment's own directory is addressable.** A provider route that is not returned by
   `llm.listProviders()` / `llm.listConfigurableProviders()` cannot be edited here; the page does not
   guess namespaces.
-- **The offered list is a page-level subset, and the five-code default is this plugin's own.** Upstream's
-  schema is `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)` (`retry-policy.ts:95-96`) and the executor matches exact
+- **The offered list is a page-level subset, and the six-code default is this plugin's own.** Upstream's
+  schema is `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)` (`retry-policy.ts:96-97`) and the executor matches exact
   string codes (`packages/llm/llm-retry/src/index.ts:213`), so upstream is not limited to five and does
-  not check membership. The page offers ten codes and defaults to the five upstream ones; a hand-stored
-  code outside the ten is not a Host error, is shown by normalizing the draft to the offered subset, and
+  not check membership. The page offers eleven codes and defaults to the six upstream ones; a hand-stored
+  code outside the eleven is not a Host error, is shown by normalizing the draft to the offered subset, and
   is only dropped from the user layer when the code list is actually rewritten (a route save writes only
   touched leaves, so an untouched exotic list survives; the global card's Save always rewrites its six
   leaves and therefore normalizes the plugin's own preset). The narrowing is the page's UX choice, not an
   upstream rule.
-- **The added retry codes are opt-in and off by default.** Ten codes are offered but the five upstream
+- **The added retry codes are opt-in and off by default.** Eleven codes are offered but the six upstream
   codes are pre-selected; an extra is written only after an explicit tick. An untouched or default route
   save writes no `retryableCodes` op, so merely visiting or saving the page cannot activate an extra. The
-  global card's preset is the five unless an extra is ticked there, and "Apply defaults to all" projects
+  global card's preset is the six unless an extra is ticked there, and "Apply defaults to all" projects
   that preset.
 - **`CONTEXT_WINDOW_EXCEEDED` and `IMAGE_OFFLOAD_REQUIRED` are deliberately not offered.** In `normal`
   mode a listed code is retried by the retry executor **before** it delegates to `next()`
@@ -826,7 +846,7 @@ nothing when no decision is pending.
   documented range says "finite". The page's own parser and `validateTune()` both refuse `NaN`, and
   `verify.mjs` pins this schemastery behaviour so a change in either direction is noticed.
 - **The runtime policy is read from the provider, not re-validated by this plugin.** A hand-written
-  provider `retryPolicy` is accepted if the provider's own schema accepts it; the page's ten-code
+  provider `retryPolicy` is accepted if the provider's own schema accepts it; the page's eleven-code
   offered list and cross-field rules describe what the page will write, not a Host-side guarantee.
 - **The page's local validation is not the Host schema.** A direct `settings.mutate` (or a hand-edited
   profile patch) can still write a provider policy that the provider's own loader will reject at load
@@ -867,7 +887,7 @@ no `whileServed` gate and no deferred registration. The dock is registered **bef
 guard (it is a Conversation-page contribution that must work on a Host that serves no settings form for
 this row). `configForms` is a **declared** client inject, so a composition without the settings service
 parks this fiber before `apply` runs: neither the dictionaries nor the section are registered and the
-page simply does not activate. The `forms === undefined` guard in `client.js:2911` is belt-and-braces
+page simply does not activate. The `forms === undefined` guard in `client.js:2942` is belt-and-braces
 for a direct harness/composition that calls `apply` regardless; in a real composition it is never
 reached.
 
@@ -972,7 +992,7 @@ deviating list and the picker.
 
 ### Page copy
 
-The en and zh dictionaries are inline in `client.js` and carry the **same 134 keys**. English copy never
+The en and zh dictionaries are inline in `client.js` and carry the **same 135 keys**. English copy never
 contains CJK text; every key has a non-empty Chinese value. The nav label is the `nav` key, the page
 header/title is the `title` key, and `intro` describes the two tiers (the global card, then the
 deviating-only per-route cards). The merged layout introduced `global.*` (card heading, description,
@@ -980,8 +1000,9 @@ deviating-only per-route cards). The merged layout introduced `global.*` (card h
 all-listed notes, the two sub-group titles, and the picked-card hint), `status.routeReset`,
 `status.resetToGlobal`, `provider.resetToGlobal` / `provider.resettingToGlobal`,
 `apply.outcome.*` (including `apply.outcome.skipped`), the per-field `field.*` copy shared by the global
-retry sub-group and every route card, and the five `code.*` labels for the opt-in extras
-(`code.STREAM_CLOSED`, `code.MALFORMED_RESPONSE`, `code.PI_AI_ERROR`, `code.HTTP_408`, `code.HTTP_409`).
+retry sub-group and every route card, and one `code.*` label per offered code — the six defaults
+(including `code.INVALID_TOOL_ARGUMENTS`) plus the five opt-in extras (`code.STREAM_CLOSED`,
+`code.MALFORMED_RESPONSE`, `code.PI_AI_ERROR`, `code.HTTP_408`, `code.HTTP_409`).
 `field.retryableCodes.description` states the opt-in behaviour, and `provider.alwaysNote` /
 `mode.always` carry the corrected always-mode wording. The six `manualRetry.*` keys are the dock's
 copy: `aria`, `title`, `retry`, `dismiss`, `attempt`, and `expired`. The previous layout's separate `defaults.heading`/`defaults.note`, `fetch.save`/`fetch.saving`/
@@ -995,7 +1016,7 @@ The first card carries `global.heading` / `global.description` and two labeled s
 
 - **Retries** (`global.retriesHeading`, description `defaults.description`): the six retry controls from
   `renderRetryFields` — `mode`, `maxRetries`, `initialDelayMs`, `maxDelayMs`, `jitterRatio`, and the
-  ten-checkbox `retryableCodes` fieldset, of which exactly the five upstream codes start checked. They
+  eleven-checkbox `retryableCodes` fieldset, of which exactly the six upstream codes start checked. They
   are seeded from this plugin's own `snapshot.value` and are a preset: saving them changes no provider.
   The global card always renders the checklist, even in `always` mode, because it owns the preset rather
   than a live policy.
@@ -1010,7 +1031,7 @@ The first card carries `global.heading` / `global.description` and two labeled s
 One **Save global settings** (`global.save`) validates both drafts and submits the combined op list
 documented in *Write operation shapes* at one revision fence; it is disabled while either draft is
 invalid, the form is not ready/writable, or this card's own save/Reset/apply is in flight. It always
-writes all six retry leaves, so the stored `retryableCodes` is the card's draft: the five defaults on a
+writes all six retry leaves, so the stored `retryableCodes` is the card's draft: the six defaults on a
 fresh or untouched card, and an extra only after the user explicitly ticks it here. **Apply defaults to
 all active providers** (`defaults.applyAll`) copies the validated retry values into every target row
 (active, non-empty `settingsNs`, live form) with the classic six-leaf `retryPolicyOps` write, re-gating
@@ -1035,14 +1056,15 @@ Each deviating (or picked) route renders one merged `RouteCard`:
   (`timeouts.protocol`; pi-ai reads `snapshot.value.providers.<route>.api` and falls back to
   `timeouts.protocol.catalog`, DeepSeek always renders `anthropic-messages`).
 - **Retry policy** sub-group (`routes.retryHeading`): the same six retry controls seeded from
-  `[...settingsPath, 'retryPolicy']`. In `normal` mode the code fieldset renders the **ten** offered
-  checkboxes with the stored codes ticked (five on an untouched route); in an `always` draft the
+  `[...settingsPath, 'retryPolicy']`. In `normal` mode the code fieldset renders the **eleven** offered
+  checkboxes with the stored codes ticked (six on an untouched route); in an `always` draft the
   checklist is hidden, the maximum-retries input stays visible but is ignored and not validated, and
   `provider.alwaysNote` warns that always retries every failure including permanent ones with no limit.
   Retry saves write only the leaves the user touched, so an untouched code list writes nothing.
-- **Timeouts** sub-group (`routes.timeoutsHeading`): the family's fields — a pi-ai card shows
-  `streamIdleTimeoutMs` and `timeoutMs`, a DeepSeek card shows `streamIdleTimeoutMs` and
-  `filesApiTimeoutMs`. Each is a text input seeded from the user layer, carries a per-field
+- **Timeouts** sub-group (`routes.timeoutsHeading`): the family's fields — a pi-ai card (dict route at
+  `providers.<route>`, or provider-row route at the row root) shows `streamIdleTimeoutMs` and
+  `timeoutMs`; a DeepSeek card shows `streamIdleTimeoutMs` and `filesApiTimeoutMs`. Each is a text
+  input seeded from the user layer, carries a per-field
   override marker and an **Unlimited** preset, and validates locally (`error.<key>`) exactly as
   described in *Provider timeout fields*. The non-blocking SDK/transport advisories
   (`timeouts.advisory.sdkFirst`, `timeouts.advisory.transportFirst`) render per card.
@@ -1069,9 +1091,11 @@ the fetch tri-state: unset/absent/null, `0` disabled, boundaries, and the refuse
 (no install when unset; install and nullish-fill when numeric; `0` pass-through; live re-read on
 `loader/volatile-update`/`app-boot/config-reload`; restore-on-clear; restore-on-dispose only while still
 current; `NODE_USE_ENV_PROXY`; missing-`undici` warn-once no-op in a child process), the en/zh copy
-parity (134 keys), the offered ten retryable codes vs the five defaults (the `OFFERED_RETRYABLE_CODES`
+parity (135 keys), the offered eleven retryable codes vs the six defaults (the `OFFERED_RETRYABLE_CODES`
 order and export, `Config`'s union/default split, and `validateTune`'s membership check), the
-provider-timeout metadata and the upstream schema/defaults it mirrors, the client registration and the
+provider-timeout metadata and the upstream schema/defaults it mirrors (including the row-root
+`llm-pi-ai/provider` directory shape and the two DeepSeek provider ids the family classifier keys on),
+the client registration and the
 merged page contract (one global card first with both sub-groups; the old separate retry and timeout
 sections absent; the deviating-only listing rule including the stored-but-equal case; the picker's
 exclusion set and local-only Add; an empty state; revert to a DEFAULT global value emitting `unset` and
@@ -1084,7 +1108,9 @@ timeout, per-turn cap and nonce/stale handling, the authenticated route's guard 
 error codes, and the dock's render/poll/decide behavior), the validation,
 refusal, per-write gate/skip, and revision-retry paths, the provider-directory join and its degradation,
 the route card (family visibility, user-layer seeding, protocol display, advisories, active-only gate,
-Unlimited preset, zero rejection), and the docs' field tables in both languages. The "managed
+Unlimited preset, zero rejection), a row-served pi-ai route rendered with the pi-ai field set and
+saving its timeout leaves at the row namespace root, and the docs' field tables in both languages.
+The "managed
 elsewhere" classification is exercised as a **defensive unit test** of `submitOps`/`refusalKind` with a
 rejecting fake form, not as real `ConfigForm` behaviour. It does **not** boot a Host or a browser: live
 GUI behaviour, the real nav row, next-request latency, whether a real HTTP request actually times out,

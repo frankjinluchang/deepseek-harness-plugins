@@ -440,7 +440,7 @@ const TUNE_VALUE = Object.freeze({
   initialDelayMs: 500,
   maxDelayMs: 10_000,
   jitterRatio: 0.1,
-  retryableCodes: Object.freeze(['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']),
+  retryableCodes: Object.freeze(['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT']),
 })
 
 /** A deep copy of {@link TUNE_VALUE}, for fixtures that need a per-route section. */
@@ -471,6 +471,20 @@ const CONFIGURABLE = [
   { provider: 'deepseek-account', displayName: 'DeepSeek Account', settingsNs: 'llm-deepseek-account', settingsPath: [] },
   { provider: 'openrouter', displayName: 'OpenRouter', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'openrouter'] },
 ]
+
+/**
+ * A route served by an `llm-pi-ai/provider` ROW: the row's whole config is the
+ * provider profile, so the directory addresses the row's namespace root with an
+ * EMPTY `settingsPath` (a dict route addresses `['providers', <id>]`, and a
+ * DeepSeek route also addresses its namespace root but under its own provider
+ * id). Its row-root shape is what `timeoutFamily` has to classify.
+ */
+const ROW_SERVED = Object.freeze({
+  registered: Object.freeze({ id: 'team-gateway', name: 'Team Gateway' }),
+  configurable: Object.freeze({
+    provider: 'team-gateway', displayName: 'Team Gateway', settingsNs: 'team-gateway', settingsPath: [],
+  }),
+})
 
 /**
  * Build the form doubles for one mount. The base fixture makes exactly ONE
@@ -743,10 +757,10 @@ function providersCard(page) {
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-llm-api-call-tuning', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.2.2-rc.5', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.version, '0.2.3-alpha.4', `version drifted to ${String(manifest.version)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
-  assert.equal(manifest.engines?.dsh, '^0.2.2-rc.5', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.engines?.dsh, '^0.2.3-alpha.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
   assert.equal(manifest.dsh?.client?.platform, 'web', `dsh.client.platform drifted to ${String(manifest.dsh?.client?.platform)}`)
   assert.deepEqual(
@@ -870,7 +884,7 @@ await check('DEFAULT_TUNE is exactly the six upstream retry-policy constants and
       initialDelayMs: 500,
       maxDelayMs: 10_000,
       jitterRatio: 0.1,
-      retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
+      retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'],
     },
     `DEFAULT_TUNE drifted: ${JSON.stringify(host.DEFAULT_TUNE)}`,
   )
@@ -891,7 +905,7 @@ await check('RETRY_MODES, RETRYABLE_CODES, and TUNE_PROBLEMS are frozen and exac
   assert.equal(Object.isFrozen(host.RETRY_MODES), true, 'RETRY_MODES must stay frozen')
   assert.deepEqual(plain(host.RETRY_MODES), ['normal', 'always'], 'RETRY_MODES drifted')
   assert.equal(Object.isFrozen(host.RETRYABLE_CODES), true, 'RETRYABLE_CODES must stay frozen')
-  assert.deepEqual(plain(host.RETRYABLE_CODES), ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'], 'RETRYABLE_CODES drifted')
+  assert.deepEqual(plain(host.RETRYABLE_CODES), ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'], 'RETRYABLE_CODES drifted')
   assert.equal(Object.isFrozen(host.TUNE_PROBLEMS), true, 'TUNE_PROBLEMS must stay frozen')
   assert.deepEqual(plain(host.TUNE_PROBLEMS), {
     mode: 'mode',
@@ -904,20 +918,20 @@ await check('RETRY_MODES, RETRYABLE_CODES, and TUNE_PROBLEMS are frozen and exac
   }, 'TUNE_PROBLEMS drifted')
 })
 
-await check('OFFERED_RETRYABLE_CODES is the frozen ten-code superset, and the default constant stays exactly the five', () => {
+await check('OFFERED_RETRYABLE_CODES is the frozen eleven-code superset, and the default constant stays exactly the six', () => {
   assert.equal(Object.isFrozen(host.OFFERED_RETRYABLE_CODES), true, 'OFFERED_RETRYABLE_CODES must stay frozen')
   assert.deepEqual(plain(host.OFFERED_RETRYABLE_CODES), [
-    'EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT',
+    'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT',
     'STREAM_CLOSED', 'MALFORMED_RESPONSE', 'PI_AI_ERROR', 'HTTP_408', 'HTTP_409',
   ], `OFFERED_RETRYABLE_CODES drifted: ${JSON.stringify(plain(host.OFFERED_RETRYABLE_CODES))}`)
   assert.equal(host.OFFERED_RETRYABLE_CODES.length, host.RETRYABLE_CODES.length + 5, 'exactly five opt-in extras must be offered')
   assert.deepEqual(
     [...host.OFFERED_RETRYABLE_CODES.slice(0, host.RETRYABLE_CODES.length)],
     [...host.RETRYABLE_CODES],
-    'the offered list must LEAD with the frozen five defaults, in order',
+    'the offered list must LEAD with the frozen six defaults, in order',
   )
-  assert.deepEqual(plain(host.RETRYABLE_CODES), ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'], 'RETRYABLE_CODES (the default) must stay exactly the five upstream codes')
-  assert.deepEqual(plain(host.DEFAULT_TUNE.retryableCodes), [...host.RETRYABLE_CODES], 'DEFAULT_TUNE.retryableCodes must stay the five defaults, never the offered ten')
+  assert.deepEqual(plain(host.RETRYABLE_CODES), ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'], 'RETRYABLE_CODES (the default) must stay exactly the six upstream codes')
+  assert.deepEqual(plain(host.DEFAULT_TUNE.retryableCodes), [...host.RETRYABLE_CODES], 'DEFAULT_TUNE.retryableCodes must stay the six defaults, never the offered eleven')
   const offered = new Set(host.OFFERED_RETRYABLE_CODES)
   for (const defaultCode of host.RETRYABLE_CODES) {
     assert.equal(offered.has(defaultCode), true, `the offered set lost the default code ${defaultCode}`)
@@ -1153,13 +1167,13 @@ await check('the upstream retry-policy code defaults parse to exactly DEFAULT_TU
   assert.equal(defaults.initialDelayMs, host.DEFAULT_TUNE.initialDelayMs, `upstream initialDelayMs ${defaults.initialDelayMs} != DEFAULT_TUNE ${host.DEFAULT_TUNE.initialDelayMs}`)
   assert.equal(defaults.maxDelayMs, host.DEFAULT_TUNE.maxDelayMs, `upstream maxDelayMs ${defaults.maxDelayMs} != DEFAULT_TUNE ${host.DEFAULT_TUNE.maxDelayMs}`)
   assert.equal(defaults.jitterRatio, host.DEFAULT_TUNE.jitterRatio, `upstream jitterRatio ${defaults.jitterRatio} != DEFAULT_TUNE ${host.DEFAULT_TUNE.jitterRatio}`)
-  // The code list is entries of EMPTY_RESPONSE_CODE plus four literals. The
+  // The code list is entries of EMPTY_RESPONSE_CODE plus five literals. The
   // declaration carries a `: readonly BuiltinLlmFailureCode[]` annotation before
   // the `=`, so the match admits (but does not require) that annotation.
   const block = /DEFAULT_RETRYABLE_CODES(?:\s*:\s*readonly\s+BuiltinLlmFailureCode\[\])?\s*=\s*Object\.freeze\(\[([\s\S]*?)\]\)/.exec(upstreamSource())
   assert.ok(block !== null, 'the upstream DEFAULT_RETRYABLE_CODES block is missing')
   const upstreamCodes = [...block[1].matchAll(/'([A-Z_]+)'/g)].map(match => match[1])
-  assert.equal(upstreamCodes.length, 4, `the upstream code list has ${upstreamCodes.length} string literals: ${JSON.stringify(upstreamCodes)}`)
+  assert.equal(upstreamCodes.length, 5, `the upstream code list has ${upstreamCodes.length} string literals: ${JSON.stringify(upstreamCodes)}`)
   assert.equal(/EMPTY_RESPONSE_CODE/.test(block[1]), true, 'the upstream code list no longer starts from EMPTY_RESPONSE_CODE')
   assert.deepEqual([...host.RETRYABLE_CODES].filter(code => code !== 'EMPTY_RESPONSE'), upstreamCodes, 'the upstream literal codes drifted from RETRYABLE_CODES')
   assert.deepEqual(plain(host.DEFAULT_TUNE.retryableCodes), [...host.RETRYABLE_CODES], 'the default code list drifted from RETRYABLE_CODES')
@@ -1173,7 +1187,7 @@ await check('the upstream schema and load-time asserts still match the values an
     // The code array is a union: the built-in choices as constants (so settings
     // forms can render them) plus a free string branch for provider-specific
     // codes. `.min(1)` is the non-empty bound; `.default(...)` still seeds the
-    // five upstream defaults.
+    // six upstream defaults.
     ['the retryable-code array default', /retryableCodes: z\.array\(z\.union\(\[\.\.\.RETRY_CODE_CHOICES\.map\(code => z\.const\(code\)\), z\.string\(\)\.min\(1\)\]\)\)\s*\.min\(1\)\.default\(\[\.\.\.DEFAULT_RETRYABLE_CODES\]\)/],
     ['the initial-delay schema bounds', /initialDelayMs: z\.number\(\)\.min\(Number\.MIN_VALUE\)\.max\(MAX_TIMER_DELAY_MS\)\.default\(DEFAULT_INITIAL_DELAY_MS\)/],
     ['the max-delay schema bounds', /maxDelayMs: z\.number\(\)\.min\(Number\.MIN_VALUE\)\.max\(MAX_TIMER_DELAY_MS\)\.default\(DEFAULT_MAX_DELAY_MS\)/],
@@ -1203,10 +1217,12 @@ await check('the upstream schema and load-time asserts still match the values an
   }
 })
 
-await check('the three provider retry-policy addresses still exist in the DSH sources', () => {
+await check('the provider retry-policy addresses, row-root shape, and DeepSeek route ids still exist in the DSH sources', () => {
   const files = {
     deepseek: join(checkout, 'packages/llm/llm-deepseek/src/config.ts'),
+    deepseekApiKey: join(checkout, 'packages/llm/llm-deepseek-api-key/src/index.ts'),
     account: join(checkout, 'packages/llm/llm-deepseek-account/src/config.ts'),
+    accountIndex: join(checkout, 'packages/llm/llm-deepseek-account/src/index.ts'),
     piAiConfig: join(checkout, 'packages/llm/llm-pi-ai/src/config.ts'),
     piAiIndex: join(checkout, 'packages/llm/llm-pi-ai/src/index.ts'),
   }
@@ -1214,7 +1230,9 @@ await check('the three provider retry-policy addresses still exist in the DSH so
     assert.ok(existsSync(file), `the ${label} source ${file} does not exist`)
   }
   const deepseek = readFileSync(files.deepseek, 'utf8')
+  const deepseekApiKey = readFileSync(files.deepseekApiKey, 'utf8')
   const account = readFileSync(files.account, 'utf8')
+  const accountIndex = readFileSync(files.accountIndex, 'utf8')
   const piAiConfig = readFileSync(files.piAiConfig, 'utf8')
   const piAiIndex = readFileSync(files.piAiIndex, 'utf8')
   assert.match(deepseek, /retryPolicy: RetryPolicySchema\.volatile\(\),/, 'llm-deepseek no longer declares retryPolicy at its settings root')
@@ -1222,7 +1240,17 @@ await check('the three provider retry-policy addresses still exist in the DSH so
   assert.match(account, /\.\.\.protocolFields,/, 'llm-deepseek-account no longer spreads protocolFields, so it may have lost retryPolicy')
   assert.match(piAiConfig, /retryPolicy: RetryPolicySchema,/, 'llm-pi-ai no longer declares retryPolicy in its provider profile')
   assert.match(piAiConfig, /providers: z\.dict\(profile\)\.default\(\{\}\)\.volatile\(\),/, 'llm-pi-ai no longer declares the providers dict')
-  assert.match(piAiIndex, /settingsPath: \['providers', provider\],/, 'llm-pi-ai no longer addresses providers.<id> in its directory entry')
+  // A dict route addresses `providers.<id>`; a route served by an
+  // `llm-pi-ai/provider` row addresses the row's own namespace root (empty
+  // path) because the whole row config is the profile. The inline conditional
+  // means neither branch ends in a trailing comma.
+  assert.match(piAiIndex, /\{ settingsNs, settingsPath: \['providers', provider\] \}/, 'llm-pi-ai no longer addresses providers.<id> in its directory entry')
+  assert.match(piAiIndex, /\{ settingsNs: row, settingsPath: \[\] \}/, 'llm-pi-ai no longer addresses a provider-row route at the row root')
+  // The client classifier uses the two shipped DeepSeek route ids to tell a
+  // row-root pi-ai route apart from a DeepSeek route. Pin those ids to the
+  // adapters that register them.
+  assert.match(deepseekApiKey, /const PROVIDER = 'deepseek-official'/, 'the DeepSeek official route id changed')
+  assert.match(accountIndex, /const PROVIDER = 'deepseek-account'/, 'the DeepSeek account route id changed')
 })
 
 await check('MAX_TIMER_DELAY_MS is the same literal the plugin records', () => {
@@ -1267,7 +1295,7 @@ await check('Config declares all six fields as volatile nodes with the frozen sh
       assert.equal(node.meta?.[metaKey], value, `${key}.${metaKey} drifted: expected ${String(value)}, got ${String(node.meta?.[metaKey])}`)
     }
   }
-  assert.deepEqual(plain(host.Config.dict.retryableCodes.meta.default), [...host.RETRYABLE_CODES], 'the retryableCodes schema default is not the five codes')
+  assert.deepEqual(plain(host.Config.dict.retryableCodes.meta.default), [...host.RETRYABLE_CODES], 'the retryableCodes schema default is not the six codes')
   assert.deepEqual(plain(host.Config.dict.retryableCodes.inner?.type ?? null), 'union', 'retryableCodes must be an array of union(const) allowlisted codes')
 })
 
@@ -1317,20 +1345,20 @@ await check('the schema accepts every valid shape, including mode always and the
     ['jitter 0', { jitterRatio: 0 }],
     ['jitter 1', { jitterRatio: 1 }],
     ['one code', { retryableCodes: ['SERVER'] }],
-    ['all five codes', { retryableCodes: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] }],
+    ['all six codes', { retryableCodes: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] }],
   ]
   for (const [label, input] of cases) {
     assert.doesNotThrow(() => host.Config(input), `Config must accept ${label}`)
   }
 })
 
-await check('Config accepts every offered code, refuses non-offered codes, and keeps the five-code default', () => {
+await check('Config accepts every offered code, refuses non-offered codes, and keeps the six-code default', () => {
   for (const code of host.OFFERED_RETRYABLE_CODES) {
     assert.doesNotThrow(() => host.Config({ retryableCodes: [code] }), `Config must accept the offered code ${code}`)
   }
-  assert.doesNotThrow(() => host.Config({ retryableCodes: [...host.OFFERED_RETRYABLE_CODES] }), 'Config must accept the full ten-code list')
-  assert.deepEqual(plain(host.Config.dict.retryableCodes.meta.default), [...host.RETRYABLE_CODES], 'the schema default must stay the five codes')
-  assert.deepEqual(plain(volatileValue(host.Config({}).retryableCodes)), [...host.RETRYABLE_CODES], 'Config({}) must materialize exactly the five-code default, never the offered ten')
+  assert.doesNotThrow(() => host.Config({ retryableCodes: [...host.OFFERED_RETRYABLE_CODES] }), 'Config must accept the full eleven-code list')
+  assert.deepEqual(plain(host.Config.dict.retryableCodes.meta.default), [...host.RETRYABLE_CODES], 'the schema default must stay the six codes')
+  assert.deepEqual(plain(volatileValue(host.Config({}).retryableCodes)), [...host.RETRYABLE_CODES], 'Config({}) must materialize exactly the six-code default, never the offered eleven')
   for (const unknown of ['AUTH', 'CONTEXT_WINDOW_EXCEEDED', 'OVERLOADED', 'NOPE']) {
     assert.throws(() => host.Config({ retryableCodes: [unknown] }), `Config must refuse the non-offered code ${unknown}`)
   }
@@ -1425,7 +1453,7 @@ await check('validateTune accepts the defaults, a partial tune, and every bounda
     ['the largest retry limit', { maxRetries: Number.MAX_SAFE_INTEGER }],
     ['the timer cap on both delays', { initialDelayMs: 2_147_483_647, maxDelayMs: 2_147_483_647 }],
     ['jitter one', { jitterRatio: 1 }],
-    ['all five codes', { retryableCodes: [...host.RETRYABLE_CODES] }],
+    ['all six codes', { retryableCodes: [...host.RETRYABLE_CODES] }],
   ]
   for (const [label, input] of cases) {
     assert.deepEqual([...host.validateTune(input)], [], `validateTune must accept ${label}`)
@@ -2426,11 +2454,11 @@ await check('apply registers the dock FIRST, then exactly one settings.section, 
   assert.equal(ctx.state.dictionaries[0].ns, 'llm-api-call-tuning', 'the dictionary NS drifted')
 })
 
-await check('the en and zh dictionaries carry the same 134-key set and every statically referenced key resolves', () => {
+await check('the en and zh dictionaries carry the same 135-key set and every statically referenced key resolves', () => {
   const en = COPY.en
   const zh = COPY.zh
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'the en and zh dictionaries do not carry identical key SETS')
-  assert.equal(Object.keys(en).length, 134, `the per-language dictionary key count drifted to ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 135, `the per-language dictionary key count drifted to ${Object.keys(en).length}`)
   /* Static audit: every key the client can hand to its translate helper must
    * resolve in BOTH languages. Three sources are unioned so a new call site
    * cannot slip through:
@@ -2468,11 +2496,11 @@ await check('the en and zh dictionaries carry the same 134-key set and every sta
       referenced.add(family.template.replace(/\$\{[^}]+\}/, value))
     }
   }
-  const allowed = new Set(['remote.llm', 'settings.section', 'conversation.input.dock'])
+  const allowed = new Set(['remote.llm', 'remote.models', 'settings.section', 'conversation.input.dock'])
   for (const match of clientSource.matchAll(/'([a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)'/g)) {
     if (!allowed.has(match[1])) referenced.add(match[1])
   }
-  assert.equal(referenced.size, 134, `the static reference set drifted to ${referenced.size} keys; update the audit when the page gains a call site`)
+  assert.equal(referenced.size, 135, `the static reference set drifted to ${referenced.size} keys; update the audit when the page gains a call site`)
   const missing = [...referenced].filter(key => typeof en[key] !== 'string' || typeof zh[key] !== 'string').sort()
   assert.deepEqual(missing, [], `the client references dictionary keys missing from en/zh: ${JSON.stringify(missing)}`)
   /* Copy quality: English carries no CJK; every value in both languages is a
@@ -2533,7 +2561,7 @@ await check('the client retry code defaults mirror the host DEFAULT_TUNE leaf fo
   assert.deepEqual(
     plain(clientDefaults.retryableCodes),
     plain(host.RETRYABLE_CODES),
-    'CODE_RETRY_DEFAULTS must carry exactly the five upstream codes, never the offered ten',
+    'CODE_RETRY_DEFAULTS must carry exactly the six upstream codes, never the offered eleven',
   )
   assert.equal(Object.isFrozen(clientDefaults), true, 'CODE_RETRY_DEFAULTS must stay frozen')
   assert.equal(Object.isFrozen(clientDefaults.retryableCodes), true, 'the CODE_RETRY_DEFAULTS code list must stay frozen')
@@ -2590,7 +2618,7 @@ await check('the page renders ONE global card (retries + fetch timeouts) and ONE
   assert.equal(modeSelect(global).props.value, 'normal', 'the global mode is not seeded from the snapshot')
   assert.deepEqual(retryInputs(global).map(input => input.props.value), ['5', '500', '10000', '0.1'], 'the global retry controls are not seeded from the defaults')
   assert.equal(codeCheckboxes(global).length, host.OFFERED_RETRYABLE_CODES.length, `the global card rendered ${codeCheckboxes(global).length} code checkboxes, expected one per offered code`)
-  assert.deepEqual(codeCheckboxes(global).map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'the global card must check exactly the five defaults and leave the five opt-in codes unchecked')
+  assert.deepEqual(codeCheckboxes(global).map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'the global card must check exactly the six defaults and leave the five opt-in codes unchecked')
   assert.deepEqual(fetchInputs(global).map(input => input.props.value), ['', ''], 'the shipped fetch draft must be empty (unset), never a seeded timer')
   assert.deepEqual(
     fetchInputs(global).map(input => input.props.placeholder),
@@ -2612,12 +2640,12 @@ await check('the page renders ONE global card (retries + fetch timeouts) and ONE
   )
 })
 
-await check('the default retryable-code state is exactly the five CHECKED and the five opt-in codes UNCHECKED', async () => {
+await check('the default retryable-code state is exactly the six CHECKED and the five opt-in codes UNCHECKED', async () => {
   const base = mountPage()
   await flush()
   const global = codeCheckboxes(globalCard(base.page))
   assert.equal(global.length, host.OFFERED_RETRYABLE_CODES.length, `the global card rendered ${global.length} code checkboxes, expected one per offered code`)
-  assert.deepEqual(global.map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'the global default must check the five and leave the five opt-in codes unchecked')
+  assert.deepEqual(global.map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'the global default must check the six and leave the five opt-in codes unchecked')
   base.page.unmount()
 
   const forms = deviationForms({
@@ -2628,7 +2656,7 @@ await check('the default retryable-code state is exactly the five CHECKED and th
   const card = mountRouteCard(route.page, 'deepseek-official')
   const boxes = codeCheckboxes(card.tree)
   assert.equal(boxes.length, host.OFFERED_RETRYABLE_CODES.length, `a default route rendered ${boxes.length} code checkboxes, expected one per offered code`)
-  assert.deepEqual(boxes.map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'a default/untouched route must check exactly the five defaults and NEVER the five opt-in codes')
+  assert.deepEqual(boxes.map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'a default/untouched route must check exactly the six defaults and NEVER the five opt-in codes')
   const routeText = renderedText(card.tree)
   for (const code of host.OFFERED_RETRYABLE_CODES) {
     assert.ok(routeText.includes(EN[`code.${code}`]), `the rendered card is missing the dictionary label for ${code}`)
@@ -2687,7 +2715,7 @@ await check('the ONE add-selector sits ABOVE the list, excludes listed routes, a
   const card = mountRouteCard(page, 'openrouter')
   assert.deepEqual(retryInputs(card.tree).map(input => input.props.value), ['2', '250', '5000', '0.2'], 'the merged card is not seeded from the effective retry policy')
   assert.equal(codeCheckboxes(card.tree).length, host.OFFERED_RETRYABLE_CODES.length, `the merged card rendered ${codeCheckboxes(card.tree).length} code checkboxes, expected one per offered code`)
-  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, true, false, false, false, false, false, false, false, false], 'the merged card did not select the stored RATE_LIMIT code, or it checked an opt-in code by default')
+  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, false, true, false, false, false, false, false, false, false, false], 'the merged card did not select the stored RATE_LIMIT code, or it checked an opt-in code by default')
   assert.deepEqual(timeoutInputs(card.tree).map(input => input.props.value), ['', ''], 'an untouched timeout half must start blank')
   assert.deepEqual(
     findAll(card.tree, node => node.type === 'h5').map(node => directText(node)),
@@ -2864,7 +2892,7 @@ await check('the merged cards render in the joined rank order, seeded from each 
   )
   const official = mountRouteCard(page, 'deepseek-official')
   assert.deepEqual(retryInputs(official.tree).map(input => input.props.value), ['3', '500', '10000', '0.1'], 'the DeepSeek card is not seeded from its policy')
-  assert.deepEqual(codeCheckboxes(official.tree).map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'an absent stored code list must fall back to exactly the five defaults, never the offered ten')
+  assert.deepEqual(codeCheckboxes(official.tree).map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'an absent stored code list must fall back to exactly the six defaults, never the offered eleven')
   assert.ok(renderedText(official.tree).includes(EN['provider.source.override']), 'a stored retryPolicy did not paint the override badge')
   official.unmount()
   const account = mountRouteCard(page, 'deepseek-account')
@@ -2874,11 +2902,11 @@ await check('the merged cards render in the joined rank order, seeded from each 
   account.unmount()
   const openrouter = mountRouteCard(page, 'openrouter')
   assert.deepEqual(retryInputs(openrouter.tree).map(input => input.props.value), ['2', '250', '5000', '0.2'], 'the pi-ai card is not seeded from its effective policy')
-  assert.deepEqual(codeCheckboxes(openrouter.tree).map(box => box.props.checked), [false, true, false, false, false, false, false, false, false, false], 'the pi-ai code list drifted or an opt-in code was checked')
+  assert.deepEqual(codeCheckboxes(openrouter.tree).map(box => box.props.checked), [false, false, true, false, false, false, false, false, false, false, false], 'the pi-ai code list drifted or an opt-in code was checked')
   openrouter.unmount()
 })
 
-await check('normalizeCodes fallbacks stay the five defaults: empty/unknown stored lists render five checked, a stored opt-in code round-trips', async () => {
+await check('normalizeCodes fallbacks stay the six defaults: empty/unknown stored lists render six checked, a stored opt-in code round-trips', async () => {
   for (const [label, codes] of [
     ['an empty stored list', []],
     ['an all-unknown stored list', ['AUTH', 'OVERLOADED']],
@@ -2891,7 +2919,7 @@ await check('normalizeCodes fallbacks stay the five defaults: empty/unknown stor
     await flush()
     const card = mountRouteCard(page, 'openrouter')
     assert.equal(codeCheckboxes(card.tree).length, host.OFFERED_RETRYABLE_CODES.length, `${label}: the offered checkbox count drifted`)
-    assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], `${label} must fall back to exactly the five defaults, never the offered ten`)
+    assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], `${label} must fall back to exactly the six defaults, never the offered eleven`)
     card.unmount()
     page.unmount()
   }
@@ -2902,7 +2930,7 @@ await check('normalizeCodes fallbacks stay the five defaults: empty/unknown stor
   const { page } = mountPage({ forms: stored })
   await flush()
   const card = mountRouteCard(page, 'openrouter')
-  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, false, false, false, false, true, false, false, false, false], 'a stored opt-in code must render round-tripped, neither discarded nor expanded')
+  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, false, false, false, false, false, true, false, false, false, false], 'a stored opt-in code must render round-tripped, neither discarded nor expanded')
   card.unmount()
   page.unmount()
 })
@@ -2925,6 +2953,46 @@ await check('each merged card names its namespace, its route, and the effective 
   assert.ok(dsText.includes('anthropic-messages'), 'the DeepSeek protocol must render as anthropic-messages')
   assert.ok(dsText.includes('llm-deepseek'), 'the DeepSeek card does not name its namespace')
   ds.unmount()
+
+  /* A pi-ai route served by a provider ROW: settingsPath is EMPTY (the row
+   * config IS the profile), so the family cannot come from a
+   * `providers` path segment. It must still be the pi-ai family (timeoutMs,
+   * not filesApiTimeoutMs), and the protocol seed/namespace must read the row
+   * root. */
+  const rowForms = makeForms({
+    'team-gateway': new BoundForm('team-gateway', readySnapshot(
+      {
+        api: 'openai-completions',
+        retryPolicy: { mode: 'normal', maxRetries: 2 },
+        streamIdleTimeoutMs: 240_000,
+        timeoutMs: 900_000,
+      },
+      6,
+      {
+        retryPolicy: { mode: 'normal', maxRetries: 2 },
+        streamIdleTimeoutMs: 240_000,
+        timeoutMs: 900_000,
+      },
+    )),
+  })
+  const rowPage = mountPage({
+    forms: rowForms,
+    registered: [...REGISTERED, ROW_SERVED.registered],
+    configurable: [...CONFIGURABLE, ROW_SERVED.configurable],
+  })
+  await flush()
+  const row = mountRouteCard(rowPage.page, 'team-gateway')
+  const rowText = renderedText(row.tree)
+  assert.deepEqual(retryInputs(row.tree).map(input => input.props.value), ['2', '500', '10000', '0.1'], 'the row-served pi-ai card is not seeded from its row-root retry policy')
+  /* The pi-ai family's second field is timeoutMs (placeholder 600000), not the
+   * DeepSeek filesApiTimeoutMs (20000): a row-root route misclassified as
+   * DeepSeek would render the wrong control and write the wrong leaf. */
+  assert.deepEqual(timeoutInputs(row.tree).map(input => input.props.placeholder), ['300000', '600000'], 'a row-served pi-ai route must render the pi-ai timeout family')
+  assert.deepEqual(timeoutInputs(row.tree).map(input => input.props.value), ['240000', '900000'], 'the row-served timeout draft is not seeded from the row-root user layer')
+  assert.ok(rowText.includes('openai-completions'), 'a row-served card must read its protocol at the row root')
+  assert.ok(rowText.includes('team-gateway'), 'a row-served card does not name its row namespace')
+  row.unmount()
+  rowPage.page.unmount()
 
   const catalog = mountPage({
     forms: deviationForms({ openrouter: { value: { retryPolicy: plain(PI_AI_RETRY_POLICY) }, user: { retryPolicy: { maxRetries: 2 } } } }),
@@ -3034,12 +3102,12 @@ await check('the global Save writes the six retry defaults AND the two fetch lea
     { op: 'set', path: ['initialDelayMs'], value: 500 },
     { op: 'set', path: ['maxDelayMs'], value: 10000 },
     { op: 'set', path: ['jitterRatio'], value: 0.1 },
-    { op: 'set', path: ['retryableCodes'], value: ['EMPTY_RESPONSE', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] },
+    { op: 'set', path: ['retryableCodes'], value: ['EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'] },
     { op: 'set', path: ['headersTimeoutMs'], value: 0 },
     { op: 'set', path: ['bodyTimeoutMs'], value: 1800000 },
   ], 'the merged global save ops drifted')
   const codesOp = plain(own.calls[0].ops).find(op => op.path.join('.') === 'retryableCodes')
-  assert.deepEqual(codesOp.value, [...host.RETRYABLE_CODES], 'the global Save must still write exactly the five default codes, byte-for-byte, never the offered ten')
+  assert.deepEqual(codesOp.value, [...host.RETRYABLE_CODES], 'the global Save must still write exactly the six default codes, byte-for-byte, never the offered eleven')
   for (const ns of ['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai']) {
     assert.equal(ctx.configForms.get(ns).calls.length, 0, `the global Save wrote the provider namespace ${ns}`)
   }
@@ -3141,7 +3209,7 @@ await check('Apply defaults writes every editable provider once, at its own revi
   assert.deepEqual(plain(ctx.configForms.get('llm-pi-ai').calls[0].ops).map(op => op.path.join('.')), retryLeaves('providers.openrouter.'), 'the pi-ai apply ops drifted')
   for (const [ns, base] of [['llm-deepseek', ''], ['llm-deepseek-account', ''], ['llm-pi-ai', 'providers.openrouter.']]) {
     const codesOp = plain(ctx.configForms.get(ns).calls[0].ops).find(op => op.path.join('.') === `${base}retryPolicy.retryableCodes`)
-    assert.deepEqual(codesOp.value, [...host.RETRYABLE_CODES], `${ns}: Apply defaults must project exactly the five default codes, never the ten offered`)
+    assert.deepEqual(codesOp.value, [...host.RETRYABLE_CODES], `${ns}: Apply defaults must project exactly the six default codes, never the eleven offered`)
   }
   const text = renderedText(page.tree)
   for (const displayName of ['DeepSeek Account', 'DeepSeek', 'OpenRouter']) {
@@ -3249,7 +3317,7 @@ await check('a retry Save writes ONLY leaves the user touched: editing maxRetrie
   ], 'touching one retry leaf must write only that leaf')
   card.unmount()
 
-  /* A stored five-code list round-trips identically: saving another leaf never
+  /* A stored six-code list round-trips identically: saving another leaf never
    * emits a retryableCodes op, and no opt-in code becomes checked. */
   const stored = deviationForms({
     openrouter: {
@@ -3260,13 +3328,13 @@ await check('a retry Save writes ONLY leaves the user touched: editing maxRetrie
   const storedPage = mountPage({ forms: stored })
   await flush()
   const storedCard = mountRouteCard(storedPage.page, 'openrouter')
-  assert.deepEqual(codeCheckboxes(storedCard.tree).map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'a stored five-code policy did not render identically')
+  assert.deepEqual(codeCheckboxes(storedCard.tree).map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'a stored six-code policy did not render identically')
   setRetryInput(storedCard.tree, 0, '8')
   buttonWithText(storedCard.tree, [EN['provider.save']]).props.onClick()
   await flush()
   assertOps(storedPage.ctx.configForms.get('llm-pi-ai').calls[0].ops, [
     { op: 'set', path: ['providers', 'openrouter', 'retryPolicy', 'maxRetries'], value: 8 },
-  ], 'a stored five-code list must round-trip with no retryableCodes op')
+  ], 'a stored six-code list must round-trip with no retryableCodes op')
   storedCard.unmount()
   storedPage.page.unmount()
 })
@@ -3276,9 +3344,9 @@ await check('ticking ONE opt-in code writes exactly that code leaf and never ena
   await flush()
   const card = mountRouteCard(page, 'openrouter')
   assert.equal(codeCheckboxes(card.tree).length, host.OFFERED_RETRYABLE_CODES.length, 'the offered checkbox count drifted')
-  toggleCode(card.tree, 5, true)
+  toggleCode(card.tree, 6, true)
   await flush()
-  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, true, false, false, false, true, false, false, false, false], 'ticking STREAM_CLOSED must not toggle any other code')
+  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [false, false, true, false, false, false, true, false, false, false, false], 'ticking STREAM_CLOSED must not toggle any other code')
   buttonWithText(card.tree, [EN['provider.save']]).props.onClick()
   await flush()
   assertOps(ctx.configForms.get('llm-pi-ai').calls[0].ops, [
@@ -3370,7 +3438,7 @@ await check('Use defaults stages the validated global values and a Save reverts 
   assert.equal(ctx.configForms.get('llm-pi-ai').calls.length, 0, 'Use defaults wrote to the Host')
   assert.deepEqual(retryInputs(card.tree).map(input => input.props.value), ['5', '500', '10000', '0.1'], 'Use defaults did not stage the global values')
   assert.equal(codeCheckboxes(card.tree).length, host.OFFERED_RETRYABLE_CODES.length, 'Use defaults changed the offered checkbox count')
-  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [true, true, true, true, true, false, false, false, false, false], 'Use defaults did not stage exactly the five default codes (never the offered ten)')
+  assert.deepEqual(codeCheckboxes(card.tree).map(box => box.props.checked), [true, true, true, true, true, true, false, false, false, false, false], 'Use defaults did not stage exactly the six default codes (never the offered eleven)')
   buttonWithText(card.tree, [EN['provider.save']]).props.onClick()
   await flush()
   assertOps(ctx.configForms.get('llm-pi-ai').calls[0].ops, [
@@ -3414,6 +3482,43 @@ await check('a DeepSeek merged card writes namespace-root timeout paths and its 
     }
   }
   card.unmount()
+
+  /* The same row-root write for a pi-ai route served by a provider ROW: its
+   * settingsPath is EMPTY, and the family must still be pi-ai so the second
+   * leaf is timeoutMs (at the row root), never filesApiTimeoutMs. */
+  const rowForms = makeForms({
+    'team-gateway': new BoundForm('team-gateway', readySnapshot(
+      { retryPolicy: { mode: 'normal', maxRetries: 2 }, streamIdleTimeoutMs: 240_000 },
+      6,
+      { retryPolicy: { mode: 'normal', maxRetries: 2 }, streamIdleTimeoutMs: 240_000 },
+    )),
+  })
+  const rowPage = mountPage({
+    forms: rowForms,
+    registered: [...REGISTERED, ROW_SERVED.registered],
+    configurable: [...CONFIGURABLE, ROW_SERVED.configurable],
+  })
+  await flush()
+  const rowCard = mountRouteCard(rowPage.page, 'team-gateway')
+  setTimeoutInput(rowCard.tree, 0, '600000')
+  setTimeoutInput(rowCard.tree, 1, '900000')
+  buttonWithText(rowCard.tree, [EN['provider.save']]).props.onClick()
+  await flush()
+  const rowForm = rowPage.ctx.configForms.get('team-gateway')
+  assert.equal(rowForm.calls[0].revision, 6, 'the row-served write did not use the row namespace revision')
+  assertOps(rowForm.calls[0].ops, [
+    { op: 'set', path: ['streamIdleTimeoutMs'], value: 600000 },
+    { op: 'set', path: ['timeoutMs'], value: 900000 },
+  ], 'a row-served pi-ai route must write its timeout leaves at the row root')
+  buttonWithText(rowCard.tree, [EN['provider.reset']]).props.onClick()
+  await flush()
+  assertOps(rowForm.calls[1].ops, [
+    { op: 'unset', path: ['retryPolicy'] },
+    { op: 'unset', path: ['streamIdleTimeoutMs'] },
+    { op: 'unset', path: ['timeoutMs'] },
+  ], 'a row-served pi-ai Reset must unset the row-root retryPolicy and pi-ai timeout leaves')
+  rowCard.unmount()
+  rowPage.page.unmount()
 })
 
 await check('the merged Save is disabled when nothing changed, and 0 plus every malformed provider timeout is refused', async () => {
@@ -3921,7 +4026,7 @@ await check('an out-of-range jitter and an empty code list are refused', async (
   assert.equal(buttonWithText(card.tree, [EN['provider.save']]).props.disabled, true, 'Save stayed enabled on jitter 2')
   assert.ok(renderedText(card.tree).includes(EN['error.jitterRatio']), 'the jitter error copy is missing')
   setRetryInput(card.tree, 3, '0.1')
-  for (let index = 0; index < 5; index += 1) toggleCode(card.tree, index, false)
+  for (let index = 0; index < host.RETRYABLE_CODES.length; index += 1) toggleCode(card.tree, index, false)
   assert.equal(buttonWithText(card.tree, [EN['provider.save']]).props.disabled, true, 'Save stayed enabled with no retryable codes')
   assert.ok(renderedText(card.tree).includes(EN['error.retryableCodes']), 'the retryable-codes error copy is missing')
   card.unmount()
@@ -3942,7 +4047,7 @@ await check('the always-mode copy pins every failure incl. permanent, no retry l
   for (const phrase of ['AUTH', 'INVALID_REQUEST', 'QUOTA', '\u6ca1\u6709\u91cd\u8bd5\u4e0a\u9650', '\u4ecd\u7136\u53ef\u89c1', '\u88ab\u5ffd\u7565', '\u6e05\u9664', '\u666e\u901a\u201d\u6a21\u5f0f\u4e0b\u663e\u793a\u7684\u590d\u9009\u6846']) {
     assert.ok(COPY.zh['provider.alwaysNote'].includes(phrase), `the zh always-mode note lost "${phrase}"`)
   }
-  for (const phrase of ['five upstream codes are pre-selected', 'opt-in', 'inactive until ticked']) {
+  for (const phrase of ['six upstream codes are pre-selected', 'opt-in', 'inactive until ticked']) {
     assert.ok(EN['field.retryableCodes.description'].includes(phrase), `the code-list description lost "${phrase}"`)
   }
 })
@@ -4885,7 +4990,7 @@ const settleCordis = () => new Promise(resolve => { realSetTimeout(resolve, 60) 
  * Compose a real-Cordis app with the Host-shaped services the retry route needs.
  * `withAuthentication: true` models the post-rc.5 Host: the credential registry
  * exists and `admit()` re-resolves it on the CALLING context. `false` models the
- * released 0.2.2-rc.5 tag: no sub-service, and `admit()` needs no inject.
+ * released rc.5 tag: no sub-service, and `admit()` needs no inject.
  * @param options.withAuthentication - whether the credential registry exists.
  * @returns the app plus the routes the fake webServer captured.
  */

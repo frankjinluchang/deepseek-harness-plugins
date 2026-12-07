@@ -35,7 +35,7 @@ plugin_manager({ action: "install_bundle", target: "/path/to/deepseek-harness-pl
 
 **升级已安装的 profile。** Web 编辑器会把一整行 `preset-lead-agent-only-leads`（包含其 `config.plugins` 列表）写入 profile 自己的 `cordis.patch.yml`，而那一用户层会按 id 覆盖插件包行。以更早的插件包版本保存的行会保留已退役的 `tool-subagent-list-agents` 行和旧的 `modelSelectionSettings` 配置，因此升级后请从 profile 补丁中删除该行（或在 Web 编辑器中重新保存该预设）。插件包补丁本身已经带有当前的 `standard` 行与配置。
 
-除本地检出外，该插件包可经 tarball 或 Git 分发：在本目录运行 `npm pack` 会生成一个 tarball，可经绝对路径（或 `https:` URL）安装；由于本仓库没有根 `package.json`，克隆本仓库后还可以用 Git 加子目录选择器安装。只有路径/`link:` 这条路线不需要 registry，依赖由宿主提供；tarball 或 Git 安装还会从 registry 解析它唯一声明的依赖 `@deepseek-ai/schemastery@3.19.0`，因此需要可达的 registry，或宿主上已存在该依赖：
+除本地检出外，该插件包可经 tarball 或 Git 分发：在本目录运行 `npm pack` 会生成一个 tarball，可经绝对路径（或 `https:` URL）安装；由于本仓库没有根 `package.json`，克隆本仓库后还可以用 Git 加子目录选择器安装。只有路径/`link:` 这条路线不需要 registry，依赖由宿主提供；tarball 或 Git 安装还会从 registry 解析它唯一声明的依赖 `@deepseek-ai/schemastery@3.20.0-alpha.3`，因此需要可达的 registry，或宿主上已存在该依赖：
 
 ```sh
 npm pack    # -> dsh-<name>-<version>.tgz (local only; nothing is published)
@@ -110,7 +110,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 node verify.mjs
 ```
 
-在 `js-yaml` 可达的检出上共 59 项检查：纯辅助函数、`Config` schema 形状、catalog 及其默认值（读取工具关闭，`exit_plan_mode` 与 `present` 开启，按 catalog 顺序）、感知配置的约定文本（冻结的无参字节与哈希、无 plan 模式不变量、逐字节断言的合并侦察条目、解析后工具列表句及其 1/2/多/空渲染、空拒绝列表、仅拒绝 `subagent`、按门控的 shell/写入/读取论断，以及插件在委派选择加入的覆盖形态下实际注册的文本）、插件在“继承工具面”模型下的行为（预设行加上基础插件包的全局 Team 行，包括一个未挂载 `exit_plan_mode` 的作用域）、开关→保留/拒绝映射（含全关与未知名字的情形）、预设分类契约（创建头从不决定当前预设、会话投影才决定、在 apply 之后才激活的 registry 会重新协调并释放真正的非 Lead、选择负载与 `session/event` 都会重新协调、Agent 发布之前观察到的选择会在创建时生效且其记录有界——一次消费、超过 64 条时按最旧优先淘汰、Agent 销毁时丢弃，未解析警告每个事件期只出现一次并由一次已解析的决定重新武装——以及失败关闭遵循宿主组合能力，因此未组合 preset registry 的 Host 不会被过度限制）、对补丁的深度解析（同时证明该预设恰好挂载随附的 `standard` 行与配置），以及通过桩模块加载器真实加载 `client.js` 并深度比较 host 与 client 的 catalog。该套件不需要实时 Host；它从 harness 检出读取 `js-yaml` 与 `standard.patch.yml`，当检出不可达时会跳过那一项聚合深度解析检查。
+在 `js-yaml` 可达的检出上共 60 项检查：纯辅助函数、`Config` schema 形状、catalog 及其默认值（读取工具关闭，`exit_plan_mode` 与 `present` 开启，按 catalog 顺序）、感知配置的约定文本（冻结的无参字节与哈希、无 plan 模式不变量、逐字节断言的合并侦察条目、解析后工具列表句及其 1/2/多/空渲染、空拒绝列表、仅拒绝 `subagent`、按门控的 shell/写入/读取论断，以及插件在委派选择加入的覆盖形态下实际注册的文本）、插件在“继承工具面”模型下的行为（预设行加上基础插件包的全局 Team 行，包括一个未挂载 `exit_plan_mode` 的作用域）、开关→保留/拒绝映射（含全关与未知名字的情形）、预设分类契约（创建头从不决定当前预设、会话投影才决定、在 apply 之后才激活的 registry 会重新协调并释放真正的非 Lead、选择负载与 `session/event` 都会重新协调、Agent 发布之前观察到的选择会在创建时生效且其记录有界——一次消费、超过 64 条时按最旧优先淘汰、Agent 销毁时丢弃，未解析警告每个事件期只出现一次并由一次已解析的决定重新武装——以及失败关闭遵循宿主组合能力，因此未组合 preset registry 的 Host 不会被过度限制）、对补丁的深度解析（同时证明该预设恰好挂载随附的 `standard` 行与配置），以及通过桩模块加载器真实加载 `client.js` 并深度比较 host 与 client 的 catalog。该套件不需要实时 Host；它从 harness 检出读取 `js-yaml` 与 `standard.patch.yml`，当检出不可达时会跳过那一项聚合深度解析检查。
 
 ## 为何如此设计
 
@@ -122,7 +122,7 @@ node verify.mjs
 
 Copyright (c) 2026 Luchang Jin.
 
-`cordis.patch.yml` 原样嵌入了 DeepSeek Harness 的一段 11 行 plan 模式系统提示词；DeepSeek Harness 以 MIT 许可证授权（Copyright (c) 2026 DeepSeek）。MIT 许可证仅适用于这段嵌入文本，不延伸到本插件包的其余部分。出处：`packages/bundle/web-app/presets/standard.patch.yml:61`，2,361 字节，sha256 `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`。完整声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；下方为 MIT 全文。
+`cordis.patch.yml` 原样嵌入了 DeepSeek Harness 的一段 11 行 plan 模式系统提示词；DeepSeek Harness 以 MIT 许可证授权（Copyright (c) 2026 DeepSeek）。MIT 许可证仅适用于这段嵌入文本，不延伸到本插件包的其余部分。出处：`packages/bundle/web-app/presets/standard.patch.yml:58`，2,361 字节，sha256 `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`。完整声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；下方为 MIT 全文。
 
 ```text
 MIT License

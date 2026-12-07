@@ -16,7 +16,7 @@ README, and ships a hermetic verification suite that runs without a live Host.
 
 ## Requirements
 
-- **DSH `^0.2.2-rc.5`** — declared as `engines.dsh` in every manifest, so a DSH host outside that range
+- **DSH `^0.2.3-alpha.4`** — declared as `engines.dsh` in every manifest, so a DSH host outside that range
   refuses the install.
 - These packages declare no separate Node.js version. Their verification scripts are plain ESM and run
   with the `node` binary you already use for DSH.
@@ -26,7 +26,7 @@ README, and ships a hermetic verification suite that runs without a live Host.
 A bundle is an npm package whose `package.json` declares `dsh.bundle.patch`; installing it adds that patch
 layer to the active DSH profile. Three routes work today. Only the path/`link:` route is registry-free: a
 tarball or Git install of `dsh-lead-agent-only-leads` also resolves its one declared dependency,
-`@deepseek-ai/schemastery@3.19.0`, from the registry, so that route needs a reachable registry, or that
+`@deepseek-ai/schemastery@3.20.0-alpha.3`, from the registry, so that route needs a reachable registry, or that
 dependency already present on the host.
 
 ### From a local checkout (absolute path)
@@ -56,11 +56,11 @@ full page load.
 
 ```sh
 cd dsh-backend-restart
-npm pack    # -> dsh-backend-restart-0.2.2-rc.5.tgz
+npm pack    # -> dsh-backend-restart-0.2.3-alpha.4.tgz
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.2.2-rc.5.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.2.3-alpha.4.tgz" })
 ```
 
 ### From Git (subdirectory selector)
@@ -99,7 +99,7 @@ fails loudly without it, and the other suites resolve the checkout's libraries t
 ```sh
 export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 
-node dsh-backend-restart/verify.mjs          # 16 checks passed
+node dsh-backend-restart/verify.mjs          # 17 checks passed
 node dsh-compaction-tuner/verify.mjs         # 99 passed, 0 failed, 0 skipped (99 checks)
 node dsh-lead-agent-only-leads/verify.mjs    # 60/60 checks passed
 node dsh-llm-api-call-tuning/verify.mjs      # 168 passed, 0 failed, 0 skipped (168 checks)

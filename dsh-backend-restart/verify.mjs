@@ -6,7 +6,7 @@
  *
  * It is hermetic: it never calls `restart`, never reaches the network outside
  * loopback, and the only successor it spawns is a path that cannot exist. The
- * scoped-admission checks boot the checkout's own vendored Cordis 4.1.0, so
+ * scoped-admission checks boot the checkout's own vendored Cordis 4.2.0-alpha.3, so
  * `DSH_HARNESS_CHECKOUT` is a hard prerequisite (the suite fails loudly without
  * it). The full replacement cycle is a browser-and-instance test, not this file.
  *
@@ -23,7 +23,7 @@ import { apply, currentOrigin, launchCommand, registerChannel, restartBlocker } 
 import { originEndpoint, parseArguments, probePort, startSuccessor, waitForSlot } from './restart-helper.js'
 
 const HARNESS = process.env.DSH_HARNESS_CHECKOUT ?? ''
-const CORDIS_VERSION = '4.1.0'
+const CORDIS_VERSION = '4.2.0-alpha.3'
 
 let checks = 0
 
@@ -194,7 +194,7 @@ async function post(ctx, endpoint, rpcId = `${endpoint}-rpc`, payload = {}) {
 /**
  * Load the checkout's vendored Cordis, loudly refusing to run without it.
  *
- * The scoped-admission regression lives in Cordis 4.1.0's traceable service
+ * The scoped-admission regression lives in Cordis 4.2.0-alpha.3's traceable service
  * association, which no hand-built context double models. This suite therefore
  * boots the real `vendor/cordis` build from `$DSH_HARNESS_CHECKOUT`.
  * @returns {{ Context: Function, Service: Function }} the vendored Cordis exports this check needs.
@@ -202,7 +202,7 @@ async function post(ctx, endpoint, rpcId = `${endpoint}-rpc`, payload = {}) {
 function loadVendoredCordis() {
   assert.ok(
     HARNESS !== '',
-    'DSH_HARNESS_CHECKOUT is unset: export it to a DSH source checkout — the real-Cordis scoped-admission check requires the checkout\'s vendor/cordis 4.1.0',
+    'DSH_HARNESS_CHECKOUT is unset: export it to a DSH source checkout — the real-Cordis scoped-admission check requires the checkout\'s vendor/cordis 4.2.0-alpha.3',
   )
   const cordisDir = join(HARNESS, 'vendor', 'cordis')
   assert.ok(
@@ -331,15 +331,24 @@ await check('the manifest names the bundle, its patch, and every runtime file', 
   }
 })
 
-await check('the manifest pins the rc.5 release version and the DSH engine range', () => {
-  assert.equal(packageJson.version, '0.2.2-rc.5', `version drifted to ${String(packageJson.version)}`)
-  assert.equal(packageJson.engines?.dsh, '^0.2.2-rc.5', `engines.dsh drifted to ${String(packageJson.engines?.dsh)}`)
+await check('the manifest pins the 0.2.3-alpha.4 release version and the DSH engine range', () => {
+  assert.equal(packageJson.version, '0.2.3-alpha.4', `version drifted to ${String(packageJson.version)}`)
+  assert.equal(packageJson.engines?.dsh, '^0.2.3-alpha.4', `engines.dsh drifted to ${String(packageJson.engines?.dsh)}`)
 })
 
 await check('the bundle patch inserts this plugin exactly once', () => {
   const rows = patch.split('\n').filter(line => line.trimStart().startsWith('- id:'))
   assert.deepEqual(rows.map(row => row.trim()), ['- id: backend-restart'])
   assert.match(patch, /^\s+name: 'dsh-backend-restart'$/m)
+})
+
+await check('the client half contributes its restart row to the Updates group above the version row', () => {
+  const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
+  assert.doesNotMatch(client, /'settings\.general\.item'/, 'the obsolete General-item slot must not come back')
+  assert.match(client, /ctx\.slots\.inject\('settings\.general\.group\.updates\.item'/)
+  const order = /name: 'settings\.general\.group\.updates\.item',\s*id: 'backend-restart',\s*order: ([\d.]+),/.exec(client)
+  assert.ok(order !== null, 'the Updates-group registration no longer declares the row id and an explicit order')
+  assert.ok(Number(order[1]) < 101, `the restart row must stay above current-version (order 101), found order ${order[1]}`)
 })
 
 await check('the launch command replays Node flags and the application arguments', () => {
@@ -392,7 +401,7 @@ await check('the channel mounts one authenticated prefix route and disposes it',
   assert.deepEqual(ctx.routes, [])
 })
 
-await check('a real Cordis 4.1.0 scope reproduces the admission regression and the plugin\'s child scope repairs it', async () => {
+await check('a real Cordis 4.2.0-alpha.3 scope reproduces the admission regression and the plugin\'s child scope repairs it', async () => {
   const host = makeRealHost({ withAuthentication: true })
   await settle()
 

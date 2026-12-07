@@ -47,7 +47,7 @@
  * back through the same form. The entity is the PROVIDER ROUTE, never a model:
  * DSH resolves retry and timeout policy once per route, with no per-model hook
  * (`packages/llm/llm/src/index.ts:432-438`,
- * `packages/llm/llm/src/retry-policy.ts:79-80`), so no per-model config
+ * `packages/llm/llm/src/retry-policy.ts:80-81`), so no per-model config
  * dict is stored or rendered.
  *
  * Every write is a list of LEAF path operations at the shared form's current
@@ -56,7 +56,7 @@
  * hand-written profile) and the whole `providers` dict is never set (that would
  * clobber sibling provider fields). `mode: 'always'` additionally clears the
  * two normal-mode-only leaves, because the upstream union schema ignores them
- * once the mode is `always` (`packages/llm/llm/src/retry-policy.ts:111-118`).
+ * once the mode is `always` (`packages/llm/llm/src/retry-policy.ts:112-119`).
  * A blank timeout field is the unset state and writes an `unset` (or is skipped
  * when it already was blank), so the package/SDK default stays in force; `0` is
  * refused on all three timeout leaves (the package schemas reject it for the
@@ -115,13 +115,13 @@ window.__ModuleLoader__.load({
 
     /**
      * The two retry modes of the upstream policy
-     * (`packages/llm/llm/src/retry-policy.ts:37-55`).
+     * (`packages/llm/llm/src/retry-policy.ts:38-56`).
      */
     const MODES = Object.freeze(['normal', 'always']);
 
     /**
-     * The five failure codes the upstream retry policy ships with
-     * (`retry-policy.ts:19-25`), and this page's DEFAULT code list. Upstream
+     * The six failure codes the upstream retry policy ships with
+     * (`retry-policy.ts:19-26`), and this page's DEFAULT code list. Upstream
      * does not restrict the array to them — its schema is
      * `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)),
      * z.string().min(1)])).min(1)` and the executor matches exact code
@@ -131,6 +131,7 @@ window.__ModuleLoader__.load({
      */
     const RETRYABLE_CODES = Object.freeze([
       'EMPTY_RESPONSE',
+      'INVALID_TOOL_ARGUMENTS',
       'RATE_LIMIT',
       'SERVER',
       'TIMEOUT',
@@ -138,14 +139,14 @@ window.__ModuleLoader__.load({
     ]);
 
     /**
-     * The codes the page OFFERS, in checkbox order: the five upstream defaults
+     * The codes the page OFFERS, in checkbox order: the six upstream defaults
      * followed by five opt-in extras.
      *
      * `STREAM_CLOSED` / `MALFORMED_RESPONSE` / `PI_AI_ERROR` are the llm-pi-ai
      * failure codes; `HTTP_408` / `HTTP_409` are the status-shaped codes the
      * DeepSeek transport produces. OPT-IN ONLY: no default, fallback or unset
      * leaf ever resolves to an extra code, so an untouched page and every
-     * existing stored config keep exactly the five-code policy. An extra is
+     * existing stored config keep exactly the six-code policy. An extra is
      * written only when the user ticks its checkbox and saves.
      */
     const OFFERED_RETRYABLE_CODES = Object.freeze([
@@ -158,16 +159,16 @@ window.__ModuleLoader__.load({
     ]);
 
     /**
-     * Upstream code defaults (`retry-policy.ts:15-25`), also what an
-     * unconfigured provider route resolves to (`:159-165`). They are the
+     * Upstream code defaults (`retry-policy.ts:15-26`), also what an
+     * unconfigured provider route resolves to (`:160-166`). They are the
      * fallback the page shows when a namespace has not answered yet, and the
      * values "Reset" restores through the provider's own schema defaults. The
-     * code list is deliberately the five upstream codes — NEVER the offered
-     * ten — so an absent or unusable stored list cannot activate an opt-in
+     * code list is deliberately the six upstream codes — NEVER the offered
+     * eleven — so an absent or unusable stored list cannot activate an opt-in
      * code.
      *
      * This is also an EXACT mirror of the host's `DEFAULT_TUNE`
-     * (`index.js:396`), exposed as `plugin.CODE_RETRY_DEFAULTS` so `verify.mjs`
+     * (`index.js:397`), exposed as `plugin.CODE_RETRY_DEFAULTS` so `verify.mjs`
      * can deep-equal the two halves; the client cannot import the host module,
      * and a silent divergence would change what "Reset" and "Save" mean.
      * `retryPolicyDiffOps` uses it to decide whether an `unset` can express a
@@ -185,7 +186,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Largest timer delay upstream accepts (`@deepseek-ai/dsh-timeout`
-     * `MAX_TIMER_DELAY_MS`, used by `retry-policy.ts:85-87,133-141`). The fetch
+     * `MAX_TIMER_DELAY_MS`, used by `retry-policy.ts:86-88,134-142`). The fetch
      * timers use the same bound.
      */
     const MAX_TIMER_DELAY_MS = 2147483647;
@@ -365,9 +366,9 @@ window.__ModuleLoader__.load({
       'field.jitterRatio.unit': 'ratio 0 to 1',
       'field.jitterRatio.default': 'code default 0.1',
       'field.retryableCodes.label': 'Retryable failure codes',
-      'field.retryableCodes.description': 'Failure codes normal mode retries. The five upstream codes are pre-selected; the added provider and HTTP codes are opt-in and stay inactive until ticked. At least one code must stay selected.',
+      'field.retryableCodes.description': 'Failure codes normal mode retries. The six upstream codes are pre-selected; the added provider and HTTP codes are opt-in and stay inactive until ticked. At least one code must stay selected.',
       'field.retryableCodes.unit': 'at least one code',
-      'field.retryableCodes.default': 'code default all five codes',
+      'field.retryableCodes.default': 'code default all six codes',
       'field.headersTimeoutMs.label': 'Response headers timeout',
       'field.headersTimeoutMs.description': 'Time allowed before response headers arrive. Empty keeps the system default; 0 disables the timer.',
       'field.headersTimeoutMs.unit': 'milliseconds, empty or 0 to 2147483647',
@@ -383,6 +384,7 @@ window.__ModuleLoader__.load({
       'mode.normal': 'Normal \u2014 selected codes',
       'mode.always': 'Always \u2014 every failure, no limit',
       'code.EMPTY_RESPONSE': 'Empty response',
+      'code.INVALID_TOOL_ARGUMENTS': 'Invalid tool arguments',
       'code.RATE_LIMIT': 'Rate limit',
       'code.SERVER': 'Server error',
       'code.TIMEOUT': 'Timeout',
@@ -502,9 +504,9 @@ window.__ModuleLoader__.load({
       'field.jitterRatio.unit': '0 \u5230 1 \u7684\u6bd4\u4f8b',
       'field.jitterRatio.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 0.1',
       'field.retryableCodes.label': '\u53ef\u91cd\u8bd5\u9519\u8bef\u7801',
-      'field.retryableCodes.description': '\u201c\u666e\u901a\u201d\u6a21\u5f0f\u4e0b\u4f1a\u91cd\u8bd5\u7684\u5931\u8d25\u9519\u8bef\u7801\u3002\u4e94\u4e2a\u4e0a\u6e38\u9519\u8bef\u7801\u9ed8\u8ba4\u9884\u9009\uff1b\u65b0\u589e\u7684\u63d0\u4f9b\u65b9\u4e0e HTTP \u9519\u8bef\u7801\u4e3a\u6309\u9700\u52fe\u9009\uff0c\u672a\u52fe\u9009\u65f6\u4e0d\u751f\u6548\u3002\u81f3\u5c11\u9700\u4fdd\u7559\u4e00\u9879\u3002',
+      'field.retryableCodes.description': '\u201c\u666e\u901a\u201d\u6a21\u5f0f\u4e0b\u4f1a\u91cd\u8bd5\u7684\u5931\u8d25\u9519\u8bef\u7801\u3002\u516d\u4e2a\u4e0a\u6e38\u9519\u8bef\u7801\u9ed8\u8ba4\u9884\u9009\uff1b\u65b0\u589e\u7684\u63d0\u4f9b\u65b9\u4e0e HTTP \u9519\u8bef\u7801\u4e3a\u6309\u9700\u52fe\u9009\uff0c\u672a\u52fe\u9009\u65f6\u4e0d\u751f\u6548\u3002\u81f3\u5c11\u9700\u4fdd\u7559\u4e00\u9879\u3002',
       'field.retryableCodes.unit': '\u81f3\u5c11\u4e00\u4e2a\u9519\u8bef\u7801',
-      'field.retryableCodes.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1a\u5168\u90e8\u4e94\u4e2a\u9519\u8bef\u7801',
+      'field.retryableCodes.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1a\u5168\u90e8\u516d\u4e2a\u9519\u8bef\u7801',
       'field.headersTimeoutMs.label': '\u54cd\u5e94\u5934\u8d85\u65f6',
       'field.headersTimeoutMs.description': '\u7b49\u5f85\u54cd\u5e94\u5934\u8fd4\u56de\u7684\u6700\u957f\u65f6\u95f4\u3002\u7559\u7a7a\u8868\u793a\u4fdd\u6301\u7cfb\u7edf\u9ed8\u8ba4\uff1b0 \u8868\u793a\u7981\u7528\u8be5\u8ba1\u65f6\u5668\u3002',
       'field.headersTimeoutMs.unit': '\u6beb\u79d2\uff0c\u7559\u7a7a\u6216 0 \u5230 2147483647',
@@ -520,6 +522,7 @@ window.__ModuleLoader__.load({
       'mode.normal': '\u666e\u901a \u2014 \u6240\u9009\u9519\u8bef\u7801',
       'mode.always': '\u603b\u662f \u2014 \u6bcf\u6b21\u5931\u8d25\uff0c\u65e0\u4e0a\u9650',
       'code.EMPTY_RESPONSE': '\u7a7a\u54cd\u5e94',
+      'code.INVALID_TOOL_ARGUMENTS': '\u5de5\u5177\u53c2\u6570\u65e0\u6548',
       'code.RATE_LIMIT': '\u9650\u6d41',
       'code.SERVER': '\u670d\u52a1\u5668\u9519\u8bef',
       'code.TIMEOUT': '\u8d85\u65f6',
@@ -691,14 +694,42 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The family of one joined provider row, from its settings path: pi-ai
-     * routes live under `settingsPath[0] === 'providers'`, the two DeepSeek
-     * routes sit at their namespace root (`settingsPath === []`).
+     * The two shipped DeepSeek provider routes. Every other LLM route in a DSH
+     * deployment is served by the generic `llm-pi-ai` adapter.
+     */
+    const DEEPSEEK_PROVIDER_IDS = Object.freeze(['deepseek-official', 'deepseek-account']);
+
+    /** Whether one joined provider row is one of the two shipped DeepSeek routes. */
+    function isDeepSeekRoute(row) {
+      return DEEPSEEK_PROVIDER_IDS.indexOf(row.provider) >= 0;
+    }
+
+    /**
+     * The family of one joined provider row.
+     *
+     * The settings path is the primary structural signal: an `llm-pi-ai` route
+     * configured through the `providers` dict addresses
+     * `['providers', <route>]`, while the two DeepSeek routes sit at their
+     * namespace root (`settingsPath === []`).
+     *
+     * A route served by an `llm-pi-ai/provider` ROW also sits at its namespace
+     * root — the whole row config is the profile — so an empty path alone
+     * cannot tell it apart from a DeepSeek route. The provider id
+     * disambiguates that row-root shape: the shipped DeepSeek adapters are the
+     * only non-pi-ai LLM providers, so a row-root route that is not one of
+     * their two ids is pi-ai-backed and its timeout leaves live at the row
+     * root. Any other (unrecognized) path shape keeps the previous deepseek
+     * fallback. LIMITATION: a third-party adapter that ships a row-root
+     * profile under some other provider id would be classified pi-ai here;
+     * DSH ships none, and the page still only writes leaves the user edits.
      * @param row - one joined provider row.
      * @returns `'pi-ai'` or `'deepseek'`.
      */
     function timeoutFamily(row) {
-      return Array.isArray(row.settingsPath) && row.settingsPath[0] === 'providers' ? 'pi-ai' : 'deepseek';
+      const path = Array.isArray(row.settingsPath) ? row.settingsPath : [];
+      if (path[0] === 'providers') return 'pi-ai';
+      if (path.length === 0) return isDeepSeekRoute(row) ? 'deepseek' : 'pi-ai';
+      return 'deepseek';
     }
 
     /**
@@ -790,13 +821,13 @@ window.__ModuleLoader__.load({
      * codes only, no duplicates, offered order.
      *
      * OPT-IN SAFETY: an absent, empty, or fully-unknown stored list falls back
-     * to the five upstream codes — never to the offered ten — so merely
+     * to the six upstream codes — never to the offered eleven — so merely
      * visiting or saving a page can never light up an extra code. A stored code
      * this page does not offer is dropped exactly as before; extras appear in
      * the draft only when the snapshot actually stores them (i.e. a user ticked
      * them earlier).
      * @param raw - the stored value (schema-resolved or user layer).
-     * @returns a non-empty array of offered codes (the five defaults when
+     * @returns a non-empty array of offered codes (the six defaults when
      *   nothing recognizable remains).
      */
     function normalizeCodes(raw) {
@@ -888,7 +919,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Validate one draft against the rules the upstream resolver enforces
-     * (`retry-policy.ts:133-184`) plus the cross-field order the schema cannot
+     * (`retry-policy.ts:134-185`) plus the cross-field order the schema cannot
      * express. In a provider row whose mode is `always` the retry limit and
      * the code list are inactive: they are not validated, and the write
      * unsets them. The defaults card always owns both, so it validates them
@@ -1040,7 +1071,7 @@ window.__ModuleLoader__.load({
      * copying them onto the route explicitly. The retry leaves are iterated
      * from `RETRY_FIELDS` (all six, in field order, with the same
      * `retryPolicy`/`backoff` path mapping Save uses), and `retryableCodes`
-     * carries exactly the global code list — never the offered ten unless the
+     * carries exactly the global code list — never the offered eleven unless the
      * global preset itself stores an extra. In `always` mode the two
      * normal-only leaves are still written: the upstream union accepts them
      * (`ALWAYS_POLICY_KEYS`) and ignores them until the route returns to
@@ -1378,8 +1409,8 @@ window.__ModuleLoader__.load({
      * Resolve the injected `remote.llm` face. The real Remote service is a
      * tracked proxy whose NESTED namespace must be resolved through
      * `ctx.get('remote.llm')`, exactly as the sibling compaction-tuner resolves
-     * `remote.session`; a plain injected `remote` object is the fallback the
-     * offline doubles use.
+     * `ctx.get('remote.models')` and calls its `catalog()` method; a plain
+     * injected `remote` object is the fallback the offline doubles use.
      * @param ctx - client root context.
      * @returns the llm Remote namespace, or undefined.
      */
@@ -1448,7 +1479,7 @@ window.__ModuleLoader__.load({
           active: true,
         });
       }
-      const rank = row => (row.provider === 'deepseek-account' ? 0 : row.provider === 'deepseek-official' ? 1 : 2);
+      const rank = row => (!isDeepSeekRoute(row) ? 2 : row.provider === 'deepseek-account' ? 0 : 1);
       return rows.slice().sort((left, right) => rank(left) - rank(right));
     }
 
@@ -2860,7 +2891,7 @@ window.__ModuleLoader__.load({
       name: 'dsh-llm-api-call-tuning',
       inject: ['slots', 'locale', 'configForms', 'remote', 'connection'],
       /**
-       * The client's mirror of the host's `DEFAULT_TUNE` (`index.js:396`),
+       * The client's mirror of the host's `DEFAULT_TUNE` (`index.js:397`),
        * exposed only so `verify.mjs` can deep-equal the two halves: the page
        * falls back to these values and "Reset to global" decides with them
        * whether an `unset` can express a global value. Not part of the plugin
