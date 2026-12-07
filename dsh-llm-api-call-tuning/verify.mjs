@@ -3,7 +3,7 @@
  *
  * It is hermetic: no network, no server, no filesystem writes, and no DSH
  * instance. Every check runs against the plugin's own files plus the REAL
- * `@deepseek-ai/schemastery`, the vendored Cordis 4.1.0, and the upstream
+ * `@deepseek-ai/schemastery`, the vendored Cordis 4.2.0-alpha.3, and the upstream
  * `retry-policy.ts` resolved through `$DSH_HARNESS_CHECKOUT`, so a schema,
  * runtime, or constant regression cannot hide behind a stand-in. If any cannot
  * be resolved this file FAILS loudly
@@ -4963,13 +4963,13 @@ function ctxEffectsOf(ctx) {
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */
 
-/* ══ 18. real Cordis 4.1.0: scoped admission and the rc.5-tag fallback ═════ */
+/* ══ 18. real Cordis 4.2.0-alpha.3: scoped admission and the rc.5-tag fallback ═════ */
 
 /** The checkout's vendored Cordis entry: the exact runtime the Host runs. */
 const cordisPath = join(checkout, 'vendor/cordis/lib/index.js')
 
 /**
- * Load the checkout's vendored `@deepseek-ai/cordis` (4.1.0). Loud, never a
+ * Load the checkout's vendored `@deepseek-ai/cordis` (4.2.0-alpha.3). Loud, never a
  * skip: these checks exist because the unit doubles cannot model traceable
  * services, the blind spot that hid the post-rc.5 admission regression.
  * @returns the real `Context` and `Service` constructors.
@@ -5063,7 +5063,7 @@ async function callRealCordisRoute(route) {
   return res.out
 }
 
-await check('real Cordis 4.1.0: admission re-resolves connection.authentication on the calling context', async () => {
+await check('real Cordis 4.2.0-alpha.3: admission re-resolves connection.authentication on the calling context', async () => {
   const { Context, Service } = loadRealCordis()
   const app = new Context()
   class ShapeAuthentication extends Service {

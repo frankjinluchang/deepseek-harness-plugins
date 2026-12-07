@@ -1466,7 +1466,7 @@ function handleRetryRequest(desk, endpoint, payload) {
  * channel-relative endpoint, JSON media type, bounded body), the
  * `client-request` envelope parse, and the `server-response` framing.
  *
- * On Cordis 4.1.0 `admit()` re-resolves `connection.authentication` on the
+ * On Cordis 4.2.0-alpha.3 `admit()` re-resolves `connection.authentication` on the
  * CALLING plugin's context, so the caller passes the admission bound to a scope
  * that injected that sub-service; Hosts without it (the released rc.5
  * tag) keep the direct call, which needs no inject there.
@@ -1494,7 +1494,7 @@ function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
       // admission's rejection status is the refusal Connection would have
       // reported, and 503 means no authentication provider could decide.
       // The scoped callable exists where the Host exposes
-      // `connection.authentication`; Cordis 4.1.0 resolves that registry on the
+      // `connection.authentication`; Cordis 4.2.0-alpha.3 resolves that registry on the
       // calling context, so the direct call is only safe on older Hosts.
       const admission = scoped.value === undefined
         ? connection.admit({ headers: req.headers, method: req.method, url: req.url })
@@ -1671,7 +1671,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection', 'webServer'], child => child.effect(() => {
       // Bind the admission to a scope that injected the credential registry:
-      // on Cordis 4.1.0 the `admit()` property read re-resolves
+      // on Cordis 4.2.0-alpha.3 the `admit()` property read re-resolves
       // `connection.authentication` on the CALLING context, so a scope that
       // injected only `connection` throws and the web server blanks the reply
       // to an empty 400. The nested scope is registered only where the

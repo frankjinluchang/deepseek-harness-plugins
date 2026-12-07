@@ -713,7 +713,7 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
-   On Cordis 4.1.0 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   On Cordis 4.2.0-alpha.3 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
    **calling** plugin's context, so it is invoked through a nested scope that injected
    `connection.authentication`; on the released `rc.5` tag that sub-service does not exist and the
    direct call is the fallback (the plugin stays active on either Host generation).

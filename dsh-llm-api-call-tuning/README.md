@@ -457,7 +457,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
 network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
-vendored Cordis 4.1.0, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+vendored Cordis 4.2.0-alpha.3, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh
