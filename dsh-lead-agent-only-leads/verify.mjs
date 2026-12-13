@@ -262,9 +262,9 @@ const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
 
 // --- manifest ---------------------------------------------------------------
 
-check('the manifest pins the 0.3.0-alpha.1 version and engines', () => {
-  assert.equal(manifest.version, '0.3.0-alpha.1', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.3.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+check('the manifest pins the 0.3.0-rc.1 version and engines', () => {
+  assert.equal(manifest.version, '0.3.0-rc.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.3.0-rc.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
 })
 
 // --- pure helpers -----------------------------------------------------------

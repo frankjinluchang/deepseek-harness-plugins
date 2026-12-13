@@ -250,7 +250,7 @@ moved it, the write is retried **once** at the fresh revision. The page keeps a 
 elsewhere" copy for a **direct `RemoteError` carrying `settings/rejected`**, but that classification is
 defensive only and is not reachable through the settings form API: an overlay-owned row shows the
 generic copy. A home patch that only *overrides* a provider row's config is not an owner: on DSH
-`0.3.0-alpha.1` and later the config editor writes the edit into that home patch, so the page saves
+`0.3.0` and later the config editor writes the edit into that home patch, so the page saves
 normally instead of refusing.
 
 **Apply defaults to all active providers** copies the validated global retry defaults into every
@@ -335,7 +335,7 @@ future DSH release may supersede it.
 - The save travels the shared settings form API — the same `settings.mutate` path the Models page uses —
   and the settings service persists it into the active profile's `cordis.patch.yml` (the profile's own
   patch next to its `package.json`). A row whose config a home patch overrides is written into the home
-  patch instead (DSH `0.3.0-alpha.1`+). The plugin stores nothing itself.
+  patch instead (DSH `0.3.0`+). The plugin stores nothing itself.
 - A retry-policy change is meant for the **next model request**, with **no backend restart**: every
   route's policy is captured at **registration** (`packages/llm/llm/src/index.ts:419-441`), and each
   provider re-registers its routes when the loader reports a changed volatile value (after a settings
@@ -419,7 +419,7 @@ side effects if the model re-issues the same tool calls, and the bar shows the p
   declares that provider row, owns it, so the config editor refuses the write and the page shows the
   **generic** refusal copy (the settings form API does not surface the reason). Edit the overlay (or
   the profile patch) instead; this page deliberately has no force path. A home patch that only
-  overrides a bundle row's config is not an owner: since DSH `0.3.0-alpha.1` the editor writes that
+  overrides a bundle row's config is not an owner: since DSH `0.3.0` the editor writes that
   edit into the home patch, so the row saves normally. The separate "managed elsewhere" copy exists
   only for a direct `RemoteError` carrying `settings/rejected` and is not reachable here.
 - **"The host refused the write" on a normal row.** The value was not accepted as written (for example
@@ -463,7 +463,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
 network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
-vendored Cordis 4.2.0-alpha.4, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+vendored Cordis 4.2.0, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh

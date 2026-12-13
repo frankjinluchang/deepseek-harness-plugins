@@ -597,7 +597,7 @@ exercises it as a unit test of the classification path, explicitly marked defens
 - A save writes through the shared settings form (`configForms.get(ns).mutate`), i.e. the same
   `settings.mutate` path as the Models page; the settings service persists the change into the active
   profile's `cordis.patch.yml` (the profile's own patch, next to its `package.json`), or into the home
-  patch when that patch overrides the row's config (DSH `0.3.0-alpha.1`+). The plugin ships no storage
+  patch when that patch overrides the row's config (DSH `0.3.0`+). The plugin ships no storage
   of its own.
 - Retry-policy changes are expected to take effect on the **next model request**, with **no backend
   restart**: every consumer captures a route's policy at **registration** (`packages/llm/llm/src/index.ts:419-441`,
@@ -715,7 +715,7 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
-   On Cordis 4.2.0-alpha.4 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   On Cordis 4.2.0 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
    **calling** plugin's context, so it is invoked through a nested scope that injected
    `connection.authentication`; on the released `rc.5` tag that sub-service does not exist and the
    direct call is the fallback (the plugin stays active on either Host generation).
@@ -778,7 +778,7 @@ nothing when no decision is pending.
   that refusal resolves `false` and the page shows the **generic refusal copy**, not "managed
   elsewhere" (the managed classification is defensive-only; see *Refusal copy*). There is no force
   path and no way to see the overlay's value beyond the effective value the Host reports. A home
-  patch that only overrides a bundle row's config is not an owner: since DSH `0.3.0-alpha.1` the
+  patch that only overrides a bundle row's config is not an owner: since DSH `0.3.0` the
   config editor writes the edit into the home patch (`packages/boot/config-editor/src/index.ts:117-129`),
   so the row is editable and the page saves normally.
 - **In-flight requests keep the old policy**, as above.

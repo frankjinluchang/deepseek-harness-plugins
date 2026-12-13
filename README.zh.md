@@ -14,12 +14,12 @@
 
 ## 要求
 
-- **DSH `^0.3.0-alpha.1`** —— 在每个 manifest 中都声明为 `engines.dsh`，因此超出该范围的 DSH 宿主会拒绝安装。
+- **DSH `^0.3.0-rc.1`** —— 在每个 manifest 中都声明为 `engines.dsh`，因此超出该范围的 DSH 宿主会拒绝安装。
 - 这些包没有单独声明 Node.js 版本。它们的校验脚本是普通 ESM，用你运行 DSH 时已经在用的 `node` 二进制即可执行。
 
 ## 安装
 
-插件包就是一个 npm 包，其 `package.json` 声明了 `dsh.bundle.patch`；安装它会把那一层补丁加入当前 DSH profile。目前有三条可用的安装路径。只有路径/`link:` 这条路线不需要 registry：`dsh-lead-agent-only-leads` 的 tarball 或 Git 安装还会从 registry 解析它唯一声明的依赖 `@deepseek-ai/schemastery@3.20.0-alpha.4`，因此那条路线需要可达的 registry，或宿主上已存在该依赖。
+插件包就是一个 npm 包，其 `package.json` 声明了 `dsh.bundle.patch`；安装它会把那一层补丁加入当前 DSH profile。目前有三条可用的安装路径。只有路径/`link:` 这条路线不需要 registry：`dsh-lead-agent-only-leads` 的 tarball 或 Git 安装还会从 registry 解析它唯一声明的依赖 `@deepseek-ai/schemastery@3.20.0`，因此那条路线需要可达的 registry，或宿主上已存在该依赖。
 
 ### 从本地检出安装（绝对路径）
 
@@ -45,11 +45,11 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 ```sh
 cd dsh-backend-restart
-npm pack    # -> dsh-backend-restart-0.3.0-alpha.1.tgz
+npm pack    # -> dsh-backend-restart-0.3.0-rc.1.tgz
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.3.0-alpha.1.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.3.0-rc.1.tgz" })
 ```
 
 ### 从 Git 安装（子目录选择器）

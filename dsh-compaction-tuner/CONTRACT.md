@@ -289,7 +289,7 @@ apart from "already in tune".
 4. **Isolation.** A rejected `edit()` — for example an id declared by a home patch or a `--patch`
    overlay, or a config a later layer still wins (`effective` `packages/boot/config-editor/src/index.ts:342-344`)
    — is caught, logged as a warning naming the entry id, and does **not** stop the remaining rows. A
-   home patch that only overrides a bundle row's config is the write target on DSH `0.3.0-alpha.1`+, so
+   home patch that only overrides a bundle row's config is the write target on DSH `0.3.0`+, so
    that edit succeeds into the home patch instead of being rejected.
 5. **Match by plugin name, never by preset id.** No shipped preset id is hardcoded, so any preset row
    in the profile is tuned, including presets a later bundle adds.

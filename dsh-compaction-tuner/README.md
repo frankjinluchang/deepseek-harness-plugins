@@ -553,7 +553,7 @@ exercised on a live profile.
 - **A row an overlay declares can block one preset.** If a home patch or `--patch` overlay declares a
   preset row's id (or a later layer still wins that row's config), the editor refuses that row's write;
   the tuner logs it and still tunes the remaining rows. A home patch that merely *overrides* a bundle
-  row's config is the write target on DSH `0.3.0-alpha.1`+, so the tuner writes the tune into that home
+  row's config is the write target on DSH `0.3.0`+, so the tuner writes the tune into that home
   patch instead of refusing. (An overlay that merely supplies the tune for other rows does not block
   them: one boot pass propagated it to five preset rows.)
 - **The sibling pruner is a recommended FOLLOW-UP, not an oversight.** The `compaction-basic` surface is
