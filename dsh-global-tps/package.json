@@ -1,6 +1,6 @@
 {
   "name": "dsh-global-tps",
-  "version": "0.3.0-rc.1",
+  "version": "0.4.0-rc.1",
   "private": false,
   "type": "module",
   "description": "Global real-time output tokens/second across all running DeepSeek Harness Sessions.",
@@ -49,7 +49,8 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   }

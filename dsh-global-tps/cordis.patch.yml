@@ -4,6 +4,11 @@
 # `llm/stream` waterfall, so its client half and JSON route cover every Session
 # in the Host process, including subagent children. The package itself declares
 # the Client module; this patch only adds the Host row.
+#
+# The row seeds no `config`: the block's two volatile placement values (ownRow,
+# footerOrder) keep their schema defaults until the user saves the plugin page's
+# Sidebar placement cell, and the settings service then persists them into the
+# active profile's cordis.patch.yml under this same global-tps row.
 - insert:
     - id: global-tps
       name: 'dsh-global-tps'

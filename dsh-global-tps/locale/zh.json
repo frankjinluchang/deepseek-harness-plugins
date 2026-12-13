@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "全局 Token 速度",
-    "description": "在侧边栏底部新增一个紧凑区块，显示所有运行中会话（含子代理会话）的全局 Token 吞吐：输出、非缓存输入与缓存输入的每秒 Token 数，覆盖 3 秒、1 分钟、10 分钟和 1 小时四个窗口。区块位于“设置”上方；侧边栏收起到 56px 窄栏时变成一个 36px 图标，点击可展开完整矩阵卡片。Host 在 /dsh-global-tps/state.json 提供 JSON 快照，浏览器每秒轮询约三次。外部子代理后端（claude-code、codex、ACP）不经过 Host 模型流，因此不计入。窗口保存在内存中，重启服务后清零。停用该 bundle 会移除区块和路由。不读取或保存消息内容；该路由只读且仅在回环监听器上应答。",
+    "description": "在侧边栏底部新增一个紧凑区块，显示所有运行中会话（含子代理会话）的全局 Token 吞吐：输出、非缓存输入与缓存输入的每秒 Token 数，覆盖 3 秒、1 分钟、10 分钟和 1 小时四个窗口。区块位于“设置”上方；侧边栏收起到 56px 窄栏时变成一个 36px 图标，点击可展开完整矩阵卡片。Host 在 /dsh-global-tps/state.json 提供 JSON 快照，浏览器每秒轮询约三次。外部子代理后端（claude-code、codex、ACP）不经过 Host 模型流，因此不计入。窗口保存在内存中，重启服务后清零。停用该 bundle 会移除区块和路由。不读取或保存消息内容；该路由只读且仅在回环监听器上应答。插件页还提供一个侧边栏位置设置单元格：一个默认开启的“在底部区域独占一行”开关和一个默认 -10 的底部槽位顺序，两者即时生效并保存在该行的配置中。",
     "detail": "docs/DETAIL.zh.md"
   },
   "title": "全局 Token 速度",
@@ -15,5 +15,24 @@
   "collapse": "收起全局 Token 速度",
   "close": "关闭全局 Token 速度",
   "reading.one": "⚡ {tps} tok/s · {sessions} 个会话",
-  "reading.other": "⚡ {tps} tok/s · {sessions} 个会话"
+  "reading.other": "⚡ {tps} tok/s · {sessions} 个会话",
+  "config.heading": "侧边栏位置",
+  "config.description": "选择区块在侧边栏底部的位置。两个值都会保存到这个插件包并即时生效。",
+  "config.ownRow.label": "在底部区域独占一行",
+  "config.ownRow.description": "开启：区块占据底部操作区的整行首行，共享的底部行会换行，把它放在其他插件的卡片（例如首行为 Balance 的 cost meter）上方。关闭：区块保持内联在底部行中。",
+  "config.ownRow.default": "默认：开启",
+  "config.order.label": "底部顺序",
+  "config.order.description": "区块内联时使用的槽位顺序。数值越小越靠前；cost meter 注册为 0，默认值 -10 已经排在它前面。仅靠槽位顺序无法拆分其他插件的卡片，因此“独占一行”是单独的控制项。",
+  "config.order.unit": "槽位顺序",
+  "config.order.inlineOnly": "仅在区块内联时生效。开启“独占一行”时区块始终最先注册，此值会保留供之后使用。",
+  "config.order.default": "默认：-10",
+  "status.loading": "正在加载侧边栏位置…",
+  "status.unavailable": "当前部署未提供 global-tps 设置命名空间，无法在此编辑位置。",
+  "status.readOnly": "当前部署中这些值为只读。",
+  "status.saved": "已保存。底部会立即更新；重新应用位置时已打开的卡片会关闭。",
+  "status.refused": "Host 拒绝了此次更改；显示的仍是当前生效的值。",
+  "error.invalidOrder": "底部顺序必须是 -9999 到 9999 之间的整数。",
+  "action.save": "保存",
+  "action.saving": "正在保存…",
+  "action.reset": "重置"
 }

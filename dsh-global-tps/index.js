@@ -16,6 +16,9 @@
  * unmodified.
  */
 
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+
 /** Route the Client half polls. */
 const STATE_PATH = '/dsh-global-tps/state.json'
 
@@ -49,8 +52,98 @@ const MODULE_STARTED_AT = Date.now()
 
 export const inject = ['sessions', 'webServer']
 
-/** Bundle row id; the profile patch row and the client locale namespace share it. */
+/**
+ * Bundle row id; the profile patch row, the settings namespace the placement
+ * cell edits, and the client locale namespace all share it.
+ */
 export const name = 'global-tps'
+
+/**
+ * Resolve the config-schema library (`@deepseek-ai/schemastery`) without a
+ * bundle-local `node_modules`, using the same anchors as `dsh-compaction-tuner`
+ * (`index.js:91-111`):
+ *
+ * 1. the plugin's own location, for an install that did fetch dependencies;
+ * 2. the running process entry (`process.argv[1]`), which is inside the harness;
+ * 3. `$DSH_HARNESS_CHECKOUT` (the offline suites) through the pnpm workspace's
+ *    hoisted store.
+ *
+ * A bare standard-schema object would not do: the loader only treats a config
+ * change as volatile-only when `schema['~standard'].vendor === 'schemastery'`
+ * and it can read `meta`/`type`/`dict`, and the settings service needs
+ * `toJSON()` plus those fields to describe the namespace. The bundle ships no
+ * `node_modules`, and the Host that loads it always has the library in its own
+ * resolution graph, so resolve from the Host — offline, and stable across
+ * restarts.
+ *
+ * @returns {object|undefined} the library, or `undefined` when no anchor
+ *   resolves it. `Config` is then undefined: the loader skips validation, the
+ *   settings cell reports the namespace as unavailable, and the sidebar keeps
+ *   its shipped placement defaults.
+ */
+function resolveSchemaLibrary() {
+  const anchors = [import.meta.url, process.argv[1]]
+  const checkout = process.env.DSH_HARNESS_CHECKOUT
+  if (typeof checkout === 'string' && checkout.length > 0) {
+    anchors.push(join(checkout, 'node_modules', '.pnpm', 'node_modules', '__dsh_plugin_anchor__.js'))
+  }
+  for (const anchor of anchors) {
+    if (typeof anchor !== 'string' || anchor.length === 0) continue
+    try {
+      const loaded = createRequire(anchor)('@deepseek-ai/schemastery')
+      if (typeof loaded?.object === 'function') return loaded
+      if (typeof loaded?.default?.object === 'function') return loaded.default
+    } catch {
+      // The next anchor may be the one inside the Host installation.
+    }
+  }
+  return undefined
+}
+
+/** Schema library `Config` is built from; `undefined` when unresolved. */
+export const schemaLibrary = resolveSchemaLibrary()
+
+/** The resolved library, or `undefined`: the sidebar still runs without it. */
+const z = schemaLibrary
+
+/**
+ * The sidebar-placement surface this plugin owns, declared ONCE for the Host.
+ *
+ * Both fields are `.volatile()`: a settings edit commits straight into the
+ * running row and reaches the browser's synced config reference, which is what
+ * re-registers the footer entry without a Host restart. Non-volatile values
+ * would make the loader remount the row — and remounting the Host half resets
+ * the in-memory TPS rings — so volatility is load-bearing here, not cosmetic.
+ *
+ * `ownRow` defaults to `true`: the block takes a full-width first line of the
+ * shared footer action row, which wraps it above the cost meter's card.
+ * `footerOrder` only orders whole registrations (lower = earlier; the cost
+ * meter registers `0`, so `-10` already precedes it); it cannot split another
+ * plugin's card, which is why the two controls are separate.
+ */
+export const Config = z === undefined ? undefined : z.object({
+  ownRow: z.boolean().default(true).volatile(),
+  footerOrder: z.number().step(1).min(-9999).max(9999).default(-10).volatile(),
+})
+
+/**
+ * Log a warning without assuming the context carries a logger.
+ * @param ctx - the plugin context.
+ * @param message - the warning.
+ */
+function warn(ctx, message) {
+  const logger = ctx.get?.('logger') ?? ctx.logger
+  if (logger !== undefined && typeof logger.warn === 'function') logger.warn(message)
+}
+
+/**
+ * Message of a thrown value without assuming it is an `Error`.
+ * @param {unknown} error - the thrown value.
+ * @returns {string} its message or its string form.
+ */
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
 
 /** Absolute slot index containing one wall-clock instant. */
 function slotOf(atMs, widthMs) {
@@ -192,6 +285,22 @@ function sumCoarse(ring) {
  * @param ctx - root Context of the profile composition.
  */
 export function apply(ctx) {
+  // The bundle ships its own placement cell on the plugin's detail page, so
+  // suppress the auto-generated generic config form for this same row;
+  // otherwise the row would render a second, generic settings surface. This is
+  // a HOST call by construction: only the Host can register an instance page
+  // policy (`settings.configure`). Guarded, because a policy conflict must not
+  // fail the boot — and a deployment with no settings service simply keeps the
+  // generic form.
+  ctx.inject(['settings'], child => child.effect(() => {
+    try {
+      return child.settings.configure({ auto: false }, ctx.fiber)
+    } catch (error) {
+      warn(ctx, `${name}: the automatic settings page could not be suppressed: ${errorMessage(error)}`)
+      return () => {}
+    }
+  }))
+
   /** Global rings: every Session of the process writes into the same pair. */
   const fine = createRing(FINE_WIDTH_MS, FINE_SLOTS)
   const coarse = createRing(COARSE_WIDTH_MS, COARSE_SLOTS)

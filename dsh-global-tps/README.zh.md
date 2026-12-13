@@ -12,19 +12,30 @@
    1 小时     1200          320        105
 ```
 
-区块只读，插件不提供设置、不提供 agent 工具，也不提供斜杠命令。两个半边共享的协议格式冻结在 [CONTRACT.md](CONTRACT.md)。
+区块只读，插件不提供 agent 工具，也不提供斜杠命令。它唯一的设置——区块在侧边栏底部的位置——位于插件自己的**插件**详情页上。两个半边共享的协议格式冻结在 [CONTRACT.md](CONTRACT.md)。
 
 该插件包仅面向 Web 界面：它注册一个 `sidebar.footer.action` 条目、一个匿名只读 JSON 路由和两份语言词典。停用插件包会移除区块和路由，不影响其他功能。
 
 ## 出现位置
 
-在侧边栏底部、**设置**行上方，位于 `sidebar.footer.action` 列表（`global-tps`，order `-10`）。原生侧边栏与设置操作保持不变。
+在侧边栏底部、**设置**行上方，位于 `sidebar.footer.action` 列表（`global-tps`，默认 order `-10`）。原生侧边栏与设置操作保持不变。
 
 - **宽侧边栏：** 显示 3×4 矩阵的区块——三列分别是输出、非缓存输入与缓存输入的每秒 Token 数，四行分别是 3 秒、1 分钟、10 分钟和 1 小时窗口。区块按自身宽度而不是视口宽度自适应：达到 210px 时显示完整矩阵与完整列标签（列较窄时允许换行）；130–209px 时保留列标题与四行窗口，并把列标签换成缩写（`出` / `入` / `缓存`）；低于 130px 时折叠为一行 `⚡ {tps} tok/s · {sessions} 个会话`，使用 3 秒输出速率与活跃会话数。
 - **窄栏：** 侧边栏收起到 56px 窄栏时，同一条目变成一个 36px 的 `⚡` 图标。
 - **卡片：** 点击区块或图标会打开一个固定定位的卡片，显示完整矩阵、标题以及 `3 / 60 / 600 / 3600 s` 说明。打开时焦点移入卡片；按 `Escape` 或点击可见的 **×** 按钮会关闭卡片并把焦点还给触发按钮；点击外部或收起侧边栏也会关闭。
 
+默认情况下，区块在底部操作区顶部独占一整行，共享的底部行因此会把区块换行放到其他插件卡片（例如首行为 Balance 的 cost meter）上方。关闭 **在底部区域独占一行** 后，区块不再强制独占一行，而是按配置的 **底部顺序** 注册到共享行（数值越小越靠前）；不过该行仍可能把后续条目（包括 cost meter 自己的堆叠）换行到后面。开启 **独占一行** 时，区块始终以固定顺序最先注册，**底部顺序** 被忽略。
+
 收到第一份快照之前区块不渲染；侧边栏收起或 Host 短暂重启期间会保留上一次读数。
+
+## 设置
+
+插件自己的页面（插件 → **全局 Token 速度**）提供一个 **侧边栏位置** 单元格，包含两个控件，由同一个 **保存** 动作一起写入并保存在本插件包的行配置中：
+
+- **在底部区域独占一行** —— 布尔值，**默认开启**。开启：区块占据底部操作区的整行首行，共享的底部行会换行，区块因此位于 cost meter 卡片（首行为 Balance）上方；注册时使用固定的最小槽位顺序（`-9999`），配置的底部顺序无法把它排到其他条目之后。关闭：不再强制独占一行，共享行仍可能把后续条目换行到后面。
+- **底部顺序** —— 整数，**默认 `-10`**，范围 `-9999`…`9999`，步长 1。该槽位顺序只在 **独占一行** 关闭时生效：数值越小越靠前，cost meter 注册为 `0`，默认值 `-10` 已排在它前面。**独占一行** 开启时输入框会被禁用（该模式始终最先注册），已保存的值会保留，供切换回内联时使用；**保存** 仍会同时写入两个字段。仅靠槽位顺序无法拆分其他插件的卡片，因此“独占一行”是单独的控制项。
+
+这两个值在 Host 上都是 `volatile`，因此保存会即时生效：Host 把新值提交进运行中的行，浏览器的同步配置随之通知，插件销毁并重新注册底部条目，使用实际生效的顺序（独占一行时为 `-9999`，内联时为取整后的 **底部顺序**）。不需要重启 Host。代价是重新注册会重新挂载区块，因此**已打开的卡片会关闭**；读数与 300ms 轮询都位于模块级，不会丢失。在配置到达之前连接的浏览器 Peer 会先看到默认值。
 
 ## 工作原理
 
@@ -56,9 +67,10 @@
 - **中止的流会丢失用量。** 没有用量块就结束或被放弃的流会保留成形后的输出估算，但不贡献精确的输入/缓存数值。`coverage.abortedWithoutUsage` 暴露这种情况发生的次数，`usageStreams` 统计已结算的流。
 - **外部子代理后端不计入。** claude-code、codex、ACP 不经过 Host 模型流，其 Token 不会进入 `llm/stream`。
 - **数值是全局的，不区分会话。** 所有进程内会话写入同一组环，快照不提供按会话的拆分。
+- **底部顺序仅在内联时生效。** 开启 **独占一行** 时，条目以固定的最小顺序（`-9999`）注册；已保存的底部顺序会保留，其输入框在关闭独占一行之前保持禁用。
 - 历史范围受环周期限制：不会保留超过一小时的数据。
 - 路由匿名但只读，且不含消息内容。Web 监听器默认绑定回环；把 profile 暴露到回环之外后，任何被准入的客户端都能读取该快照。
-- 没有命令行或无头显示，没有设置页，也没有按会话的配置。
+- 没有命令行或无头显示，也没有按会话的配置；唯一的设置是本插件包的侧边栏位置。
 
 ## 安装
 
@@ -68,16 +80,16 @@
 dsh plugin --profile web add link:"$PWD/dsh-global-tps"
 ```
 
-在运行中的 GUI 会话里，同一步骤是 `plugin_manager` 工具，传入 `action: install_bundle` 和 `target: <absolute path to dsh-global-tps>`；`application: "applied"` 表示 profile 已更新。Host 半边会注册路由并观察 `llm/stream`，因此需要**重启 Host** 才能载入；之后硬刷新浏览器（Cmd/Ctrl+Shift+R），让页面加载新的 Client 模块。
+在运行中的 GUI 会话里，同一步骤是 `plugin_manager` 工具，传入 `action: install_bundle` 和 `target: <absolute path to dsh-global-tps>`；`application: "applied"` 表示 profile 已更新。CLI/安装步骤只是把插件包注册进 profile：在 Web **插件**页面上，还需要再点一次 **立即启用**（Enable now），它的行才会被打开。Host 半边会注册路由并观察 `llm/stream`，因此需要**重启 Host** 才能载入；之后硬刷新浏览器（Cmd/Ctrl+Shift+R），让页面加载新的 Client 模块。
 
 除本地检出外，该插件包也可以不经注册表分发：在本目录运行 `npm pack` 会生成一个本地 tarball，可经绝对路径（或 `https:` URL）安装。本仓库不会向 npm 注册表发布任何内容。
 
 ```sh
-npm pack    # -> dsh-global-tps-0.3.0-rc.1.tgz (local only; nothing is published)
+npm pack    # -> dsh-global-tps-0.4.0-rc.1.tgz (local only; nothing is published)
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.3.0-rc.1.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.4.0-rc.1.tgz" })
 ```
 
 ## 校验
@@ -86,15 +98,15 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.3
 DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-global-tps/verify.mjs
 ```
 
-该套件是封闭式的：它会解析 manifest 与插件包补丁（使用检出中的 js-yaml；不可用时明确跳过），把真实的 `index.js` `apply()` 挂到假 Host context 与受控时钟上（假会话存储、瀑布和 Web 服务器），再在 VM 中挂载真实的 `client.js`，配以假的 `window.__ModuleLoader__`、React（含 `useSyncExternalStore` 与 effect）、fetch、定时器和 `document`。它用假 chunk 驱动瀑布，断言输出曲线、精确用量重缩放、派发时记账的输入/缓存、四个窗口、运行时长分母、窗口老化、进行中流与活跃会话数以及放弃覆盖计数；随后断言侧边栏注册、词典、样式约束，并做渲染冒烟测试（矩阵、窄栏图标、点击打开卡片、Escape 与外部点击关闭）。它从不启动 Host，也不写文件。`DSH_HARNESS_CHECKOUT` 是可选的：不设置时补丁检查会明确跳过，其余检查照常运行。
+该套件是封闭式的：它会解析 manifest 与插件包补丁（使用检出中的 js-yaml；不可用时明确跳过），把真实的 `index.js` `apply()` 挂到假 Host context 与受控时钟上（假会话存储、瀑布、Web 服务器、settings 与 fiber），再在 VM 中挂载真实的 `client.js`，配以假的 `window.__ModuleLoader__`、React（含 `useSyncExternalStore`、`useCallback` 与 effect）、fetch、定时器和 `document`。它用假 chunk 驱动瀑布，断言输出曲线、精确用量重缩放、派发时记账的输入/缓存、四个窗口、运行时长分母、窗口老化、进行中流与活跃会话数、放弃覆盖计数、真实的 schemastery `Config` 与受保护的 settings 策略；随后断言侧边栏注册、位置单元格的渲染/保存/重置/只读状态、实时销毁并重新注册的路径、词典、样式约束，并做渲染冒烟测试（矩阵、窄栏图标、点击打开卡片、Escape 与外部点击关闭）。它从不启动 Host，也不写文件。`DSH_HARNESS_CHECKOUT` 是可选的：不设置时补丁与 `Config` 检查会明确跳过，其余检查照常运行。
 
 ## 文件
 
 | 文件 | 作用 |
 | --- | --- |
 | `index.js` | Host 半边：`llm/stream` 观察器、Token 速率环、JSON 路由。 |
-| `client.js` | 浏览器半边：侧边栏区块/窄栏图标、共享轮询 store、矩阵卡片。 |
-| `locale/en.json`, `locale/zh.json` | 插件元数据与十一个 UI 词典键。 |
+| `client.js` | 浏览器半边：侧边栏区块/窄栏图标、位置设置单元格、共享轮询 store、矩阵卡片。 |
+| `locale/en.json`, `locale/zh.json` | 插件元数据与三十一个 UI 词典键。 |
 | `icon.svg` | 插件图标，在 manifest 中声明为 `icon`。 |
 | `cordis.patch.yml` | 插件包补丁，插入 `global-tps` Host 行。 |
 | `verify.mjs` | 针对两个半边、manifest 与补丁的封闭式自检。 |

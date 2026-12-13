@@ -150,6 +150,15 @@ function createReactStub() {
     return getSnapshot()
   }
 
+  const useCallback = (callback, deps) => {
+    const [inst, slot] = slotOf()
+    const previous = inst.hooks[slot]
+    if (previous === undefined || !sameDeps(previous.deps, deps ?? [])) {
+      inst.hooks[slot] = { callback, deps: deps ?? [] }
+    }
+    return inst.hooks[slot].callback
+  }
+
   const useRef = initial => {
     const [inst, slot] = slotOf()
     if (inst.refs[slot] === undefined) inst.refs[slot] = { current: initial }
@@ -246,7 +255,7 @@ function createReactStub() {
     return inst
   }
 
-  return { React: { createElement, useEffect, useRef, useState, useSyncExternalStore }, mount }
+  return { React: { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore }, mount }
 }
 
 /** AbortController double whose signal the checks can inspect. */
@@ -298,6 +307,11 @@ function directText(node) {
   return (node?.children ?? []).filter(child => typeof child === 'string').join('')
 }
 
+/** JSON round-trip, so structures created in the Client VM compare by value. */
+function plain(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
 /** Every string rendered anywhere in a tree. */
 function renderedText(tree) {
   let text = ''
@@ -318,9 +332,38 @@ function fakeHostContext(initialSessions = []) {
     effects: [],
     routes: [],
     sessions: initialSessions,
+    injected: [],
+    settingsPolicies: [],
+    settingsEffects: [],
   }
+  const fiber = { id: 'global-tps-fiber' }
   const ctx = {
+    fiber,
     sessions: { list: () => state.sessions },
+    /**
+     * Cordis child-injection double: the callback runs immediately with a child
+     * that carries the one requested service, so the guarded settings policy is
+     * exercised exactly as the real host would run it.
+     * @param services - requested service names.
+     * @param callback - child setup.
+     */
+    inject(services, callback) {
+      state.injected.push([...services])
+      const child = {
+        effect(effect) {
+          const disposer = effect()
+          state.settingsEffects.push(disposer)
+          return () => { if (typeof disposer === 'function') disposer() }
+        },
+        settings: {
+          configure(policy, target) {
+            state.settingsPolicies.push({ policy, fiber: target })
+            return () => {}
+          },
+        },
+      }
+      callback(child)
+    },
     on(event, handler) {
       const list = state.handlers.get(event) ?? []
       list.push(handler)
@@ -477,6 +520,80 @@ function createClientHarness() {
   return { react, requested, document: document_, intervalLog, fetchLog, window: window_, plugin }
 }
 
+/**
+ * One mutable synced config reference, the shape `apply(ctx, config)` receives:
+ * `get()`/`getSnapshot()` plus `subscribe()`.
+ * @param initial - the current value.
+ * @returns the reference double, with a test-only `set`.
+ */
+function fakeSyncedRef(initial) {
+  let value = initial
+  const listeners = new Set()
+  return {
+    get: () => value,
+    getSnapshot: () => value,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next) {
+      if (Object.is(next, value)) return
+      value = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+/**
+ * The shared config-form double the settings cell reads and writes through:
+ * `getSnapshot`/`subscribe` for the section, `mutate`/`set`/`unset` for writes.
+ * @returns the form double.
+ */
+function fakeConfigForm() {
+  const state = {
+    status: 'ready',
+    value: { ownRow: true, footerOrder: -10 },
+    writable: true,
+    revision: 4,
+    accept: true,
+    calls: [],
+    listeners: new Set(),
+  }
+  const snapshot = () => ({
+    status: state.status,
+    value: state.value,
+    base: undefined,
+    user: undefined,
+    writable: state.writable,
+    revision: state.revision,
+  })
+  return {
+    state,
+    getSnapshot: () => snapshot(),
+    subscribe(listener) {
+      state.listeners.add(listener)
+      return () => { state.listeners.delete(listener) }
+    },
+    /** Replace the section and notify, the way the mirror does. */
+    setSnapshot(next) {
+      Object.assign(state, next)
+      for (const listener of [...state.listeners]) listener()
+    },
+    mutate(ops, revision) {
+      state.calls.push({ ops, revision })
+      return Promise.resolve(state.accept === true)
+    },
+    set(field, value) {
+      state.calls.push({ ops: [{ op: 'set', path: [field], value }], revision: state.revision })
+      return Promise.resolve(true)
+    },
+    unset(field) {
+      state.calls.push({ ops: [{ op: 'unset', path: [field] }], revision: state.revision })
+      return Promise.resolve(true)
+    },
+  }
+}
+
 /** Fake Client root context with the seams the Client half declares. */
 function fakeClientContext() {
   const state = {
@@ -484,11 +601,16 @@ function fakeClientContext() {
     dictionaries: [],
     registered: [],
     injections: [],
+    injectionEntries: [],
     effects: [],
     effectEntries: [],
+    formNamespaces: [],
   }
+  const form = fakeConfigForm()
   const ctx = {
     state,
+    form,
+    fiber: {},
     effect(callback, label) {
       const disposer = callback()
       state.effects.push(label)
@@ -514,11 +636,25 @@ function fakeClientContext() {
     slots: {
       inject(slot, callback) {
         state.injections.push(slot)
-        callback()
+        const dispose = callback()
+        const entry = { slot, dispose, disposed: false }
+        state.injectionEntries.push(entry)
+        return () => {
+          if (entry.disposed) return
+          entry.disposed = true
+          if (typeof dispose === 'function') dispose()
+        }
       },
       register(options, component) {
-        state.registered.push({ options, component })
-        return () => {}
+        const entry = { options, component, disposed: false }
+        state.registered.push(entry)
+        return () => { entry.disposed = true }
+      },
+    },
+    configForms: {
+      get(namespace) {
+        state.formNamespaces.push(namespace)
+        return form
       },
     },
   }
@@ -527,20 +663,49 @@ function fakeClientContext() {
 
 /**
  * Apply the real Client plugin once and mount its one footer entry.
- * @param {{ data?: object, language?: string, wide?: boolean, hidden?: boolean }} [options] - fixture.
+ * @param {{ data?: object, language?: string, wide?: boolean, hidden?: boolean, ownRow?: boolean, footerOrder?: number, config?: boolean }} [options] - fixture.
  * @returns the client harness plus the registration, bind, and component instance.
  */
-function bootClient({ data = SNAPSHOT, language = 'en', wide = true, hidden = false } = {}) {
+function bootClient({
+  data = SNAPSHOT, language = 'en', wide = true, hidden = false,
+  ownRow = true, footerOrder = -10, config = true,
+} = {}) {
   const harness = createClientHarness()
   harness.document.hidden = hidden
   harness.fetchLog.handler = async () => ({ ok: true, json: async () => data })
   const ctx = fakeClientContext()
   ctx.state.language = language
-  harness.plugin.apply(ctx)
-  const registration = ctx.state.registered[0]
+  const refs = config === false
+    ? undefined
+    : { ownRow: fakeSyncedRef(ownRow), footerOrder: fakeSyncedRef(footerOrder) }
+  harness.plugin.apply(ctx, refs)
+  const registration = ctx.state.registered.find(entry => entry.options?.name === 'sidebar.footer.action')
+  assert.ok(registration !== undefined, 'apply() must register the sidebar foot entry')
   const t = ctx.locale.bind(registration.options.locale)
   const instance = harness.react.mount(registration.component, { wide, t })
-  return { ...harness, ctx, registration, t, instance }
+  return { ...harness, ctx, config: refs, registration, t, instance }
+}
+
+/**
+ * Apply the real Client plugin and mount its keyed `plugins.bundle.config` cell.
+ * @param {{ view?: string, language?: string, status?: string, value?: object, writable?: boolean, revision?: number, accept?: boolean }} [options] - fixture.
+ * @returns the client harness plus the cell registration and mounted instance.
+ */
+function bootSettings({
+  view = 'page', language = 'en', status = 'ready',
+  value = { ownRow: true, footerOrder: -10 }, writable = true, revision = 4, accept = true,
+} = {}) {
+  const harness = createClientHarness()
+  const ctx = fakeClientContext()
+  ctx.state.language = language
+  ctx.form.setSnapshot({ status, value, writable, revision, accept })
+  harness.plugin.apply(ctx, { ownRow: fakeSyncedRef(true), footerOrder: fakeSyncedRef(-10) })
+  const cell = ctx.state.registered.find(entry => entry.options?.name === 'plugins.bundle.config')
+  assert.ok(cell !== undefined, 'apply() must register the keyed settings cell')
+  const t = ctx.locale.bind(cell.options.locale)
+  const injected = typeof cell.options.inject === 'function' ? cell.options.inject() : {}
+  const instance = harness.react.mount(cell.component, { view, t, ...injected })
+  return { ...harness, ctx, cell, t, instance, form: ctx.form }
 }
 
 /** The text of the injected `<style>` child. */
@@ -611,7 +776,7 @@ const SHIPPED_FILES = [
 
 await check('the manifest declares the frozen package identity', () => {
   assert.equal(manifest.name, 'dsh-global-tps')
-  assert.equal(manifest.version, '0.3.0-rc.1')
+  assert.equal(manifest.version, '0.4.0-rc.1')
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.license, 'GPL-3.0-or-later')
@@ -642,8 +807,9 @@ await check('the manifest is a standalone bundle with load-bearing export target
 await check('the manifest declares the sidebar client edge', () => {
   assert.equal(manifest.dsh?.client?.platform, 'web')
   assert.equal(manifest.dsh?.client?.immediately, true, 'the deliberate boot-timing flag must survive')
-  assert.deepEqual(manifest.dsh?.client?.inject, ['@deepseek-ai/dsh-client-ui-sidebar'],
-    'dsh.client.inject must name the package that declares sidebar.footer.action')
+  assert.deepEqual(manifest.dsh?.client?.inject,
+    ['@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-settings'],
+    'dsh.client.inject must name the sidebar slot package and the settings/configForms provider')
 })
 
 await check('the manifest and the export map both declare the package icon', () => {
@@ -711,6 +877,9 @@ await check('both locale files carry non-empty display metadata', () => {
   }
   assert.equal(localeEn.meta.title, 'Global token speed')
   assert.equal(localeZh.meta.title, '全局 Token 速度')
+  // The new setting has to be discoverable from the plugin card itself.
+  assert.match(localeEn.meta.description, /Sidebar placement/u, 'the English metadata does not describe the setting')
+  assert.match(localeZh.meta.description, /侧边栏位置/u, 'the Chinese metadata does not describe the setting')
 })
 
 await check('both locale files declare a detail document that exists and is link-free', () => {
@@ -726,8 +895,15 @@ await check('the English and Chinese dictionaries are key-for-key identical', ()
   const en = uiDictionary(localeEn)
   const zh = uiDictionary(localeZh)
   const expected = [
-    'cache', 'cacheShort', 'close', 'collapse', 'expand', 'input', 'inputShort',
-    'output', 'outputShort', 'reading.one', 'reading.other', 'title',
+    'action.reset', 'action.save', 'action.saving',
+    'cache', 'cacheShort', 'close', 'collapse',
+    'config.description', 'config.heading', 'config.order.default', 'config.order.description',
+    'config.order.inlineOnly', 'config.order.label', 'config.order.unit',
+    'config.ownRow.default', 'config.ownRow.description',
+    'config.ownRow.label', 'error.invalidOrder', 'expand', 'input', 'inputShort',
+    'output', 'outputShort', 'reading.one', 'reading.other',
+    'status.loading', 'status.readOnly', 'status.refused', 'status.saved', 'status.unavailable',
+    'title',
   ]
   assert.deepEqual(Object.keys(en).sort(), expected)
   assert.deepEqual(Object.keys(zh).sort(), expected, 'an en/zh key drifted')
@@ -735,6 +911,8 @@ await check('the English and Chinese dictionaries are key-for-key identical', ()
   assert.match(zh.title, /[\u4e00-\u9fff]/u, 'the Chinese dictionary is not translated')
   assert.equal(en['reading.one'].includes('{tps}'), true)
   assert.equal(en['reading.other'].includes('{sessions}'), true)
+  assert.ok(en['config.order.description'].includes('0'), 'the order copy must name the cost-meter baseline')
+  assert.ok(en['config.order.description'].includes('-10'), 'the order copy must name the default')
 })
 
 await check('the client dictionaries mirror the locale files exactly', () => {
@@ -752,19 +930,71 @@ await check('the client dictionaries mirror the locale files exactly', () => {
 
 /* ══ 4. host half ═════════════════════════════════════════════════════════ */
 
-await check('the host half declares the row id, the services, and no Config', () => {
+await check('the host half declares the row id, the services, and the schema resolver', () => {
   assert.equal(host.name, 'global-tps')
   assert.deepEqual([...host.inject].sort(), ['sessions', 'webServer'])
   assert.equal('default' in host, false, 'index.js must not have a default export')
   assert.equal(typeof host.apply, 'function')
-  for (const forbidden of ['Config', 'schemaLibrary']) {
-    assert.equal(forbidden in host, false, `index.js must not export ${forbidden}`)
-  }
+  assert.equal('schemaLibrary' in host, true, 'the resolver result must be exported for the offline suite')
+  assert.equal('Config' in host, true, 'the Host half must declare a real schemastery Config')
   assert.match(read('index.js'), /export const name = 'global-tps'/)
+  assert.match(read('index.js'), /settings\.configure\(\{ auto: false \}, ctx\.fiber\)/u,
+    'the guarded automatic-settings policy must stay on this row fiber')
 })
+
+if (host.Config === undefined || host.schemaLibrary === undefined) {
+  skip('the real schemastery Config declares exactly the two volatile placement fields',
+    'the schema library did not resolve (set DSH_HARNESS_CHECKOUT to a DSH checkout)')
+} else {
+  await check('the real schemastery Config declares exactly the two volatile placement fields', () => {
+    assert.equal(typeof host.schemaLibrary.object, 'function', 'the resolved library is not schemastery')
+    assert.deepEqual(Object.keys(host.Config.dict), ['ownRow', 'footerOrder'],
+      'the Config must declare exactly ownRow then footerOrder')
+
+    const ownRow = host.Config.dict.ownRow
+    const footerOrder = host.Config.dict.footerOrder
+    assert.equal(ownRow.meta.volatile, true, 'ownRow must be volatile: a remount would reset the TPS rings')
+    assert.equal(ownRow.meta.default, true, 'ownRow must default to on')
+    assert.equal(footerOrder.meta.volatile, true, 'footerOrder must be volatile: a remount would reset the TPS rings')
+    assert.equal(footerOrder.meta.default, -10, 'footerOrder must default to -10')
+    assert.deepEqual(
+      [footerOrder.meta.step, footerOrder.meta.min, footerOrder.meta.max],
+      [1, -9999, 9999],
+      'the footerOrder bounds drifted',
+    )
+    // Both fields must resolve as cosmokit volatile wrappers, not plain values:
+    // that is what the loader commits in place instead of remounting the row.
+    const defaults = host.Config({})
+    assert.equal(typeof defaults.ownRow?.get, 'function', 'ownRow did not resolve to a volatile wrapper')
+    assert.equal(typeof defaults.footerOrder?.get, 'function', 'footerOrder did not resolve to a volatile wrapper')
+    assert.equal(defaults.ownRow.get(), true)
+    assert.equal(defaults.footerOrder.get(), -10)
+
+    const valid = host.Config({ ownRow: false, footerOrder: 25 })
+    assert.equal(valid.ownRow.get(), false)
+    assert.equal(valid.footerOrder.get(), 25)
+    assert.equal(host.Config({ footerOrder: -9999 }).footerOrder.get(), -9999)
+    assert.equal(host.Config({ footerOrder: 9999 }).footerOrder.get(), 9999)
+
+    for (const bad of [1.5, -10000, 10000]) {
+      assert.throws(() => host.Config({ footerOrder: bad }), `footerOrder accepted ${String(bad)}`)
+    }
+    assert.throws(() => host.Config({ ownRow: 'yes' }), 'ownRow accepted a non-boolean')
+  })
+}
 
 Date.now = () => clock
 try {
+  await check('apply() suppresses the automatic settings page on its own row fiber', () => {
+    clock = BASE + 500
+    const mount = mountHost()
+    assert.deepEqual(mount.state.injected, [['settings']], 'the settings child injection drifted')
+    assert.equal(mount.state.settingsPolicies.length, 1, 'settings.configure must run exactly once')
+    assert.deepEqual(mount.state.settingsPolicies[0].policy, { auto: false })
+    assert.equal(mount.state.settingsPolicies[0].fiber, mount.ctx.fiber,
+      'the policy must target this row fiber, not the root')
+  })
+
   await check('apply() registers exactly one exact anonymous state route', () => {
     clock = BASE + 500
     const mount = mountHost()
@@ -1000,27 +1230,55 @@ await check('the client artifact requests only react and imports no Harness pack
   assert.equal(/@deepseek-ai\//.test(clientSource), false, 'client.js references a package the module table would refuse')
 })
 
-await check('the client plugin declares the sidebar services and one footer entry', () => {
+await check('the client plugin declares the placement services, the footer entry, and the keyed cell', () => {
   const harness = createClientHarness()
   assert.equal(harness.plugin.name, manifest.name)
-  assert.deepEqual([...harness.plugin.inject].sort(), ['locale', 'slots'], 'the runtime inject list drifted')
+  assert.deepEqual([...harness.plugin.inject].sort(), ['configForms', 'locale', 'slots'],
+    'the runtime inject list drifted')
   assert.equal(/conversation\.composer\.dock/.test(clientSource), false, 'the composer dock must be gone')
   assert.equal(/dgt-pill/.test(clientSource), false, 'the composer pill must be gone')
-  assert.equal(/plugins\.bundle\.config/.test(clientSource), false, 'this bundle owns no config cell')
+  assert.equal(/plugins\.bundle\.config/.test(clientSource), true, 'the placement cell must stay registered')
   assert.equal(/settings\.section/.test(clientSource), false, 'this bundle must not register a Settings section')
 
   const ctx = fakeClientContext()
   harness.plugin.apply(ctx)
-  assert.deepEqual(ctx.state.injections, ['sidebar.footer.action'])
-  assert.equal(ctx.state.registered.length, 1)
-  const [entry] = ctx.state.registered
-  assert.equal(entry.options.name, 'sidebar.footer.action')
-  assert.equal(entry.options.id, 'global-tps')
-  assert.equal(entry.options.order, -10)
-  assert.equal(entry.options.locale, 'dsh-global-tps')
-  assert.equal(entry.options.key, undefined)
-  assert.equal(entry.options.inject, undefined)
-  assert.equal(typeof entry.component, 'function')
+  assert.deepEqual(ctx.state.injections, ['plugins.bundle.config', 'sidebar.footer.action'])
+  assert.equal(ctx.state.registered.length, 2, 'one footer entry and one keyed config cell')
+
+  const footer = ctx.state.registered.find(entry => entry.options.name === 'sidebar.footer.action')
+  assert.ok(footer !== undefined, 'the footer entry is missing')
+  assert.equal(footer.options.id, 'global-tps')
+  assert.equal(footer.options.order, -9999,
+    'above mode must register at the fixed first order instead of the configured footerOrder')
+  assert.equal(footer.options.locale, 'dsh-global-tps')
+  assert.equal(footer.options.key, undefined)
+  assert.equal(footer.options.inject, undefined)
+  assert.equal(typeof footer.component, 'function')
+
+  const cell = ctx.state.registered.find(entry => entry.options.name === 'plugins.bundle.config')
+  assert.ok(cell !== undefined, 'the keyed settings cell is missing')
+  assert.equal(cell.options.key, 'dsh-global-tps', 'the cell is keyed by the package name, not the row id')
+  assert.equal(cell.options.locale, 'dsh-global-tps')
+  assert.equal(cell.options.id, undefined)
+  assert.equal(typeof cell.component, 'function')
+  assert.equal(typeof cell.options.inject, 'function')
+  assert.equal(cell.options.inject().form, ctx.form, 'the cell must inject the shared config form')
+  assert.deepEqual(ctx.state.formNamespaces, ['global-tps'],
+    'the form namespace is the patch row id, not the package name')
+
+  // Registration policy: the configured footer order is used only inline.
+  const aboveCtx = fakeClientContext()
+  harness.plugin.apply(aboveCtx, { ownRow: fakeSyncedRef(true), footerOrder: fakeSyncedRef(5) })
+  assert.equal(
+    aboveCtx.state.registered.find(entry => entry.options.name === 'sidebar.footer.action').options.order,
+    -9999, 'ownRow on must ignore a configured 5 and register first',
+  )
+  const inlineCtx = fakeClientContext()
+  harness.plugin.apply(inlineCtx, { ownRow: fakeSyncedRef(false), footerOrder: fakeSyncedRef(5) })
+  assert.equal(
+    inlineCtx.state.registered.find(entry => entry.options.name === 'sidebar.footer.action').options.order,
+    5, 'ownRow off must register at the configured footer order',
+  )
 })
 
 await check('the block renders nothing until the first snapshot and then the transposed 3x4 matrix', async () => {
@@ -1230,6 +1488,234 @@ await check('the poll runs every 300 ms, skips hidden tabs, aborts, and cleans u
   assert.equal(ui.fetchLog.calls[2].init.signal.aborted, true, 'the effect disposer must abort the live request')
 })
 
+await check('the settings cell renders only on the page pass', () => {
+  const summary = bootSettings({ view: 'summary' })
+  assert.equal(summary.instance.tree, null, 'the summary pass must render no cell')
+  const page = bootSettings()
+  assert.notEqual(page.instance.tree, null, 'the page pass must render the cell')
+})
+
+await check('the placement cell renders its heading, switch, bounded order input, and disabled Save', () => {
+  const ui = bootSettings()
+  const tree = ui.instance.tree
+  const text = renderedText(tree)
+  assert.ok(text.includes('Sidebar placement'), 'the heading is missing')
+  assert.ok(text.includes('Own row above the footer'), 'the switch label is missing')
+  assert.ok(text.includes('Footer order'), 'the order label is missing')
+  assert.ok(text.includes('Default: on'), 'the own-row default is missing')
+  assert.ok(text.includes('Default: -10'), 'the order default is missing')
+  assert.ok(text.includes('cost meter'), 'the order copy must name the cost meter')
+  assert.equal(findAll(tree, node => node.type === 'style').length, 1, 'the cell must carry its stylesheet')
+
+  const toggle = findAll(tree, node => node.props?.role === 'switch')[0]
+  assert.ok(toggle !== undefined, 'the own-row switch is missing')
+  assert.equal(toggle.props['aria-checked'], 'true', 'ownRow must default on')
+  assert.equal(toggle.props.disabled, false)
+  assert.equal(toggle.props['aria-label'], 'Own row above the footer')
+  assert.equal(toggle.children[0].props.className, 'dgt-switch-thumb')
+
+  const input = findAll(tree, node => node.type === 'input' && node.props?.type === 'number')[0]
+  assert.ok(input !== undefined, 'the footer-order input is missing')
+  assert.equal(input.props.value, '-10')
+  assert.equal(input.props.step, 1)
+  assert.equal(input.props.min, -9999)
+  assert.equal(input.props.max, 9999)
+  assert.equal(input.props.disabled, true, 'above mode must disable the footer-order input')
+  assert.ok(text.includes('Applies only while the block is inline'),
+    'the disabled order control needs its inline-only hint')
+  assert.equal(findAll(tree, node => node.props?.className === 'dgt-field').length, 2, 'one row per control')
+  assert.equal(findAll(tree, node => node.props?.className === 'dgt-field-label').length, 2)
+
+  const save = findAll(tree, node => node.props?.className === 'dgt-save')[0]
+  assert.ok(save !== undefined, 'the Save action is missing')
+  assert.equal(save.props.disabled, true, 'Save must stay disabled until the draft is dirty')
+  const reset = findAll(tree, node => node.props?.className === 'dgt-button dgt-outline')[0]
+  assert.ok(reset !== undefined, 'the Reset action is missing')
+  assert.equal(reset.props.disabled, false)
+
+  // Every class the cell renders must be defined in the same STYLE_TEXT, so the
+  // page never ships an unstyled control.
+  const css = styleText(tree)
+  const tokens = []
+  walk(tree, node => {
+    if (typeof node?.props?.className === 'string') tokens.push(...node.props.className.split(/\s+/))
+  })
+  assert.ok(tokens.includes('dgt-cell'))
+  assert.ok(tokens.includes('dgt-switch'))
+  for (const token of tokens) assert.ok(css.includes(`.${token}`), `cell class "${token}" is unstyled`)
+
+  // Inline mode enables the order control again and drops the hint.
+  const inline = bootSettings({ value: { ownRow: false, footerOrder: 25 } })
+  const inlineTree = inline.instance.tree
+  assert.equal(findAll(inlineTree, node => node.props?.role === 'switch')[0].props['aria-checked'], 'false')
+  assert.equal(findAll(inlineTree, node => node.type === 'input' && node.props?.type === 'number')[0].props.disabled,
+    false, 'inline mode must enable the footer-order input')
+  assert.equal(renderedText(inlineTree).includes('Applies only while the block is inline'), false)
+})
+
+await check('staging a switch and an order edit enables Save and writes one atomic mutate', async () => {
+  const ui = bootSettings()
+  const toggle = findAll(ui.instance.tree, node => node.props?.role === 'switch')[0]
+  toggle.props.onClick()
+  const input = findAll(ui.instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0]
+  assert.equal(input.props.value, '-10', 'the order draft must keep the accepted value text')
+  input.props.onChange({ target: { value: '25' } })
+
+  const edited = ui.instance.tree
+  assert.equal(findAll(edited, node => node.props?.role === 'switch')[0].props['aria-checked'], 'false',
+    'the switch must stage the flipped value')
+  assert.equal(findAll(edited, node => node.type === 'input' && node.props?.type === 'number')[0].props.value, '25')
+  const save = findAll(edited, node => node.props?.className === 'dgt-save')[0]
+  assert.equal(save.props.disabled, false, 'Save must enable once the draft differs')
+  save.props.onClick()
+  await settle()
+
+  assert.equal(ui.form.state.calls.length, 1, 'one Save must submit exactly one mutation')
+  assert.deepEqual(plain(ui.form.state.calls[0].ops), [
+    { op: 'set', path: ['ownRow'], value: false },
+    { op: 'set', path: ['footerOrder'], value: 25 },
+  ], 'the write must set both fields atomically')
+  assert.equal(ui.form.state.calls[0].revision, 4, 'the write must pin the revision it read')
+  assert.ok(renderedText(ui.instance.tree).includes('Saved.'), 'an accepted write must report itself')
+})
+
+await check('an out-of-range or fractional order is refused locally without a write', async () => {
+  for (const bad of ['1.5', '10000', '-10000', '']) {
+    const ui = bootSettings({ value: { ownRow: false, footerOrder: -10 } })
+    const input = findAll(ui.instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0]
+    input.props.onChange({ target: { value: bad } })
+    const save = findAll(ui.instance.tree, node => node.props?.className === 'dgt-save')[0]
+    save.props.onClick()
+    await settle()
+    assert.equal(ui.form.state.calls.length, 0, `"${bad}" must not reach the Host`)
+    assert.ok(renderedText(ui.instance.tree).includes('whole number'), `"${bad}" must show the range note`)
+  }
+})
+
+await check('a Host-refused write surfaces the refusal and re-seeds the accepted values', async () => {
+  const ui = bootSettings({ accept: false, value: { ownRow: false, footerOrder: -10 } })
+  const input = findAll(ui.instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0]
+  input.props.onChange({ target: { value: '25' } })
+  const save = findAll(ui.instance.tree, node => node.props?.className === 'dgt-save')[0]
+  save.props.onClick()
+  await settle()
+  assert.equal(ui.form.state.calls.length, 1, 'the write must still be attempted')
+  assert.ok(renderedText(ui.instance.tree).includes('refused'), 'the refusal note is missing')
+  assert.equal(findAll(ui.instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0].props.value,
+    '-10', 'a refusal must fall back to the accepted values')
+})
+
+await check('Reset stages the shipped defaults without writing until Save', async () => {
+  const ui = bootSettings({ value: { ownRow: false, footerOrder: 25 } })
+  assert.equal(findAll(ui.instance.tree, node => node.props?.role === 'switch')[0].props['aria-checked'], 'false')
+  const reset = findAll(ui.instance.tree, node => node.props?.className === 'dgt-button dgt-outline')[0]
+  reset.props.onClick()
+  const staged = ui.instance.tree
+  assert.equal(findAll(staged, node => node.props?.role === 'switch')[0].props['aria-checked'], 'true')
+  assert.equal(findAll(staged, node => node.type === 'input' && node.props?.type === 'number')[0].props.value, '-10')
+  assert.equal(ui.form.state.calls.length, 0, 'Reset itself must not write')
+  const save = findAll(staged, node => node.props?.className === 'dgt-save')[0]
+  assert.equal(save.props.disabled, false, 'the staged defaults differ from the stored values')
+  save.props.onClick()
+  await settle()
+  assert.deepEqual(plain(ui.form.state.calls[0].ops), [
+    { op: 'set', path: ['ownRow'], value: true },
+    { op: 'set', path: ['footerOrder'], value: -10 },
+  ])
+})
+
+await check('loading, unavailable, and read-only sections each degrade to their note', () => {
+  const loading = bootSettings({ status: 'loading' })
+  const loadingText = renderedText(loading.instance.tree)
+  assert.ok(loadingText.includes('Loading the sidebar placement'), 'the loading note is missing')
+  assert.equal(findAll(loading.instance.tree, node => node.props?.role === 'switch').length, 0,
+    'the loading state must not render controls')
+  assert.equal(findAll(loading.instance.tree, node => node.props?.className === 'dgt-save').length, 0)
+
+  const unavailable = bootSettings({ status: 'unavailable' })
+  assert.ok(renderedText(unavailable.instance.tree).includes('does not serve the global-tps settings namespace'),
+    'the unavailable note is missing')
+  assert.equal(findAll(unavailable.instance.tree, node => node.props?.role === 'switch').length, 0)
+
+  const readOnly = bootSettings({ writable: false })
+  const readOnlyText = renderedText(readOnly.instance.tree)
+  assert.ok(readOnlyText.includes('read-only'), 'the read-only note is missing')
+  assert.equal(findAll(readOnly.instance.tree, node => node.props?.role === 'switch')[0].props.disabled, true)
+  assert.equal(findAll(readOnly.instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0].props.disabled, true)
+  assert.equal(findAll(readOnly.instance.tree, node => node.props?.className === 'dgt-save')[0].props.disabled, true)
+})
+
+await check('the block root carries the above/inline placement marker from the config ref', async () => {
+  const above = bootClient({ ownRow: true })
+  await settle()
+  const aboveRoot = findAll(above.instance.tree, node => node.props?.['data-dgt-placement'] !== undefined)[0]
+  assert.equal(aboveRoot.props['data-dgt-placement'], 'above', 'ownRow=true must mark the above placement')
+  assert.equal(findAll(above.instance.tree, node => node.props?.['data-dsh-global-tps'] === 'block').length, 1)
+
+  const inline = bootClient({ ownRow: false })
+  await settle()
+  const inlineRoot = findAll(inline.instance.tree, node => node.props?.['data-dgt-placement'] !== undefined)[0]
+  assert.equal(inlineRoot.props['data-dgt-placement'], 'inline', 'ownRow=false must keep the inline placement')
+
+  const noConfig = bootClient({ config: false })
+  await settle()
+  assert.equal(findAll(noConfig.instance.tree, node => node.props?.['data-dgt-placement'] !== undefined)[0]
+    .props['data-dgt-placement'], 'above', 'a missing config must fall back to the shipped default')
+})
+
+await check('a live order change disposes the old registration and registers the new order', async () => {
+  // The order only reaches the registration in inline mode.
+  const ui = bootClient({ ownRow: false, footerOrder: 3 })
+  await settle()
+  const first = ui.registration
+  assert.equal(first.options.order, 3, 'the configured order must reach the registration')
+  const intervals = ui.intervalLog.intervals.length
+
+  ui.config.footerOrder.set(25)
+  assert.equal(first.disposed, true, 'the old footer registration must be disposed')
+  const footerEntries = ui.ctx.state.registered.filter(entry => entry.options.name === 'sidebar.footer.action')
+  assert.equal(footerEntries.length, 2, 'the new registration must be added')
+  const second = footerEntries[1]
+  assert.equal(second.options.order, 25, 'the registration must carry the new order')
+  assert.equal(second.options.id, 'global-tps')
+  assert.equal(ui.intervalLog.intervals.length, intervals, 're-registration must not restart the poll')
+
+  // The module-level reading survived the re-registration: a poll tick after
+  // the change feeds the freshly mounted block.
+  ui.fetchLog.handler = async () => ({ ok: true, json: async () => ({ ...SNAPSHOT, output: { s3: 5.5, m1: 5.5, m10: 5.5, h1: 5.5 } }) })
+  ui.intervalLog.intervals[0].fn()
+  await settle()
+  const remounted = ui.react.mount(second.component, { wide: true, t: ui.t })
+  const summary = findAll(remounted.tree, node => node.props?.className === 'dgt-sum')[0]
+  assert.equal(directText(summary), '⚡ 5.5 tok/s · 2 sessions', 'the reading must survive re-registration')
+
+  // A same-placement notification (here a fractional order that rounds to the
+  // same slot) must not churn the registration.
+  ui.config.footerOrder.set(25.4)
+  assert.equal(footerEntries[1].disposed, false, 'an equivalent placement must not re-register')
+})
+
+await check('a live own-row change re-registers the entry and flips the placement marker', async () => {
+  const ui = bootClient({ ownRow: false })
+  await settle()
+  const first = ui.registration
+  assert.equal(first.options.order, -10)
+  ui.config.ownRow.set(true)
+  assert.equal(first.disposed, true)
+  const footerEntries = ui.ctx.state.registered.filter(entry => entry.options.name === 'sidebar.footer.action')
+  assert.equal(footerEntries.length, 2)
+  assert.equal(footerEntries[1].options.order, -9999,
+    'switching own row on must move the registration to the fixed first order')
+  const remounted = ui.react.mount(footerEntries[1].component, { wide: true, t: ui.t })
+  const root = findAll(remounted.tree, node => node.props?.['data-dgt-placement'] !== undefined)[0]
+  assert.equal(root.props['data-dgt-placement'], 'above', 'the remounted block must read the new placement')
+
+  // Switching back inline restores the configured order.
+  ui.config.ownRow.set(false)
+  const entries = ui.ctx.state.registered.filter(entry => entry.options.name === 'sidebar.footer.action')
+  assert.equal(entries[2].options.order, -10, 'inline mode must restore the configured footer order')
+})
+
 await check('the stylesheet uses only --dsw tokens and the tiered layout rules', async () => {
   const ui = bootClient()
   await settle()
@@ -1241,12 +1727,20 @@ await check('the stylesheet uses only --dsw tokens and the tiered layout rules',
   assert.ok(css.includes('container-type: inline-size'), 'the block lost its container query context')
   assert.ok(css.includes('@container (max-width: 209.99px)'), 'the compact tier is missing')
   assert.ok(css.includes('@container (max-width: 129.99px)'), 'the one-line tier is missing')
+  assert.ok(css.includes('.dgt-root[data-dgt-placement="above"] .dgt-block { flex: 0 0 100%; order: -1; }'),
+    'the own-row full-width flex/order rule is missing')
+  assert.ok(css.includes(':where(:has(> [data-slot="sidebar.footer.action"] .dgt-root[data-dgt-placement="above"])) { flex-wrap: wrap; align-content: flex-start; }'),
+    'the shared foot-row wrap rule is missing')
   for (const declaration of [
     'border-top: 0.5px solid var(--dsw-alias-border-l3)',
     'border-radius: var(--dsw-radius-md)',
     'background: var(--dsw-alias-bg-overlay)',
     'box-shadow: var(--dsw-elevation-prominent)',
     'font-variant-numeric: tabular-nums',
+    'height: 34px',
+    'font-size: 13px',
+    'border-top: 0.5px solid var(--dsw-alias-border-l2)',
+    'background: var(--dsw-alias-label-primary)',
   ]) {
     assert.ok(css.includes(declaration), `the stylesheet is missing "${declaration}"`)
   }
@@ -1287,7 +1781,15 @@ await check('the README describes the sidebar surface, the route, and the caveat
     'claude-code, codex, and ACP',
     'global, not per Session',
     'dsh plugin --profile web add link:"$PWD/dsh-global-tps"',
-    'no settings page',
+    'Enable now',
+    'Sidebar placement',
+    'Own row above the footer',
+    'Footer order',
+    'cost meter',
+    'volatile',
+    'open card',
+    '-9999',
+    'disabled',
     'Host restart',
     'Focus moves into the card',
     '×',
@@ -1313,7 +1815,15 @@ await check('the Chinese README covers the same surface, schema, and caveats', (
     'claude-code、codex、ACP',
     '不区分会话',
     'dsh plugin --profile web add link:"$PWD/dsh-global-tps"',
-    '没有设置页',
+    '立即启用',
+    '侧边栏位置',
+    '在底部区域独占一行',
+    '底部顺序',
+    'cost meter',
+    'volatile',
+    '打开的卡片会关闭',
+    '-9999',
+    '禁用',
     '重启 Host',
     '**×**',
   ]) {
@@ -1331,7 +1841,9 @@ await check('CONTRACT.md freezes the sidebar entry, the route schema, and the ho
     '/dsh-global-tps/state.json', 'GET', 'HEAD', '405', 'anonymous',
     'coverage', 'outputTokens', 'inputTokens', 'cacheReadTokens', 'argumentsDelta',
     'llm/stream', 'sidebar.settings', 'SidebarFooterActionOwnerProps',
-    '@deepseek-ai/dsh-client-ui-sidebar', 'settings.section',
+    '@deepseek-ai/dsh-client-ui-sidebar', '@deepseek-ai/dsh-client-ui-settings',
+    'settings.section', 'plugins.bundle.config', 'configForms', 'ownRow', 'footerOrder',
+    'volatile', 'configForms.get(\'global-tps\')', 'dsh-global-tps', '-9999', 'inline-only',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }

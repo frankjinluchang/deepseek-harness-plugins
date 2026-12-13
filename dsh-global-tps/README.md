@@ -14,8 +14,10 @@ delegated subagent child Sessions.
      1 h       1200            320          105
 ```
 
-The block is read-only and the plugin owns no settings, no agent tool, and no slash
-command. The wire format shared by the two halves is frozen in [CONTRACT.md](CONTRACT.md).
+The block is read-only and the plugin owns no agent tool and no slash command. Its one
+setting — where the block sits in the sidebar footer — lives on the plugin's own
+**Plugins** detail page. The wire format shared by the two halves is frozen in
+[CONTRACT.md](CONTRACT.md).
 
 This bundle is Web-GUI only. It registers one `sidebar.footer.action` entry, one
 anonymous read-only JSON route, and two locale dictionaries. Turning the bundle off
@@ -24,7 +26,8 @@ removes the block and the route; nothing else changes.
 ## Where it appears
 
 At the sidebar foot, above the Settings row, in the `sidebar.footer.action` list
-(`global-tps`, order `-10`). The shipped sidebar and Settings action are untouched.
+(`global-tps`, default order `-10`). The shipped sidebar and Settings action are
+untouched.
 
 - **Wide sidebar:** a block carrying the three-by-four matrix — three metric columns
   (output, uncached input, and cached input tokens per second) by four window rows
@@ -41,8 +44,46 @@ At the sidebar foot, above the Settings row, in the `sidebar.footer.action` list
   when it opens; `Escape` or the visible **×** button closes it and returns focus to
   the trigger; a click outside or collapsing the sidebar also closes it.
 
+By default the block takes its own full-width line at the top of the footer action
+area, which makes the shared footer row wrap it above other plugins' cards (for
+example the cost meter, whose first row is Balance). Turn **Own row above the footer**
+off to drop the forced own row: the block then registers at its configured **Footer
+order** in the shared row (lower values come first), though that row may still wrap
+following entries — the cost meter's own stack included — onto a later line. With
+**Own row** on, the block always registers first at a fixed order and **Footer order**
+is ignored.
+
 The block renders nothing until the first snapshot arrives, and it keeps the last
 reading while the sidebar collapses or the Host restarts transiently.
+
+## Settings
+
+The bundle's own page (Plugins → **Global token speed**) carries a **Sidebar placement**
+cell with two controls, saved together by one **Save** action and stored in this
+bundle's row config:
+
+- **Own row above the footer** — boolean, **default on**. On: the block is a
+  full-width first line of the footer action area, so the shared foot row wraps and
+  the block sits above the cost meter's card (whose first row is Balance). The
+  registration uses a fixed first slot order (`-9999`), so the configured footer
+  order cannot move it below another entry. Off: the previous behavior with no
+  forced own row; the shared row may still wrap later entries onto a following line.
+- **Footer order** — integer, **default `-10`**, range `-9999`…`9999`, step 1. This is
+  the slot order used only while **Own row** is off: lower values come first, the cost
+  meter registers `0`, and `-10` already precedes it. While **Own row** is on, the
+  order input is disabled (above mode always registers first) and its stored value is
+  kept for when the block goes inline; **Save** still writes both fields. Slot order
+  alone cannot split another plugin's card, which is why the own-row control is
+  separate.
+
+Both values are `volatile` on the Host, so a save is applied live: the Host commits
+the new values into the running row, the browser's synced config notifies, and the
+plugin disposes and re-registers its footer entry with the effective order (`-9999`
+above, the rounded **Footer order** inline). No Host restart is needed. The trade-off
+is that re-registering remounts the block, so an **open card closes** when a placement
+change is applied; the reading and the 300 ms poll survive because both live at
+module scope. A browser Peer that connects before the config arrives sees the defaults
+until the config lands.
 
 ## How it works
 
@@ -105,12 +146,15 @@ reading while the sidebar collapses or the Host restarts transiently.
   outside the Host model stream, so their tokens never reach `llm/stream`.
 - **The figures are global, not per Session.** Every in-process Session writes into the
   same rings; the snapshot has no per-Session breakdown.
+- **Footer order is inline-only.** With **Own row** on, the entry registers at the
+  fixed first order (`-9999`); the stored footer order is kept and its control is
+  disabled until the own row is turned off.
 - The figure is bounded by the ring periods: more than an hour of history is not kept.
 - The route is anonymous but read-only and carries no message content. The Web listener
   binds to loopback by default; exposing the profile beyond loopback makes the snapshot
   readable by any admitted client.
-- There is no CLI or headless display, no settings page, and no per-Session
-  configuration.
+- There is no CLI or headless display and no per-Session configuration; the only
+  settings are this bundle's sidebar placement.
 
 ## Install
 
@@ -124,20 +168,23 @@ dsh plugin --profile web add link:"$PWD/dsh-global-tps"
 
 In a running GUI session the same step is the `plugin_manager` tool with
 `action: install_bundle` and `target: <absolute path to dsh-global-tps>`;
-`application: "applied"` means the profile changed. The Host half registers a route and
-observes `llm/stream`, so a **Host restart** is needed to load it; hard-refresh the
-browser (Cmd/Ctrl+Shift+R) afterwards so the page picks up the new Client module.
+`application: "applied"` means the profile changed. The CLI/install step only
+registers the bundle in the profile: on the Web **Plugins** page the bundle still needs
+its extra **Enable now** action before its row is switched on. The Host half registers
+a route and observes `llm/stream`, so a **Host restart** is needed to load it;
+hard-refresh the browser (Cmd/Ctrl+Shift+R) afterwards so the page picks up the new
+Client module.
 
 Beyond a local checkout, the bundle is distributable without a registry: `npm pack` in
 this directory produces a local tarball that installs by absolute path (or an `https:`
 URL). Nothing here is published to an npm registry.
 
 ```sh
-npm pack    # -> dsh-global-tps-0.3.0-rc.1.tgz (local only; nothing is published)
+npm pack    # -> dsh-global-tps-0.4.0-rc.1.tgz (local only; nothing is published)
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.3.0-rc.1.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.4.0-rc.1.tgz" })
 ```
 
 ## Verify
@@ -153,10 +200,12 @@ server), and mounts the real `client.js` in a VM with a fake `window.__ModuleLoa
 React (including `useSyncExternalStore` and effects), fetch, timers, and `document`. It
 drives the waterfall with fake chunks to assert the output curve, the exact usage
 rescale, dispatch-time input/cache booking, all four windows, uptime denominators,
-window aging, inflight/live-Session counts, and abandonment coverage; then it asserts
-the sidebar registration, dictionaries, style pins, and a render smoke test (matrix,
-rail chip, click-open card, Escape and outside close). It never starts a Host and never
-writes a file. `DSH_HARNESS_CHECKOUT` is optional: without it the patch check skips
+window aging, inflight/live-Session counts, abandonment coverage, the real schemastery
+`Config`, and the guarded settings policy; then it asserts the sidebar registration,
+the placement cell's render/save/reset/read-only states, the live dispose-and-re-inject
+path, dictionaries, style pins, and a render smoke test (matrix, rail chip, click-open
+card, Escape and outside close). It never starts a Host and never writes a file.
+`DSH_HARNESS_CHECKOUT` is optional: without it the patch and `Config` checks skip
 loudly and every other check still runs.
 
 ## Files
@@ -164,8 +213,8 @@ loudly and every other check still runs.
 | File | Role |
 | --- | --- |
 | `index.js` | Host half: the `llm/stream` observer, the token-rate rings, the JSON route. |
-| `client.js` | Browser half: the sidebar block/chip, the shared poll store, the matrix card. |
-| `locale/en.json`, `locale/zh.json` | Plugin metadata and the eleven UI dictionary keys. |
+| `client.js` | Browser half: the sidebar block/chip, the placement settings cell, the shared poll store, the matrix card. |
+| `locale/en.json`, `locale/zh.json` | Plugin metadata and the thirty-one UI dictionary keys. |
 | `icon.svg` | Plugin artwork, declared as the manifest `icon`. |
 | `cordis.patch.yml` | Bundle patch that inserts the `global-tps` Host row. |
 | `verify.mjs` | Hermetic self-check for both halves, the manifest, and the patch. |

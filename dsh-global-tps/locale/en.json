@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Global token speed",
-    "description": "Adds a compact block at the sidebar foot showing global token throughput across every running Session, including subagent children: output, uncached input and cached input tokens per second over 3 s, 1 min, 10 min and 1 h windows. The block sits above Settings, becomes a 36px chip while the sidebar is collapsed to its 56px rail, and opens the full matrix in a card. The Host serves a JSON snapshot at /dsh-global-tps/state.json and the browser polls it about three times a second. External subagent backends (claude-code, codex, ACP) bypass the Host model stream and are not counted. Windows are in memory and reset on server restart. Turning the bundle off removes the block and the route. No message content is read or stored; the route is read-only and answers on the loopback listener.",
+    "description": "Adds a compact block at the sidebar foot showing global token throughput across every running Session, including subagent children: output, uncached input and cached input tokens per second over 3 s, 1 min, 10 min and 1 h windows. The block sits above Settings, becomes a 36px chip while the sidebar is collapsed to its 56px rail, and opens the full matrix in a card. The Host serves a JSON snapshot at /dsh-global-tps/state.json and the browser polls it about three times a second. External subagent backends (claude-code, codex, ACP) bypass the Host model stream and are not counted. Windows are in memory and reset on server restart. Turning the bundle off removes the block and the route. No message content is read or stored; the route is read-only and answers on the loopback listener. The bundle page also offers a Sidebar placement cell: an own-row-above-the-footer switch (on by default) and a footer slot order (default -10), both applied live and stored in this row's config.",
     "detail": "docs/DETAIL.md"
   },
   "title": "Global token speed",
@@ -15,5 +15,24 @@
   "collapse": "Collapse global token speed",
   "close": "Close global token speed",
   "reading.one": "⚡ {tps} tok/s · {sessions} session",
-  "reading.other": "⚡ {tps} tok/s · {sessions} sessions"
+  "reading.other": "⚡ {tps} tok/s · {sessions} sessions",
+  "config.heading": "Sidebar placement",
+  "config.description": "Choose where the block sits in the sidebar footer. Both values save to this bundle and apply live.",
+  "config.ownRow.label": "Own row above the footer",
+  "config.ownRow.description": "On: the block takes a full-width first line of the footer action area, so the shared foot row wraps it above other plugins’ cards, such as the cost meter whose first row is Balance. Off: the block stays inline in the footer row.",
+  "config.ownRow.default": "Default: on",
+  "config.order.label": "Footer order",
+  "config.order.description": "Slot order used while the block sits inline. Lower values come first; the cost meter registers 0 and the default -10 already precedes it. Slot order alone cannot split another plugin’s card, which is why the own-row control is separate.",
+  "config.order.unit": "slot order",
+  "config.order.inlineOnly": "Applies only while the block is inline. With own row on, the block always registers first and this value is kept for later.",
+  "config.order.default": "Default: -10",
+  "status.loading": "Loading the sidebar placement…",
+  "status.unavailable": "This deployment does not serve the global-tps settings namespace, so the placement cannot be edited here.",
+  "status.readOnly": "These values are read-only in this deployment.",
+  "status.saved": "Saved. The footer updates immediately; an open card closes when the placement is re-applied.",
+  "status.refused": "The Host refused the change; the values shown are the ones still in force.",
+  "error.invalidOrder": "Footer order must be a whole number between -9999 and 9999.",
+  "action.save": "Save",
+  "action.saving": "Saving…",
+  "action.reset": "Reset"
 }
