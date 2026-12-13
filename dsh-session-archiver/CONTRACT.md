@@ -22,22 +22,21 @@ service.
 | Client runtime `inject` | `['slots', 'locale', 'uiWorkspace']` |
 | Manifest `dsh.client.platform` | `web` |
 | Manifest `dsh.client.inject` | informational package edges only (see §2) |
-| Page/panel id | `session-archive` — BOTH the `main` keyed-slot key and the `sidebar.panellist` id |
-| Dictionary namespace | `session-archiver` (the bundle row id; distinct from the page id) |
-| Icon | `icon.svg`, declared as top-level `"icon"` and inside the `dsh` block |
+| Bundle config cell key | `dsh-session-archiver` — the exact package name the page dispatches for the single `plugins.bundle.config` cell |
+| Dictionary namespace | `session-archiver` (the bundle row id; distinct from the package-name key) |
+| Icon | `icon.svg`, declared as the top-level `"icon"` |
 
-The two page ids MUST remain identical: `ui-layout` selects a `main` keyed entry by the
-active panel id, and `ui-sidebar` builds the panel row from `sidebar.panellist`'s `id`. The
-sidebar order is `25`, after Plugins (`0`), Schedules (`10`), and the out-of-tree
-dsh-context page (`20`).
+The page registers into the bundle's own `plugins.bundle.config` cell, keyed by the exact
+package name `dsh-session-archiver`. The page dispatches that cell only on this bundle's own
+detail page, passes `{ view: 'page' }` and no `form`, so the entry needs no subject gate and
+renders the page component directly.
 
 `dsh.client.inject` is **ordering/prefetch metadata only** — it is not Cordis dependency
-injection and never sequences `apply()`. Both registrations therefore use
-`ctx.slots.inject(slot, …)` so they land whenever the owning slot declarations exist:
+injection and never sequences `apply()`. The registration therefore uses
+`ctx.slots.inject(slot, …)` so it lands whenever the slot declaration exists:
 
 ```
-main             { name: 'main', key: PANEL_ID, locale: NS, inject: () => ({ archiveSession, unarchiveSession }) }
-sidebar.panellist { name: 'sidebar.panellist', id: PANEL_ID, order: 25, locale: NS, label: () => t('panel') }
+plugins.bundle.config { name: 'plugins.bundle.config', key: 'dsh-session-archiver', locale: NS, inject: () => ({ archiveSession, unarchiveSession }) }
 ```
 
 The client plugin object's runtime `inject` is `['slots', 'locale', 'uiWorkspace']`:
@@ -53,7 +52,7 @@ Data arrives as framework standard props, never as imports (`client.js` imports 
 | --- | --- | --- |
 | `useSessions` | `SnapshotSelectorHook<SessionListState>` | `ids: SessionId[]`, `byId: Record<SessionId, SessionSummary>`, `phase: 'pending' \| 'ready'`. Per row: `id`, `title?`, `displayTitle`, `cwd?`, `updatedAt` (epoch ms, 0 rendered as no activity), `origin?`, `parentId?` (delegation classification, see §2.1). |
 | `useWorkspaces` | `SnapshotSelectorHook<WorkspaceSnapshot>` | `archivedSessionIds: SessionId[]`, `pinnedSessionIds: SessionId[]`, `phase: 'pending' \| 'ready'`, `state: 'idle' \| 'loading' \| 'error'`. |
-| `t` | framework `PropsLocale<'session-archiver'>` seat | the page dictionary (61 keys, en/zh parity). |
+| `t` | framework `PropsLocale<'session-archiver'>` seat | the page dictionary (60 keys, en/zh parity). |
 
 Manifest `dsh.client.inject` (informational) names the packages whose client halves provide
 those services:
@@ -62,7 +61,6 @@ those services:
 @deepseek-ai/dsh-client-locale
 @deepseek-ai/dsh-client-ui-renderer
 @deepseek-ai/dsh-client-ui-layout
-@deepseek-ai/dsh-client-ui-sidebar
 @deepseek-ai/dsh-client-ui-session
 @deepseek-ai/dsh-client-ui-workspace
 @deepseek-ai/dsh-api-workspace-controller
@@ -178,7 +176,8 @@ duck-types the shape (`error.rpcError.code`, else a bare `error.code`).
   `name: 'dsh-session-archiver'`, no `config`);
 - en/zh locale key parity and the client dictionaries mirroring the locale files;
 - the client artifact requires only `react` and imports no Harness package;
-- exactly two registrations (`main` + `sidebar.panellist`) sharing `session-archive`;
+- exactly one `plugins.bundle.config` cell keyed by `dsh-session-archiver`, with no
+  `id`/`order`/`label` and no subject gate;
 - filter/search/age selection, pagination, empty/loading states, counts, title fallback;
 - the default data set hides `origin: 'subagent'` / `'side'` rows exactly like the stock
   conversation list, the **Include subagent sessions** toggle adds them to every count and

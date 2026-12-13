@@ -1,6 +1,6 @@
 {
   "name": "dsh-lead-agent-only-leads",
-  "version": "0.3.0-rc.1",
+  "version": "0.3.0-rc.2",
   "private": false,
   "type": "module",
   "description": "Lead agent only leads: a preset whose Team Lead delegates every job and never waits on a teammate, plus the host plugin that enforces that contract.",
@@ -33,7 +33,8 @@
     "README.zh.md",
     "verify.mjs",
     "LICENSE",
-    "THIRD-PARTY-NOTICES.md"
+    "THIRD-PARTY-NOTICES.md",
+    "docs"
   ],
   "scripts": {
     "verify": "node verify.mjs"
@@ -47,8 +48,7 @@
       "inject": [
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-general"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },

@@ -10,7 +10,7 @@ A profile may declare several `@deepseek-ai/dsh-agent-preset` rows, and each one
 `retainTokens`, `summarizationProvider`, `summarizationModel`, `maxTokens`, `compactionRetries`,
 `maxOverflowRetries`, `modelPolicies`, and `auto`. Tuning them by hand means editing the same values in
 every preset patch, and forgetting one preset leaves it on different compaction behaviour. This plugin
-owns the full key set in its **own** row, renders it as one Settings page, and projects it into every
+owns the full key set in its **own** row, renders it as one page on the plugin's own Plugins detail page, and projects it into every
 preset row of the active profile. Each option is documented with its **upstream code default** and its
 **allowed range** (`index.js` `OPTION_SPECS`, the single source of both).
 
@@ -30,13 +30,13 @@ symbol is authoritative, and `verify.mjs` pins behaviour rather than line number
 | Settings namespace | `compaction-tuner` — the same id, read with `ctx.configForms.get('compaction-tuner')` |
 | Locale namespace | `compaction-tuner` |
 | Host `name` export | `compaction-tuner` (`name` `index.js:318`) |
-| Client module id | `dsh-compaction-tuner` — the exact package name (`__ModuleLoader__.load` `client.js:54`) |
-| Client plugin `name` | `dsh-compaction-tuner` (`name` `client.js:1447`) |
+| Client module id | `dsh-compaction-tuner` — the exact package name (`__ModuleLoader__.load` `client.js:55`) |
+| Client plugin `name` | `dsh-compaction-tuner` (`name` `client.js:1448`) |
 | Host ↔ Client wire | **No RPC channel of its own.** The tuner's values travel over the ui-settings form mirror: `configForms.get('compaction-tuner')` whose `mutate()` calls the Host's `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:134`). The restart action separately calls a sibling-owned channel — see *Restart action (soft dependency)*. |
 | Host `inject` | `['loader']` (`inject` `index.js:321`) |
-| Client `inject` | `['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1448`) |
+| Client `inject` | `['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1449`) |
 | Restart channel | `/backend-restart`, owned by `dsh-backend-restart`, called through `ctx.get('connection').rpc.call('/backend-restart', endpoint, payload, signal)` |
-| Settings slot | `settings.section`, `id: 'compaction-tuner'`, `order: 40`, `locale: 'compaction-tuner'` (`ctx.slots.register` `client.js:1492`) |
+| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-compaction-tuner'` (the exact package name the page dispatches), `locale: 'compaction-tuner'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`ctx.slots.register` `client.js:1493`) |
 
 The two halves never import each other's values. The Host owns the numbers; the Client reads and
 writes them only through the config-form service.
@@ -45,7 +45,7 @@ writes them only through the config-form service.
 
 Eleven `.volatile()` fields, one per owned option. The root must stay a plain schemastery object:
 `volatileForm()` only descends `type === 'object'` (`packages/settings/settings/src/schema.ts:37-47`),
-so a transform/refine/intersect/union node anywhere at the root would yield **no settings section at
+so a transform/refine/intersect/union node anywhere at the root would yield **no settings form at
 all**. The `modelPolicies` field is a volatile **array**; that is still supported, because
 `volatileForm()` returns a volatile node before it ever looks at `type`.
 
@@ -248,7 +248,7 @@ Host. `apply(ctx, config)` discovers targets and schedules passes.
 ### What triggers a pass (`apply()`)
 
 - `loader/volatile-update`, which the loader dispatches to the **owning fiber only**, i.e. this
-  plugin's own volatile commits. A save on the Settings page is what this carries.
+  plugin's own volatile commits. A save on the plugin's detail page is what this carries.
 - `app-boot/config-reload`, the profile-reconcile completion signal, as a recompose fallback.
 - `loader/entry-init` for every newly constructed entry: a `compaction-basic` entry is tracked (after a
   microtask, so its options are populated), which is the discovery path for preset compositions.
@@ -265,9 +265,9 @@ boot), because the bundle ships its own page.
 ## Client contract
 
 Module artifact: one `window.__ModuleLoader__.load({ id: 'dsh-compaction-tuner', factory })`
-closure (`__ModuleLoader__.load` `client.js:54`). The factory requests exactly one module-table entry, `react`
-(`React` `client.js:57`), and returns `{ name, inject, apply }` with
-`inject = ['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1448`).
+closure (`__ModuleLoader__.load` `client.js:55`). The factory requests exactly one module-table entry, `react`
+(`React` `client.js:58`), and returns `{ name, inject, apply }` with
+`inject = ['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1449`).
 `remote` is the client Remote parent service; the plugin resolves the nested models catalog through
 `ctx.get('remote.models')` rather than `ctx.get('remote').models`, which cordis rejects with
 `cannot get property "remote.models" without inject`.
@@ -275,18 +275,21 @@ closure (`__ModuleLoader__.load` `client.js:54`). The factory requests exactly o
 `apply(ctx)`:
 
 1. `ctx.effect(() => ctx.locale.register('compaction-tuner', { en, zh }), ...)` registers the
-   complete English + Chinese dictionary (`ctx.locale.register` `client.js:1457`).
-2. `const form = ctx.configForms.get('compaction-tuner')` (`ctx.configForms.get` `client.js:1458`).
-3. Resolves the restart caller lazily (`callBackend`, `client.js:1460`): it reads
+   complete English + Chinese dictionary (`ctx.locale.register` `client.js:1458`).
+2. `const form = ctx.configForms.get('compaction-tuner')` (`ctx.configForms.get` `client.js:1459`).
+3. Resolves the restart caller lazily (`callBackend`, `client.js:1461`): it reads
    `ctx.get('connection')` on every call and rejects when the service or `connection.rpc.call` is
    absent, so a composition without the connection service still registers the page.
-4. Wraps the model-catalog read lazily (`readCatalog`, `client.js:1476`): it reads
+4. Wraps the model-catalog read lazily (`readCatalog`, `client.js:1477`): it reads
    `ctx.get('remote.models')` and resolves a refusal envelope when `models.catalog` is absent,
    so a composition without the Remote models service still registers the page and renders the
    "catalog not available" note.
-5. Registers the section with a `label` function (required; an omitted label renders an empty nav row),
-   `locale: 'compaction-tuner'`, and an inject face exposing `{ form, t, callBackend, readCatalog }`
-   (`ctx.slots.register` `client.js:1492`).
+5. Registers the page in the bundle's own `plugins.bundle.config` cell with
+   `key: 'dsh-compaction-tuner'` (the exact package name the page dispatches), `locale:
+   'compaction-tuner'`, no `id`/`order`/`label` (a keyed cell has none), and an inject face
+   exposing `{ form, t, callBackend, readCatalog }` (`ctx.slots.register` `client.js:1493`).
+   The page dispatches the cell only for this bundle's own package, so `TunerSection` needs no
+   subject gate and accepts the owner's `view: 'page'` payload unchanged.
 
 The page (`TunerSection`):
 
@@ -349,42 +352,42 @@ The page (`TunerSection`):
 ### Restart contract (Client)
 
 - **Bold notice in every state.** The live-apply fact renders as a real `<strong>`
-  (`strongNote` `client.js:1182`, class `dct-restart-note`) inside `restartBlock`, returned in the
-  `confirming`, `timeout`, and default (ready/manual/restarting) states alike (`restartBlock` `client.js:1210`),
-  part of the `loading` return (`loading` `client.js:1230`), and — in the main render — the last child of
-  `dct-page` (`dct-page` `client.js:1410`), directly below the Save button; a successful save adds no
+  (`strongNote` `client.js:1187`, class `dct-restart-note`) inside `restartBlock`, returned in the
+  `confirming`, `timeout`, and default (ready/manual/restarting) states alike (`restartBlock` `client.js:1215`),
+  part of the `loading` return (`loading` `client.js:1235`), and — in the main render — the last child of
+  `dct-page` (`dct-page` `client.js:1415`), directly below the Save button; a successful save adds no
   separate confirmation line, so this notice is the post-save message. The English copy is `restart.note` —
-  "Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values." (`restart.note` `client.js:225`); the Chinese copy is `restart.note` `client.js:326`.
-- **Availability probe.** On mount an effect owns an `AbortController` (`client.js:918`) and calls
-  `probeRestartable()` (`client.js:798`): `status` on `/backend-restart`, retried up to
-  `STATUS_ATTEMPTS` (`client.js:173`, `= 3`) times at `STATUS_RETRY_MS` (`client.js:174`, `= 1000` ms) on a
-  transport miss only. A resolved reply is judged by `statusOutcome()` (`client.js:759`): only
+  "Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values." (`restart.note` `client.js:225`); the Chinese copy is `restart.note` `client.js:325`.
+- **Availability probe.** On mount an effect owns an `AbortController` (`client.js:923`) and calls
+  `probeRestartable()` (`client.js:797`): `status` on `/backend-restart`, retried up to
+  `STATUS_ATTEMPTS` (`client.js:174`, `= 3`) times at `STATUS_RETRY_MS` (`client.js:175`, `= 1000` ms) on a
+  transport miss only. A resolved reply is judged by `statusOutcome()` (`client.js:758`): only
   `ok:true` with `value.restartable === true` yields `ready`; anything else yields `manual`, and the
   action is disabled with the localized manual copy beside it (`restart.manual`, `client.js:227`;
-  rendered by `manualNote` `client.js:1192`).
+  rendered by `manualNote` `client.js:1197`).
 - **Inline confirmation.** The action opens a `role="group"` confirm block
-  (`confirmBlock` `client.js:1195`); no native dialog is used. Cancel leaves the channel untouched
-  (`cancelRestart()`, `client.js:1129`).
-- **Exactly one `restart` call.** Confirm (`confirmRestart()`, `client.js:1153`) calls `restart`
+  (`confirmBlock` `client.js:1200`); no native dialog is used. Cancel leaves the channel untouched
+  (`cancelRestart()`, `client.js:1134`).
+- **Exactly one `restart` call.** Confirm (`confirmRestart()`, `client.js:1158`) calls `restart`
   once on `/backend-restart` with the mount controller's signal.
-- **Refusals are localized, diagnostics never rendered.** `restartFailureKey()` (`client.js:745`)
+- **Refusals are localized, diagnostics never rendered.** `restartFailureKey()` (`client.js:744`)
   maps `backend-restart/busy`, `.../unsupported`, `.../spawn-failed` to their copy and everything else
   to a generic message; the channel's `message` field is never product text. The refusal renders in a
-  `role="alert"` (`restartAlert` `client.js:1183-1185`).
+  `role="alert"` (`restartAlert` `client.js:1188-1190`).
 - **Transport rejection means possibly-restarting.** A rejected `restart` call enters recovery rather
-  than reporting failure (`recover` `client.js:1176`), because the process may exit before its reply arrives —
+  than reporting failure (`recover` `client.js:1146`), because the process may exit before its reply arrives —
   the rule (`transport rejection` `dsh-backend-restart/CONTRACT.md:60`) sets for that channel's own client.
-- **Bounded recovery.** `recover()` (`client.js:1141`) runs `awaitSuccessor()` (`client.js:845`):
-  poll the document root (`probeRoot()`, `client.js:817`; GET, `cache:'no-store'`, same-origin, 5 s
+- **Bounded recovery.** `recover()` (`client.js:1146`) runs `awaitSuccessor()` (`client.js:844`):
+  poll the document root (`probeRoot()`, `client.js:816`; GET, `cache:'no-store'`, same-origin, 5 s
   probe timeout) until the old listener stops answering, for up to `DOWN_BUDGET_MS = 20000`
-  (`DOWN_BUDGET_MS` `client.js:166`), then until the successor answers, for up to `UP_BUDGET_MS = 60000`
-  (`UP_BUDGET_MS` `client.js:167`), at `POLL_INTERVAL_MS = 500` (`POLL_INTERVAL_MS` `client.js:168`). `ready` calls
-  `window.location.reload()` (`reloadPage` `client.js:1134`); `timeout` renders the manual **Reload page** block
-  (`timeoutBlock` `client.js:1204`).
-- **Unmount aborts.** The mount effect's cleanup aborts the controller (`controller.abort()` `client.js:927`), and every
+  (`DOWN_BUDGET_MS` `client.js:167`), then until the successor answers, for up to `UP_BUDGET_MS = 60000`
+  (`UP_BUDGET_MS` `client.js:168`), at `POLL_INTERVAL_MS = 500` (`POLL_INTERVAL_MS` `client.js:169`). `ready` calls
+  `window.location.reload()` (`reloadPage` `client.js:1139`); `timeout` renders the manual **Reload page** block
+  (`timeoutBlock` `client.js:1209`).
+- **Unmount aborts.** The mount effect's cleanup aborts the controller (`controller.abort()` `client.js:932`), and every
   call and poll rides that signal: `delay()` and `probeRoot()` forward the abort
-  (`delay()` `client.js:771`, `probeRoot()` `client.js:817`), and `recover()` ignores a result after an abort
-  (`signal.aborted` `client.js:1143`).
+  (`delay()` `client.js:770`, `probeRoot()` `client.js:816`), and `recover()` ignores a result after an abort
+  (`signal.aborted` `client.js:1148`).
 
 ## Restart action (soft dependency)
 
@@ -394,7 +397,7 @@ in that package's CONTRACT.md (`status` / `restart`). This is a **soft runtime d
 required one**: nothing is imported from that package, the host half never references it, this plugin
 loads and its page renders without it, and only the restart action degrades — to the localized manual
 copy with the action disabled. The manifest declares the connection client in `dsh.client.inject`
-(`package.json`) and the client half injects `connection` (`inject` `client.js:1448`).
+(`package.json`) and the client half injects `connection` (`inject` `client.js:1449`).
 
 ## Honest limits
 

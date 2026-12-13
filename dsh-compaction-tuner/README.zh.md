@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-这是一个 DSH 插件，它在「设置」中为**当前 profile 里的每一个 agent 预设**的压缩策略提供**一个**控制项。一个 profile 通常会声明多个 `@deepseek-ai/dsh-agent-preset` 行，每一行都带有自己的 `compaction-basic` 子项；本插件在自己的行里掌管**完整的十一个键的 `compaction-basic` 策略面**，把它渲染成**压缩调优**设置页，并在**内存中**把它应用到每一个已挂载的 `compaction-basic` 项，使所有预设运行同一份调优。当前这些值要在每个预设补丁中手工编辑，一旦漏掉某个预设，它就会停留在不同的压缩行为上。
+这是一个 DSH 插件，它在插件自己的插件详情页上为**当前 profile 里的每一个 agent 预设**的压缩策略提供**一个**控制项。一个 profile 通常会声明多个 `@deepseek-ai/dsh-agent-preset` 行，每一行都带有自己的 `compaction-basic` 子项；本插件在自己的行里掌管**完整的十一个键的 `compaction-basic` 策略面**，把它渲染成插件详情页上的**压缩调优**页面，并在**内存中**把它应用到每一个已挂载的 `compaction-basic` 项，使所有预设运行同一份调优。当前这些值要在每个预设补丁中手工编辑，一旦漏掉某个预设，它就会停留在不同的压缩行为上。
 
 每个选项都按需求中要求的**两项**事实来记录和渲染：
 
@@ -62,7 +62,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 ## 使用
 
-打开设置（侧边栏底部的账号菜单，然后选择**设置**），再选择**压缩调优**——它是最后一行导航项。页面为每个受管选项显示一个控件，顺序如下。*接受范围*列是宿主强制执行的允许范围（或 `compaction-basic` 在加载时强制执行的范围，标记为*上游*）；*代码默认值*列是上游 `compaction-basic` 解析时的回退值。**这个代码默认值也正是本次安装所运行的值**：插件包不写入任何种子值，因此调优器存储的调优从这些默认值开始，页面会一直显示它们，直到某个值被编辑并保存。
+打开**插件**，选择**压缩调优**插件并打开它的详情页。页面为每个受管选项显示一个控件，顺序如下。*接受范围*列是宿主强制执行的允许范围（或 `compaction-basic` 在加载时强制执行的范围，标记为*上游*）；*代码默认值*列是上游 `compaction-basic` 解析时的回退值。**这个代码默认值也正是本次安装所运行的值**：插件包不写入任何种子值，因此调优器存储的调优从这些默认值开始，页面会一直显示它们，直到某个值被编辑并保存。
 
 | 选项 | 含义 | 接受范围 | 代码默认值 |
 | --- | --- | --- | --- |
@@ -173,7 +173,7 @@ summarizationModel, maxTokens, compactionRetries, maxOverflowRetries
 
 ## 保存与重载语义
 
-**保存持久化调优器行；已挂载项实时跟随。** 设置页的保存写入调优器自己的行（`ok:true`、`applies:"live"`、`autoGenerate:false`），其 volatile 提交在调优器 fiber 上触发 `loader/volatile-update`。下一轮应用读取当前行配置、计算投影，并对每个已挂载目标调用 `Entry.update()`。profile 补丁只增加或修改调优器行；不会写入任何预设行。
+**保存持久化调优器行；已挂载项实时跟随。** 插件详情页的保存写入调优器自己的行（`ok:true`、`applies:"live"`、`autoGenerate:false`），其 volatile 提交在调优器 fiber 上触发 `loader/volatile-update`。下一轮应用读取当前行配置、计算投影，并对每个已挂载目标调用 `Entry.update()`。profile 补丁只增加或修改调优器行；不会写入任何预设行。
 
 `Entry.update()` 是配置更新而不是 volatile 原地提交：`compaction-basic` 的选项是普通字段，因此加载器会销毁并重新创建该插件实例。这正是策略变更所需的粒度；旧实例上正在进行的压缩不会被迁移，下一次请求使用新值。没有变化的保存会被 `sameTune` 跳过，不会重新挂载。
 
@@ -204,7 +204,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-compaction-tuner/verify.
 | 文件 | 作用 |
 | --- | --- |
 | `index.js` | 宿主侧：`OPTION_SPECS` 一次性声明全部十一个选项（键、类型、代码默认值、允许范围、schemastery 字段）；拥有这些选项，找到每个 agent 预设行，并把调优投影到其 `compaction-basic` 子项。 |
-| `client.js` | 浏览器侧：**压缩调优**设置页、每个选项一个控件、其单次原子保存，以及粗体的需要重启提示和**重启后端**操作（对 `dsh-backend-restart` 的软依赖）。 |
+| `client.js` | 浏览器侧：**压缩调优**详情页、每个选项一个控件、其单次原子保存，以及粗体的需要重启提示和**重启后端**操作（对 `dsh-backend-restart` 的软依赖）。 |
 | `cordis.patch.yml` | 插件包补丁，以**不写入种子值**的方式插入调优器行，因此调优器运行上游代码默认值。 |
 | `locale/en.json`, `locale/zh.json` | 供插件管理器与设置清单使用的插件显示元数据。 |
 | `package.json` | 插件包 manifest（`dsh.bundle.patch`、带 `connection` 与模型目录注入的 `dsh.client`、`exports`、`files`）。 |
@@ -226,7 +226,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-compaction-tuner/verify.
 - **直接编辑预设行会在下一次触发时被重新覆盖。** 在安装期间，调优器掌管调优；直接编辑预设的 `compaction-basic` config 不是受支持的按预设覆盖方式。
 - **重启操作是可选的软依赖。** 调优变更实时生效，因此页面上的**重启后端**操作只是快捷方式，不是必需。它调用 `dsh-backend-restart` 的通道；没有该插件的部署仍会加载本插件，并显示手动文案。
 - **兄弟 pruner 是建议的后续工作，不是遗漏。** `compaction-basic` 面是完整的（全部十一个键，含按模型范围）。`@deepseek-ai/dsh-compaction-tool-result-pruner` 是另一个插件，有自己的 `Config` 和三个选项（`thresholdChars`、`headChars`、`tailChars`，默认 `8192` / `4096` / `1024`），以及一个单字段 schema 无法表达的约束（`headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`）。已发布的预设已经设置它们（`tailChars` `standard.patch.yml:82-85`），这是第二个行族，而本调优器只匹配 `@deepseek-ai/dsh-compaction-basic`，从不读写 pruner 行。使其可调优是另一项有独立契约的变更。
-- **实时验证是 headless 的。** 五预设运行使用真实的 DSH rc.1 进程，但没有浏览器：这里不声称真实 DOM 渲染、导航行或页面驱动的保存往返。重启操作的元素树与通道行为由封闭套件固定；真实进程重启与真实 `location.reload()` 未在活动 profile 上执行。
+- **实时验证是 headless 的。** 五预设运行使用真实的 DSH rc.1 进程，但没有浏览器：这里不声称真实 DOM 渲染、详情页条目或页面驱动的保存往返。重启操作的元素树与通道行为由封闭套件固定；真实进程重启与真实 `location.reload()` 未在活动 profile 上执行。
 - **没有 `node_modules`。** 如果 `@deepseek-ai/schemastery` 无法从三个锚点中的任何一个解析，`Config` 为 `undefined`：加载器跳过校验，没有设置命名空间，页面显示不可用说明，而 `apply()` 仍会应用原始调优。
 
 ## 许可证

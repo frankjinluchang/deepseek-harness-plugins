@@ -1,5 +1,6 @@
 /**
- * Client half of dsh-llm-api-call-tuning: one Settings page in two tiers.
+ * Client half of dsh-llm-api-call-tuning: one page on this plugin's own Plugins
+ * detail page, in two tiers.
  *
  * TIER 1 — one "Global settings" card, first, carrying every global knob in
  * two labeled sub-groups: the six GLOBAL DEFAULT retry values of this plugin's
@@ -104,14 +105,12 @@ window.__ModuleLoader__.load({
 
     /** Settings namespace and dictionary namespace: the Host profile row id. */
     const NS = 'llm-api-call-tuning';
-    /** Settings section key (drives the shell's `only` filtering). */
-    const SECTION_ID = 'llm-api-call-tuning';
     /**
-     * Nav position: in-tree sections are account (-10), general (0), models
-     * (10), plugins (15), agent-presets (20); the out-of-tree tools pages are
-     * 30 and 40. 45 closes the nav after all of them without colliding.
+     * The npm package name is also the loader entry id and this bundle's
+     * `plugins.bundle.config` cell key: the page dispatches the cell by this
+     * exact package name and renders it only on this bundle's own page.
      */
-    const SECTION_ORDER = 45;
+    const MODULE_ID = 'dsh-llm-api-call-tuning';
 
     /**
      * The two retry modes of the upstream policy
@@ -291,7 +290,6 @@ window.__ModuleLoader__.load({
     const EMPTY_ROWS = Object.freeze([]);
 
     const en = {
-      'nav': 'LLM API call tuning',
       'title': 'LLM API call tuning',
       'intro': 'One page in two tiers. The global card sets this deployment\u2019s retry defaults and the process-wide HTTP fetch timeouts shared by every provider; the per-route tier lists only the provider routes that deviate from those settings, and lets you edit their retry policy and application-layer timeouts in one merged card per route. A route card writes straight to that provider\u2019s own settings namespace.',
       'defaults.description': 'A preset for the per-route cards below and for "Apply defaults to all". The values are stored in this plugin\u2019s own settings namespace; a provider keeps using its own policy until one is written to it.',
@@ -429,7 +427,6 @@ window.__ModuleLoader__.load({
     };
 
     const zh = {
-      'nav': 'LLM \u8c03\u7528\u8c03\u4f18',
       'title': 'LLM \u8c03\u7528\u8c03\u4f18',
       'intro': '单一页面分为两层：全局卡片设置本部署的全局重试默认值与所有提供方共享的进程级 HTTP 抓取超时；各路由层仅列出偏离这些设置的提供方路由，并为每个路由提供一张合并卡片来编辑其重试策略与应用层超时。路由卡片会直接写入该提供方自己的设置命名空间。',
       'defaults.description': '\u4f5c\u4e3a\u4e0b\u65b9\u5404\u8def\u7531\u5361\u7247\u4ee5\u53ca\u201c\u5e94\u7528\u9ed8\u8ba4\u503c\u5230\u5168\u90e8\u63d0\u4f9b\u65b9\u201d\u7684\u9884\u8bbe\u3002\u8fd9\u4e9b\u503c\u4fdd\u5b58\u5728\u672c\u63d2\u4ef6\u81ea\u5df1\u7684\u8bbe\u7f6e\u547d\u540d\u7a7a\u95f4\u4e2d\uff1b\u5728\u5411\u67d0\u4e2a\u63d0\u4f9b\u65b9\u5199\u5165\u4e4b\u524d\uff0c\u5b83\u4ecd\u4f7f\u7528\u81ea\u5df1\u7684\u7b56\u7565\u3002',
@@ -567,52 +564,62 @@ window.__ModuleLoader__.load({
     };
 
     const STYLE_TEXT = [
-      '.dlct-page { display: flex; flex-direction: column; gap: 20px; max-width: 960px; }',
-      '.dlct-header { display: flex; flex-direction: column; gap: 6px; }',
-      '.dlct-title { margin: 0; font-size: 1.35rem; }',
-      '.dlct-intro { margin: 0; color: var(--text-secondary, #5b6472); line-height: 1.5; }',
-      '.dlct-card { border: 1px solid var(--border, #d8dde4); border-radius: 10px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }',
-      '.dlct-card-head { display: flex; flex-direction: column; gap: 4px; }',
-      '.dlct-card-title { margin: 0; font-size: 1.05rem; }',
-      '.dlct-card-description { margin: 0; color: var(--text-secondary, #5b6472); line-height: 1.5; }',
-      '.dlct-fields { display: flex; flex-direction: column; gap: 16px; }',
-      '.dlct-field { display: flex; flex-direction: column; gap: 4px; }',
-      '.dlct-field-head { display: flex; align-items: baseline; gap: 8px; }',
-      '.dlct-field-label { font-weight: 600; }',
-      '.dlct-unit { font-size: 0.78rem; color: var(--text-tertiary, #7a8493); }',
-      '.dlct-input, .dlct-select { width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border, #c9d1da); border-radius: 6px; font: inherit; background: var(--surface, #fff); color: inherit; }',
-      '.dlct-input[aria-invalid="true"] { border-color: var(--danger, #c0392b); }',
-      '.dlct-codes { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }',
-      '.dlct-code-list { display: flex; flex-wrap: wrap; gap: 6px 16px; }',
-      '.dlct-code { display: inline-flex; align-items: center; gap: 6px; }',
-      '.dlct-description { margin: 0; font-size: 0.82rem; color: var(--text-secondary, #5b6472); line-height: 1.45; }',
-      '.dlct-default { font-size: 0.78rem; color: var(--text-tertiary, #7a8493); }',
-      '.dlct-error { margin: 0; font-size: 0.82rem; color: var(--danger, #c0392b); }',
-      '.dlct-alert { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--danger-surface, #fdecea); color: var(--danger, #a93226); }',
-      '.dlct-note { margin: 0; color: var(--text-secondary, #5b6472); line-height: 1.5; }',
-      '.dlct-actions { display: flex; flex-wrap: wrap; gap: 10px; }',
-      '.dlct-button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: #fff; cursor: pointer; }',
-      '.dlct-button[disabled] { opacity: 0.55; cursor: default; }',
-      '.dlct-outline { background: transparent; color: var(--accent, #2563eb); }',
-      '.dlct-subgroup { display: flex; flex-direction: column; gap: 10px; }',
-      '.dlct-subgroup-title { margin: 0; font-size: 0.95rem; }',
-      '.dlct-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }',
-      '.dlct-picker-field { display: flex; flex-direction: column; gap: 4px; min-width: 220px; flex: 1 1 220px; }',
-      '.dlct-empty { margin: 0; color: var(--text-secondary, #5b6472); }',
-      '.dlct-hint { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--surface-sunken, #f4f6f9); color: var(--text-secondary, #5b6472); font-size: 0.82rem; line-height: 1.45; }',
-      '.dlct-providers { display: flex; flex-direction: column; gap: 14px; }',
-      '.dlct-provider { border: 1px solid var(--border, #d8dde4); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }',
-      '.dlct-provider-head { display: flex; flex-direction: column; gap: 4px; }',
-      '.dlct-provider-name { margin: 0; font-size: 0.98rem; display: flex; align-items: center; gap: 8px; }',
-      '.dlct-provider-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0; font-size: 0.82rem; color: var(--text-secondary, #5b6472); }',
-      '.dlct-route { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }',
-      '.dlct-badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.72rem; border: 1px solid currentColor; }',
-      '.dlct-badge-override { color: var(--accent, #2563eb); }',
-      '.dlct-badge-default { color: var(--text-tertiary, #7a8493); }',
-      '.dlct-outcome { font-size: 0.82rem; color: var(--text-secondary, #5b6472); }',
+      '.dlct-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
+      '.dlct-card { box-sizing: border-box; display: flex; flex-direction: column; padding: 0 16px 16px; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); }',
+      '.dlct-card-head { display: flex; flex-direction: column; gap: 4px; padding: 16px 0 4px; }',
+      '.dlct-card-title { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }',
+      '.dlct-card-description { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-subgroup { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; }',
+      '.dlct-subgroup-title { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }',
+      '.dlct-fields { display: flex; flex-direction: column; min-width: 0; }',
+      '.dlct-field { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; min-width: 0; }',
+      '.dlct-field + .dlct-field { border-top: 0.5px solid var(--dsw-alias-border-l2); }',
+      '.dlct-field-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }',
+      '.dlct-field-label { font-size: 13px; font-weight: 500; line-height: 1.5; color: var(--dsw-alias-label-primary); }',
+      '.dlct-unit, .dlct-default { font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-description { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-error { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); }',
+      '.dlct-input, .dlct-select { box-sizing: border-box; align-self: flex-start; height: 34px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; }',
+      '.dlct-select { cursor: pointer; }',
+      '.dlct-input:focus-visible, .dlct-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }',
+      '.dlct-input[aria-invalid="true"] { border-color: var(--dsw-alias-state-error-primary); }',
+      '.dlct-input:disabled, .dlct-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }',
+      '.dlct-codes { margin: 0; padding: 12px 0; border: 0; min-width: 0; }',
+      '.dlct-code-list { display: flex; flex-wrap: wrap; gap: 8px 16px; }',
+      '.dlct-code { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; line-height: 20px; }',
+      '.dlct-code input { width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-button-primary-fill); }',
+      '.dlct-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-empty, .dlct-provider > .dlct-note { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-outcome { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-hint { margin: 0; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-alert { margin: 0; padding: 8px 10px; border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent); border-radius: var(--dsw-radius-md); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); }',
+      '.dlct-advisory { margin: 0; padding: 8px 10px; border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 35%, transparent); border-radius: var(--dsw-radius-md); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-card > .dlct-note, .dlct-card > .dlct-outcome, .dlct-card > .dlct-empty { margin-top: 4px; }',
+      '.dlct-card > div > .dlct-note, .dlct-card > div > .dlct-alert { margin-top: 8px; }',
+      '.dlct-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding-top: 12px; }',
+      '.dlct-picker-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }',
       '.dlct-presets { display: flex; flex-wrap: wrap; gap: 8px; }',
-      '.dlct-advisory { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--warning-surface, #fef7e0); color: var(--warning, #8a6100); font-size: 0.82rem; line-height: 1.45; }',
-      '.dlct-protocol { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }',
+      '.dlct-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 16px; }',
+      '.dlct-button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--dsw-radius-sm); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }',
+      '.dlct-save { height: auto; border: none; padding: 5px 14px; border-radius: var(--dsw-radius-md); font: inherit; font-size: 13px; line-height: 1.5; cursor: pointer; background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-3); }',
+      '.dlct-preset { padding: 0 10px; }',
+      '.dlct-outline { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }',
+      '.dlct-save:disabled, .dlct-button:disabled, .dlct-outline:disabled { opacity: 0.4; cursor: default; }',
+      '@media (hover: hover) { .dlct-button:not(.dlct-save):hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } .dlct-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } }',
+      ':is(.dlct-save, .dlct-button, .dlct-outline):focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }',
+      '.dlct-providers { display: flex; flex-direction: column; gap: 12px; padding-top: 12px; }',
+      '.dlct-provider { box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; padding: 0 16px 16px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
+      '.dlct-provider-head { display: flex; flex-direction: column; gap: 4px; padding-top: 16px; }',
+      '.dlct-provider-name { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }',
+      '.dlct-provider-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-route, .dlct-protocol { font-family: var(--ds-font-family-code); }',
+      '.dlct-namespace { overflow-wrap: anywhere; }',
+      '.dlct-provider .dlct-subgroup-title { font-size: 13px; line-height: 20px; }',
+      '.dlct-provider > .dlct-hint, .dlct-provider > .dlct-note, .dlct-provider > .dlct-advisory { margin-top: 8px; }',
+      '.dlct-provider > div > .dlct-note, .dlct-provider > div > .dlct-alert { margin-top: 8px; }',
+      '.dlct-badge { display: inline-flex; align-items: center; padding: 1px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; font-size: 11px; line-height: 16px; white-space: nowrap; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-badge-override { color: var(--dsw-alias-state-business-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent); }',
+      '.dlct-badge-default { color: var(--dsw-alias-label-tertiary); }',
     ].join('\n');
 
     /* ══ path / value helpers ═══════════════════════════════════════════════ */
@@ -2178,7 +2185,7 @@ window.__ModuleLoader__.load({
         body.push(h('div', { className: 'dlct-actions', key: 'actions' },
           h('button', {
             type: 'button',
-            className: 'dlct-button',
+            className: 'dlct-button dlct-save',
             disabled: disabled || busy || !retryCheck.ok || !timeoutCheck.ok || ops.length === 0,
             'aria-busy': pending === 'save' ? 'true' : undefined,
             onClick: save,
@@ -2226,7 +2233,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The "LLM API call tuning" settings page, in two tiers:
+     * The "LLM API call tuning" page on this plugin's own Plugins detail page,
+     * in two tiers:
      * 1. ONE "Global settings" card carrying both global sub-groups, retries
      *    first and then the process-wide fetch timeouts, so every global knob
      *    precedes anything per-route;
@@ -2245,6 +2253,8 @@ window.__ModuleLoader__.load({
      * snapshot objects are cached by identity, so the combined value is stable
      * between notifications.
      * @param props - slot props.
+     * @param props.view - the page dispatches `page` only; the keyed cell is
+     *   this plugin's own, so no subject gate is needed.
      * @param props.form - shared config form for this plugin's own namespace.
      * @param props.t - localized copy for this plugin's namespace.
      * @param props.getForm - namespace -> shared config form (provider rows).
@@ -2533,10 +2543,6 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'dlct-page' },
         h('style', null, STYLE_TEXT),
-        h('header', { className: 'dlct-header' },
-          h('h2', { className: 'dlct-title' }, t('title')),
-          h('p', { className: 'dlct-intro' }, t('intro')),
-        ),
         h('section', { className: 'dlct-card' },
           h('header', { className: 'dlct-card-head' },
             h('h3', { className: 'dlct-card-title' }, t('global.heading')),
@@ -2584,7 +2590,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'dlct-actions' },
             h('button', {
               type: 'button',
-              className: 'dlct-button',
+              className: 'dlct-button dlct-save',
               disabled: disabled || busy || applying || !check.ok || !fetchCheck.ok,
               'aria-busy': pending === 'save' ? 'true' : undefined,
               onClick: saveGlobal,
@@ -2679,20 +2685,21 @@ window.__ModuleLoader__.load({
      * `<style>` child must be text).
      */
     const DOCK_STYLE_TEXT = [
-      '.dlct-dock { display: flex; align-items: flex-start; gap: 10px; width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border, #d8dde4); border-radius: 8px; background: var(--surface-sunken, #f4f6f9); }',
-      '.dlct-dock-icon { flex: none; font-size: 15px; line-height: 20px; }',
+      '.dlct-dock { box-sizing: border-box; display: flex; align-items: flex-start; gap: 10px; width: 100%; margin: 0 0 8px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; }',
+      '.dlct-dock-icon { flex: none; font-size: 14px; line-height: 20px; color: var(--dsw-alias-state-warn-primary); }',
       '.dlct-dock-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }',
       '.dlct-dock-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }',
-      '.dlct-dock-title { font-weight: 600; }',
-      '.dlct-dock-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }',
-      '.dlct-dock-provider { font-size: 12px; color: var(--text-secondary, #5b6472); }',
-      '.dlct-dock-attempt { font-size: 12px; color: var(--text-tertiary, #7a8493); }',
-      '.dlct-dock-expired { font-size: 12px; color: var(--text-tertiary, #7a8493); }',
-      '.dlct-dock-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; color: var(--text-secondary, #5b6472); }',
-      '.dlct-dock-actions { flex: none; display: flex; gap: 6px; }',
-      '.dlct-dock-button { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--accent, #2563eb); background: var(--accent, #2563eb); color: #fff; cursor: pointer; }',
-      '.dlct-dock-button[disabled] { opacity: 0.55; cursor: default; }',
-      '.dlct-dock-outline { background: transparent; color: var(--accent, #2563eb); }',
+      '.dlct-dock-title { font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-primary); }',
+      '.dlct-dock-code { font-family: var(--ds-font-family-code); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-dock-provider { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-dock-attempt, .dlct-dock-expired { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }',
+      '.dlct-dock-message { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }',
+      '.dlct-dock-actions { flex: none; display: flex; gap: 8px; }',
+      '.dlct-dock-button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--dsw-radius-sm); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }',
+      '.dlct-dock-button[disabled] { opacity: 0.4; cursor: default; }',
+      '.dlct-dock-outline { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }',
+      '@media (hover: hover) { .dlct-dock-button:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } .dlct-dock-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } }',
+      ':is(.dlct-dock-button, .dlct-dock-outline):focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }',
     ].join('\n');
 
     /**
@@ -2900,12 +2907,12 @@ window.__ModuleLoader__.load({
       CODE_RETRY_DEFAULTS,
       /**
        * Register the plugin dictionaries, the manual-retry dock, and the tuning
-       * settings section. The provider directory is resolved lazily inside the
+       * page on this plugin's own Plugins detail page. The provider directory is resolved lazily inside the
        * mounted page, so a composition without the Remote LLM namespace still
        * registers the page and degrades the provider list to a localized note.
        *
        * The dock is registered BEFORE the `configForms` guard below: it is a
-       * Conversation-page contribution, independent of the settings page, and
+       * Conversation-page contribution, independent of the detail page, and
        * must also work on a Host that serves no settings form for this row.
        * @param ctx - client root context.
        */
@@ -2937,20 +2944,19 @@ window.__ModuleLoader__.load({
         // it parks this fiber before `apply` runs (NIT-2 in the verification
         // report). This one-line guard is belt-and-braces for a direct
         // harness/composition that calls `apply` regardless; it keeps the page
-        // (and nav row) hidden instead of throwing. `ConfigForms.get()` never
+        // entry hidden instead of throwing. `ConfigForms.get()` never
         // throws for an unserved namespace, so no deeper check is needed.
         if (forms === undefined || forms === null) return;
         const form = forms.get(NS);
         const t = ctx.locale.bind(NS);
         const getForm = ns => forms.get(ns);
         const readProviders = () => readProviderDirectory(ctx);
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section',
-          id: SECTION_ID,
-          order: SECTION_ORDER,
-          // `label` is required: an omitted label renders an empty nav row.
-          label: () => t('nav'),
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: MODULE_ID,
           locale: NS,
+          // The cell is keyed by the package name and the page owns its own
+          // heading, so the entry carries no id, order, or label.
           inject: () => ({ form, t, getForm, readProviders }),
         }, TuningSection));
       },

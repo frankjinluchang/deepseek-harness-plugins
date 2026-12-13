@@ -1,5 +1,6 @@
 /**
- * Client half of dsh-compaction-tuner: one Settings page that edits the
+ * Client half of dsh-compaction-tuner: one page on this plugin's own Plugins
+ * detail page that edits the
  * tuner's full `compaction-basic` policy surface — the request threshold, the
  * pressure headroom, the two mutually exclusive retention forms, the
  * summarization target pair, the summary token cap, both retry counts, the
@@ -60,14 +61,14 @@ window.__ModuleLoader__.load({
 
     /** Settings namespace and dictionary namespace: the Host profile row id. */
     const NS = 'compaction-tuner';
-    /** Settings section key (drives the shell's `only` filtering). */
-    const SECTION_ID = 'compaction-tuner';
     /**
-     * Nav position: in-tree sections are account (-10), general (0), models
-     * (10), plugins (15), agent-presets (20); the sibling out-of-tree tools
-     * page is 30. 40 closes the nav after all of them, without colliding.
+     * The npm package name is also the loader entry id and this bundle's
+     * `plugins.bundle.config` cell key: the page dispatches the cell by this
+     * exact package name and renders it only on this bundle's own page.
      */
-    const SECTION_ORDER = 40;
+    const MODULE_ID = 'dsh-compaction-tuner';
+    // `plugins.bundle.config` is keyed by the exact package name; there is no
+    // list id or order for this keyed cell.
 
     /**
      * The eleven tuner fields, in the order their ops are submitted: the host
@@ -174,7 +175,6 @@ window.__ModuleLoader__.load({
     const STATUS_RETRY_MS = 1000;
 
     const en = {
-      'nav': 'Compaction tuner',
       'title': 'Compaction tuner',
       'intro': 'One set of values for every agent preset in this profile. Sessions started after a save use them; a running session keeps the values it started with.',
       'note.defaults': 'Each field notes the upstream compaction-basic code default. This bundle seeds nothing, so those code defaults are what this install runs until you edit a value; the field shows the stored value.',
@@ -275,7 +275,6 @@ window.__ModuleLoader__.load({
     };
 
     const zh = {
-      'nav': '\u538b\u7f29\u8c03\u4f18',
       'title': '\u538b\u7f29\u8c03\u4f18',
       'intro': '\u4e3a\u5f53\u524d\u914d\u7f6e\u4e2d\u7684\u6bcf\u4e2a Agent \u9884\u8bbe\u7edf\u4e00\u8bbe\u7f6e\u3002\u4fdd\u5b58\u540e\u65b0\u5efa\u7684\u4f1a\u8bdd\u4f1a\u4f7f\u7528\u8fd9\u4e9b\u503c\uff1b\u6b63\u5728\u8fd0\u884c\u7684\u4f1a\u8bdd\u4fdd\u6301\u542f\u52a8\u65f6\u7684\u503c\u3002',
       'note.defaults': '\u6bcf\u4e2a\u5b57\u6bb5\u90fd\u6807\u6ce8\u4e86\u4e0a\u6e38 compaction-basic \u7684\u4ee3\u7801\u9ed8\u8ba4\u503c\u3002\u672c\u63d2\u4ef6\u4e0d\u5199\u5165\u4efb\u4f55\u79cd\u5b50\u503c\uff0c\u56e0\u6b64\u5728\u4f60\u4fee\u6539\u4e4b\u524d\uff0c\u672c\u5b89\u88c5\u8fd0\u884c\u7684\u6b63\u662f\u8fd9\u4e9b\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1b\u5b57\u6bb5\u4e2d\u663e\u793a\u7684\u662f\u5df2\u4fdd\u5b58\u7684\u503c\u3002',
@@ -379,50 +378,50 @@ window.__ModuleLoader__.load({
      * unmounting the plugin removes every rule it added. Class names are
      * namespaced `dct-`, and only `--dsw-alias-*` host theme tokens are read. */
     const STYLE_TEXT = [
-      '.dct-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; max-width: 640px; padding: 4px 0 24px; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
-      '.dct-header { display: flex; flex-direction: column; gap: 6px; }',
-      '.dct-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; line-height: 24px; font-weight: 500; }',
-      '.dct-intro { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
-      '.dct-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
-      '.dct-restart { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-module-platform); }',
+      '.dct-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
+      '.dct-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }',
+      '.dct-restart { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
       '.dct-restart-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }',
       '.dct-restart-note { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 600; }',
       '.dct-restart-action { display: flex; flex: none; align-items: center; gap: 8px; }',
-      '.dct-restart-manual { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
+      '.dct-restart-manual, .dct-restart-timeout { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }',
       '.dct-restart-block { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }',
-      '.dct-restart-timeout { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
-      '.dct-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 8px; }',
-      '.dct-confirm-text { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; }',
+      '.dct-confirm { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
+      '.dct-confirm-text { margin: 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.5; }',
       '.dct-confirm-actions { display: flex; gap: 8px; }',
-      '.dct-field { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }',
+      '.dct-field { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; }',
+      '.dct-field + .dct-field { border-top: 0.5px solid var(--dsw-alias-border-l2); }',
       '.dct-field-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }',
-      '.dct-field-label { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; } .dct-field-label[data-nondefault="true"] { font-weight: 600; }',
-      '.dct-unit { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
-      '.dct-input { box-sizing: border-box; width: 160px; height: 28px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 6px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; }',
-      '.dct-input:disabled { cursor: not-allowed; opacity: 0.4; }',
-      '.dct-select { box-sizing: border-box; width: 180px; height: 28px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 6px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; }',
-      '.dct-select:disabled { cursor: not-allowed; opacity: 0.4; }',
+      '.dct-field-label { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; line-height: 1.5; } .dct-field-label[data-nondefault="true"] { font-weight: 600; }',
+      '.dct-unit { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }',
+      '.dct-input { box-sizing: border-box; width: 160px; height: 34px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; }',
+      '.dct-input::placeholder { color: var(--dsw-alias-label-tertiary); }',
+      '.dct-input:focus-visible, .dct-select:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }',
+      '.dct-input:disabled, .dct-select:disabled { color: var(--dsw-alias-label-tertiary); cursor: default; }',
+      '.dct-select { box-sizing: border-box; width: 180px; height: 34px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; }',
       '.dct-permodel { display: flex; flex-direction: column; gap: 10px; }',
       '.dct-permodel-picker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }',
       '.dct-permodel-list { display: flex; flex-direction: column; gap: 10px; }',
-      '.dct-permodel-entry { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: 8px; }',
+      '.dct-permodel-entry { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
       '.dct-permodel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }',
-      '.dct-permodel-target { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; }',
+      '.dct-permodel-target { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px; font-weight: 500; }',
       '.dct-permodel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }',
       '.dct-policy { display: flex; flex-direction: column; gap: 4px; }',
-      '.dct-policy-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
+      '.dct-policy-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }',
       '.dct-check { box-sizing: border-box; width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-button-primary-fill); }',
       '.dct-check:disabled { cursor: not-allowed; opacity: 0.4; }',
-      '.dct-default { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
-      '.dct-description { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
-      '.dct-alert { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }',
-      '.dct-saved { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
-      '.dct-actions { display: flex; align-items: center; gap: 12px; }',
-      '.dct-button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border: none; border-radius: 6px; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); font-size: 12px; line-height: 18px; cursor: pointer; }',
-      '.dct-button:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }',
-      '.dct-button:disabled { cursor: not-allowed; opacity: 0.4; }',
+      '.dct-default, .dct-description { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }',
+      '.dct-alert { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 1.5; }',
+
+      '.dct-empty { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }',
+      '.dct-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 16px; }',
+      '.dct-button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border: 0; border-radius: var(--dsw-radius-sm); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }',
       '.dct-outline { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }',
-      '.dct-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }',
+      '.dct-button:disabled, .dct-outline:disabled { opacity: 0.4; cursor: default; }',
+      '.dct-save { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: auto; padding: 5px 14px; border: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-3); font-size: 13px; line-height: 1.5; }',
+      '.dct-check:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }',
+      '@media (hover: hover) { .dct-button:not(.dct-outline):not(.dct-save):hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } .dct-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } }',
+      ':is(.dct-save, .dct-button, .dct-outline):focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }',
     ].join('\n');
 
     /**
@@ -874,10 +873,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The "Compaction tuner" settings page: the bold live-apply notice
-     * and restart action, then one control per owned `compaction-basic` option
-     * over the tuner's Host namespace, saved by one atomic mutation.
+     * The "Compaction tuner" page on this plugin's own Plugins detail page:
+     * the bold live-apply notice and restart action, then one control per owned
+     * `compaction-basic` option over the tuner's Host namespace, saved by one
+     * atomic mutation.
      * @param props - slot props.
+     * @param props.view - the page dispatches `page` only; the keyed cell is
+     *   this plugin's own, so no subject gate is needed.
      * @param props.form - shared config form for the `compaction-tuner` entry.
      * @param props.t - localized copy for this plugin's namespace.
      * @param props.callBackend - caller for the shared restart channel.
@@ -887,6 +889,9 @@ window.__ModuleLoader__.load({
      */
     function TunerSection(props) {
       const { form, t, callBackend, readCatalog, connection, onConnectionReset } = props;
+      // `plugins.bundle.config` renders only inside this bundle's own keyed
+      // cell, where the owner passes `view: 'page'`; no subject gate is needed.
+      // The cell key is checked by the page, not by this component.
       // The controller's methods need their receiver, and uSES resubscribes
       // whenever `subscribe` identity changes, so both seats are memoized to
       // one stable pair per form rather than handing uSES the bare methods.
@@ -1409,10 +1414,6 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'dct-page' },
         h('style', null, STYLE_TEXT),
-        h('header', { className: 'dct-header' },
-          h('h2', { className: 'dct-title' }, t('title')),
-          h('p', { className: 'dct-intro' }, t('intro')),
-        ),
         status === 'unavailable'
           ? h('p', { className: 'dct-note' }, t('status.unavailable'))
           : null,
@@ -1426,7 +1427,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'dct-actions' },
           h('button', {
             type: 'button',
-            className: 'dct-button',
+            className: 'dct-button dct-save',
             disabled: disabled || saving || !dirty,
             'aria-busy': saving ? 'true' : undefined,
             onClick: save,
@@ -1489,13 +1490,12 @@ window.__ModuleLoader__.load({
             return Promise.reject(error);
           }
         };
-        ctx.slots.inject('settings.section', () => ctx.slots.register({
-          name: 'settings.section',
-          id: SECTION_ID,
-          order: SECTION_ORDER,
-          // `label` is required: an omitted label renders an empty nav row.
-          label: () => t('nav'),
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: MODULE_ID,
           locale: NS,
+          // The cell is keyed by the package name and the page owns its own
+          // heading, so the entry carries no id, order, or label.
           inject: () => ({ form, t, callBackend, readCatalog, connection: ctx.get('connection'), onConnectionReset }),
         }, TunerSection));
       },

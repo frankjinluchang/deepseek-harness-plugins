@@ -625,7 +625,9 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
   const registration = ctx.state.registered[0]
   const face = registration.options.inject()
   const start = react.useSyncExternalStoreCalls.length
-  const inst = react.mount(registration.component, { close: () => {}, ...face })
+  // The bundle config cell receives `{ view: 'page' }` and the injected face;
+  // it is keyed by the package name, so no subject gate applies.
+  const inst = react.mount(registration.component, { close: () => {}, view: 'page', ...face })
   return {
     ctx,
     form: ctx.form,
@@ -685,6 +687,14 @@ await check('both locale files carry the display metadata of a shipped dictionar
     assert.ok((locale.meta?.title ?? '').length > 0, `${file} meta.title is empty`)
     assert.equal(typeof locale.meta?.description, 'string', `${file} has no meta.description`)
     assert.ok((locale.meta?.description ?? '').length > 0, `${file} meta.description is empty`)
+  }
+})
+
+await check('both locale files declare a detail document that exists', () => {
+  for (const file of ['locale/en.json', 'locale/zh.json']) {
+    const detail = readJson(file).meta?.detail
+    assert.equal(typeof detail, 'string', `${file} has no meta.detail`)
+    assert.ok(existsSync(join(here, detail)), `${file} names ${detail}, which does not exist`)
   }
 })
 
@@ -772,13 +782,13 @@ await check('TUNE_OPTIONS states a default text and an allowed range for every k
   }
 })
 
-await check('the entry id, settings namespace, locale NS, and both halves agree', () => {
+await check('the config cell key, settings namespace, locale NS, and both halves agree', () => {
   const options = clientContext.state.registered[0]?.options
   assert.equal(host.name, patchRow[1], `index.js name ${host.name} and the loader entry id ${patchRow[1]} disagree`)
-  assert.equal(options?.id, 'compaction-tuner', `the client section id drifted to ${String(options?.id)}`)
+  assert.equal(options?.name, 'plugins.bundle.config', `the client slot name drifted to ${String(options?.name)}`)
+  assert.equal(options?.key, manifest.name, `the config cell key drifted to ${String(options?.key)}`)
   assert.equal(options?.locale, 'compaction-tuner', `the client locale NS drifted to ${String(options?.locale)}`)
   assert.equal(clientContext.state.dictionaries[0]?.ns, 'compaction-tuner', `the client dictionary NS drifted to ${String(clientContext.state.dictionaries[0]?.ns)}`)
-  assert.equal(options?.id, host.name, 'the settings section id and index.js name disagree')
   assert.equal(options?.locale, patchRow[1], 'the locale NS and the loader entry id disagree')
 })
 
@@ -835,7 +845,7 @@ await check('the volatile modelPolicies array survives volatileForm (the setting
     return undefined
   }
   const form = volatileForm(host.Config)
-  assert.ok(form !== undefined, 'volatileForm(Config) is undefined: the settings page would disappear')
+  assert.ok(form !== undefined, 'volatileForm(Config) is undefined: the settings form would disappear')
   assert.deepEqual(Object.keys(form.dict).sort(), [...TUNE_ORDER].sort(), `the settings form is missing options: ${JSON.stringify(Object.keys(form.dict))}`)
   assert.equal(form.dict.modelPolicies.type, 'array', 'modelPolicies must project into the form as an array field')
   assert.equal(host.Config.dict.modelPolicies.meta.volatile, true, 'the modelPolicies array must be volatile: equalExceptVolatile short-circuits on that flag before any type check (vendor/loader/src/config/diff.ts:18)')
@@ -1483,13 +1493,14 @@ await check('APPLY_BACKOFF is the frozen pending-entry schedule', () => {
 
 /* ══ 6. client half ════════════════════════════════════════════════════════ */
 
-await check('apply registers one settings.section entry with the frozen id, a label thunk, and the locale NS', () => {
+await check('apply registers one plugins.bundle.config entry keyed by the package name, with no id/order/label, and the locale NS', () => {
   const options = clientContext.state.registered[0]?.options
-  assert.equal(clientContext.state.injections[0], 'settings.section', `slots.inject was called with ${String(clientContext.state.injections[0])}`)
-  assert.equal(options?.name, 'settings.section', `the slot name drifted to ${String(options?.name)}`)
-  assert.equal(options?.id, 'compaction-tuner', `the section id drifted to ${String(options?.id)}`)
-  assert.equal(typeof options?.label, 'function', 'the section label must be a thunk: a plain string would not follow the locale revision')
-  assert.ok((options?.label() ?? '').length > 0, 'the nav label renders empty')
+  assert.equal(clientContext.state.injections[0], 'plugins.bundle.config', `slots.inject was called with ${String(clientContext.state.injections[0])}`)
+  assert.equal(options?.name, 'plugins.bundle.config', `the slot name drifted to ${String(options?.name)}`)
+  assert.equal(options?.key, 'dsh-compaction-tuner', `the config cell key drifted to ${String(options?.key)}`)
+  assert.equal(options?.id, undefined, 'a keyed config cell carries no list id')
+  assert.equal(options?.order, undefined, 'a keyed config cell carries no order: the page dispatches by key')
+  assert.equal(options?.label, undefined, 'a keyed config cell carries no label: the page owns its heading')
   assert.equal(options?.locale, 'compaction-tuner', `the locale NS drifted to ${String(options?.locale)}`)
   assert.equal(clientContext.state.effects.length, 1, `apply registered ${clientContext.state.effects.length} effects, expected 1`)
   assert.equal(clientContext.state.effects[0], 'dsh-compaction-tuner: dictionaries', `the effect label drifted to ${String(clientContext.state.effects[0])}`)
@@ -1507,7 +1518,7 @@ await check('apply registers one dictionary under the entry id carrying both en 
     assert.ok(typeof zh[key] === 'string' && zh[key].length > 0, `zh is missing the key "${key}"`)
   }
   for (const key of [
-    'nav', 'title', 'intro', 'note.defaults',
+    'title', 'intro', 'note.defaults',
     'action.resetDefaults', 'note.resetDefaults',
     'perModel.heading', 'perModel.description', 'perModel.provider', 'perModel.model',
     'perModel.add', 'perModel.remove', 'perModel.none', 'perModel.loading',
@@ -1529,7 +1540,7 @@ await check('the en and zh dictionaries agree, and no English copy carries CJK t
   const zh = record.dictionary.zh
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'the en and zh dictionaries do not carry identical key sets')
   // The exact bug this check exists for: a translated sentence pasted into the
-  // English table renders on the English Settings page.
+  // English table renders on the English plugin page.
   const cjk = /[\u3000-\u303F\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/
   for (const [key, value] of Object.entries(en)) {
     assert.ok(!cjk.test(value), `the English dictionary value for "${key}" contains CJK text: ${value}`)
@@ -1542,16 +1553,6 @@ await check('the en and zh dictionaries agree, and no English copy carries CJK t
     cjk.test(zh['field.modelPolicies.description']) && zh['field.modelPolicies.description'].includes('\u7559\u7a7a'),
     `the zh modelPolicies copy does not carry the empty-table translation: ${zh['field.modelPolicies.description']}`,
   )
-})
-
-await check('the nav label re-resolves through the locale face instead of freezing one string', () => {
-  const options = clientContext.state.registered[0].options
-  const english = options.label()
-  clientContext.state.language = 'zh'
-  const chinese = options.label()
-  clientContext.state.language = 'en'
-  assert.notEqual(chinese, english, 'the label did not re-resolve through the locale face')
-  assert.equal(english, clientContext.state.dictionaries[0].dictionary.en.nav, 'the nav label is not the dictionary nav string')
 })
 
 await check('the section injects the shared config form and its translator', () => {

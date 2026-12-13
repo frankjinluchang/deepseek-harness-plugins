@@ -1,9 +1,9 @@
 {
   "meta": {
     "title": "Session archive",
-    "description": "Web-GUI archive manager over DSH's native session archive flag: multi-select, bulk archive by age, and restore."
+    "description": "Archive manager over DSH's native session archive flag on this plugin's own detail page: multi-select, bulk archive by age, and restore.",
+    "detail": "docs/DETAIL.md"
   },
-  "panel": "Archives",
   "title": "Session archive",
   "intro": "Archive sessions you no longer need. Archiving uses the native DSH registry flag: archived sessions stay on disk, stay restorable, and leave every session list that shares this profile.",
   "note.native": "Archiving is durable and profile-wide, and it clears the session pin. The stock session list keeps its \"Archived only\" filter, per-row actions, and Undo toast; this page only adds batch and age-based selection.",

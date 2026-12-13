@@ -322,12 +322,20 @@ await check('the manifest names the bundle, its patch, and every runtime file', 
   assert.equal(packageJson.dsh.client.platform, 'web')
   assert.deepEqual(packageJson.files, [
     'index.js', 'restart-helper.js', 'client.js', 'verify.mjs', 'cordis.patch.yml',
-    'locale/*.json', 'icon.svg', 'LICENSE', 'README.md', 'README.zh.md', 'CONTRACT.md',
+    'locale/*.json', 'icon.svg', 'LICENSE', 'README.md', 'README.zh.md', 'CONTRACT.md', 'docs',
   ])
   assert.deepEqual(Object.keys(packageJson.exports).sort(), ['.', './client', './icon', './locale/*.json', './package.json'])
   for (const entry of packageJson.files) {
     if (entry.includes('*')) continue
     assert.ok(existsSync(new URL(`./${entry}`, import.meta.url)), `${entry} is listed but missing`)
+  }
+})
+
+await check('both locales declare a detail document that exists', () => {
+  for (const file of ['locale/en.json', 'locale/zh.json']) {
+    const detail = JSON.parse(readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')).meta?.detail
+    assert.equal(typeof detail, 'string', `${file} has no meta.detail`)
+    assert.ok(existsSync(new URL(`./${detail}`, import.meta.url)), `${file} names ${detail}, which does not exist`)
   }
 })
 
@@ -342,13 +350,16 @@ await check('the bundle patch inserts this plugin exactly once', () => {
   assert.match(patch, /^\s+name: 'dsh-backend-restart'$/m)
 })
 
-await check('the client half contributes its restart row to the Updates group above the version row', () => {
+await check('the client half contributes its restart action to the bundle config cell', () => {
   const client = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
   assert.doesNotMatch(client, /'settings\.general\.item'/, 'the obsolete General-item slot must not come back')
-  assert.match(client, /ctx\.slots\.inject\('settings\.general\.group\.updates\.item'/)
-  const order = /name: 'settings\.general\.group\.updates\.item',\s*id: 'backend-restart',\s*order: ([\d.]+),/.exec(client)
-  assert.ok(order !== null, 'the Updates-group registration no longer declares the row id and an explicit order')
-  assert.ok(Number(order[1]) < 101, `the restart row must stay above current-version (order 101), found order ${order[1]}`)
+  assert.doesNotMatch(client, /settings\.general\.group\.updates\.item/, 'the General-settings Updates row must not come back')
+  assert.match(client, /ctx\.slots\.inject\('plugins\.bundle\.config'/)
+  assert.doesNotMatch(client, /plugins\.detail\.section/, 'the obsolete detail-section registration must be gone')
+  const registration = /name: 'plugins\.bundle\.config',\s*key: MODULE_ID,\s*locale: NS,\s*inject: \(\) => \(\{ callHost \}\),\s*\}, RestartAction/.exec(client)
+  assert.ok(registration !== null, 'the bundle-config registration must declare the slot name, the package-name key, the locale namespace, and the component')
+  assert.doesNotMatch(/ctx\.slots\.register\(\{[\s\S]*?\}, RestartAction\)/.exec(client)?.[0] ?? '', /\border:|\blabel:|\bid:/, 'the bundle-config entry must carry no order, label, or list id')
+  assert.doesNotMatch(client, /subject\.pkg\?\.name !== MODULE_ID/, 'the keyed config cell needs no subject gate')
 })
 
 await check('the launch command replays Node flags and the application arguments', () => {

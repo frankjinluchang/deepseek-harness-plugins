@@ -2,17 +2,18 @@
 
 English | [中文](README.zh.md)
 
-Six standalone DeepSeek Harness (DSH) plugin bundles.
+Seven standalone DeepSeek Harness (DSH) plugin bundles.
 Each one installs into a DSH host as a profile bundle, carries its own English and Simplified Chinese
 README, and ships a hermetic verification suite that runs without a live Host.
 
 | Bundle | What it does | Where it appears | Documentation |
 | --- | --- | --- | --- |
-| `dsh-backend-restart` | Adds a **Restart backend** action: asks the Host to replace itself over the `/backend-restart` RPC channel, then reloads the page once the successor answers. | Settings → **General**, in a row above the version line | [English](dsh-backend-restart/README.md) · [中文](dsh-backend-restart/README.zh.md) |
-| `dsh-compaction-tuner` | One page that owns the full eleven-key `compaction-basic` policy and applies the tune in memory to every mounted agent preset in the active profile. | Settings → **Compaction tuner** (last nav row) | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
-| `dsh-lead-agent-only-leads` | Adds the **Lead agent only leads** preset — a Team Lead that delegates every job and never waits on a teammate — plus the host plugin that enforces the tool restrictions. | Session preset picker; Settings → **Lead agent only leads** for the tool toggles | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
-| `dsh-llm-api-call-tuning` | One Settings page that tunes the model-request retry policy of every active provider route — retry mode, max retries, backoff delays, jitter, and retryable failure codes — plus the per-route provider timeouts (stream idle, SDK request, Files API) and the two process-wide HTTP fetch timeouts shared by every provider, web search, and HTTP MCP server. | Settings → **LLM API call tuning** (last nav row) | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
-| `dsh-session-archiver` | Adds a Web-GUI **Session archive** page over DSH's native archive flag: multi-select and bulk archive, age-based selection (30-day default), search, and restore. | Sidebar panel list → **Archives** icon; main panel → **Session archive** | [English](dsh-session-archiver/README.md) · [中文](dsh-session-archiver/README.zh.md) |
+| `dsh-backend-restart` | Adds a **Restart backend** action: asks the Host to replace itself over the `/backend-restart` RPC channel, then reloads the page once the successor answers. | Plugins → **DSH backend restart** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-backend-restart/README.md) · [中文](dsh-backend-restart/README.zh.md) |
+| `dsh-compaction-tuner` | One page that owns the full eleven-key `compaction-basic` policy and applies the tune in memory to every mounted agent preset in the active profile. | Plugins → **Compaction tuner** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
+| `dsh-global-tps` | Adds a compact sidebar-foot block with global output, uncached-input, and cached-input token rates over 3 s, 1 min, 10 min, and 1 h, shaped live from the model stream and corrected to exact provider usage. | Sidebar footer, above Settings (wide block; 36 px rail chip; click-open matrix card) | [English](dsh-global-tps/README.md) · [中文](dsh-global-tps/README.zh.md) |
+| `dsh-lead-agent-only-leads` | Adds the **Lead agent only leads** preset — a Team Lead that delegates every job and never waits on a teammate — plus the host plugin that enforces the tool restrictions. | Session preset picker for the preset; Plugins → **Lead agent only leads** detail page for the tool toggles | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
+| `dsh-llm-api-call-tuning` | One page on its own plugin detail page that tunes the model-request retry policy of every active provider route — retry mode, max retries, backoff delays, jitter, and retryable failure codes — plus the per-route provider timeouts (stream idle, SDK request, Files API) and the two process-wide HTTP fetch timeouts shared by every provider, web search, and HTTP MCP server. | Plugins → **LLM API call tuning** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
+| `dsh-session-archiver` | Adds a Web-GUI **Session archive** page over DSH's native archive flag: multi-select and bulk archive, age-based selection (30-day default), search, and restore. | Plugins → **Session archive** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-session-archiver/README.md) · [中文](dsh-session-archiver/README.zh.md) |
 | `dsh-use-repo-tmp` | Prompt-only guidance that sends scratch files to `<workspace>/tmp` instead of `/tmp`, as one static system-prompt section plus a runtime-context line. | No UI | [English](dsh-use-repo-tmp/README.md) · [中文](dsh-use-repo-tmp/README.zh.md) |
 
 ## Requirements
@@ -73,7 +74,7 @@ resolve a package. Address one bundle with a `path:` selector instead:
 plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinluchang/deepseek-harness-plugins.git#<commit>&path:/dsh-backend-restart" })
 ```
 
-Pin a commit for `<commit>`; the same spec form works for the other five bundles with their own
+Pin a commit for `<commit>`; the same spec form works for the other six bundles with their own
 `path:/dsh-<name>`.
 
 ## Nothing is published to npm
@@ -101,11 +102,12 @@ fails loudly without it, and the other suites resolve the checkout's libraries t
 ```sh
 export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 
-node dsh-backend-restart/verify.mjs          # 17 checks passed
+node dsh-backend-restart/verify.mjs          # 18 checks passed
 node dsh-compaction-tuner/verify.mjs         # 78 passed, 0 failed, 0 skipped (78 checks)
-node dsh-lead-agent-only-leads/verify.mjs    # 60/60 checks passed
-node dsh-llm-api-call-tuning/verify.mjs      # 168 passed, 0 failed, 0 skipped (168 checks)
-node dsh-session-archiver/verify.mjs         # 54 checks passed
+node dsh-global-tps/verify.mjs               # 39 checks passed
+node dsh-lead-agent-only-leads/verify.mjs    # 73/73 checks passed
+node dsh-llm-api-call-tuning/verify.mjs      # 169 passed, 0 failed, 0 skipped (169 checks)
+node dsh-session-archiver/verify.mjs         # 55 checks passed
 node dsh-use-repo-tmp/verify.mjs             # 14 checks passed
 ```
 
@@ -117,6 +119,7 @@ node dsh-use-repo-tmp/verify.mjs             # 14 checks passed
 ├── THIRD-PARTY-NOTICES.md      upstream MIT text + provenance
 ├── dsh-backend-restart/        README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …
 ├── dsh-compaction-tuner/       README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …
+├── dsh-global-tps/             README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …
 ├── dsh-lead-agent-only-leads/  README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …
 ├── dsh-llm-api-call-tuning/    README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …
 ├── dsh-session-archiver/       README.md README.zh.md CONTRACT.md LICENSE verify.mjs package.json …

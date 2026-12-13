@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DSH backend restart",
-    "description": "Adds an action at the end of General settings that restarts the DSH backend process."
+    "description": "Adds a restart action on the plugin's own detail page that restarts the DSH backend process.",
+    "detail": "docs/DETAIL.md"
   }
 }

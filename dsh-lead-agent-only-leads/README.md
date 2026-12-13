@@ -13,7 +13,7 @@ every tool it needs to start a teammate, steer it, present the result, and answe
 | Shell (`bash`), file writes (`write`, `edit`) | yes | **no** |
 | Reading and search (`read`, `read_image`, `glob`, `grep`) | yes | **no** |
 | Jobs, scheduling, web, `subagent_fork`, workflow | yes | **no** |
-| `ask_user_question`, `todo_write` | yes | yes |
+| `ask_user_question`, planning | yes | yes — Timeline tools (`timeline_tree` … `timeline_reply`) when the Timeline bundle is enabled, otherwise `todo_write` |
 | Plan mode (`exit_plan_mode`) | yes | yes — the tool stays enabled; the contract neither mentions nor encourages planning |
 | `present` (file and image cards) | yes | yes |
 | `subagent` (starts a teammate), `send_message`, `list_agents`, `interrupt_agent`, task board | yes | yes |
@@ -142,17 +142,25 @@ which does mount it, keeps the first-turn guarantee. Once the decision lands, th
 next step's tool list reflects it — no Host restart needed. (A step already in
 flight finishes first.)
 
-## Settings page
+## Detail page
 
-The bundle ships a **Lead agent only leads** page under Settings (section id
-`lead-agent-only-leads-tools`), driven by the Host's `configForms` namespace for the
+The bundle ships a **Lead agent only leads** page on this plugin's own Plugins detail
+page (keyed config cell `dsh-lead-agent-only-leads`), driven by the Host's `configForms` namespace for the
 `lead-agent-only-leads` row. It lists the whole tool universe grouped by mechanism, with a
 per-row description and its default, and writes one dictionary key per toggle:
 
-- **Whitelist** (35) — preset/global-layer tools; ON keeps the tool, OFF hides
-  it. Defaults ON: `ask_user_question`, `todo_write`, `exit_plan_mode`,
-  `present`; every other row — the four reading tools (`read`, `read_image`,
-  `glob`, `grep`) included — defaults OFF.
+- **Whitelist** (40) — preset/global-layer tools; ON keeps the tool, OFF hides
+  it. Defaults ON: `ask_user_question`, the five Timeline tools
+  (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`,
+  `timeline_reply`), `todo_write`, `exit_plan_mode`, `present`; every other row
+  — the four reading tools (`read`, `read_image`, `glob`, `grep`) included —
+  defaults OFF.
+
+  The five Timeline tools and `todo_write` are a mutually exclusive planning
+  pair: while the Timeline bundle is enabled (any Timeline tool visible) the
+  Timeline tools are the planning tools and `todo_write` steps aside; with the
+  bundle off, `todo_write` is restored so the Lead never loses a planning tool.
+  An explicit toggle wins either way.
 - **Guard** (9) — the delegation tool and the eight Team tools. They stay on the
   Lead's list, and OFF refuses them through the guard instead of hiding them.
   Defaults ON: `subagent` and the seven steered Team controls. Defaults OFF:
@@ -163,6 +171,18 @@ per-row description and its default, and writes one dictionary key per toggle:
   with a *not toggleable* badge where the switch would be. These rows no longer
   render a `default on/off` line: that label was inert, because the plugin
   ignores `none` entries entirely, so only togglable rows show their default.
+
+The page also reflects the **live** tool universe, not just the built-in catalog: on mount it
+fetches the running Host's mount set over the plugin's own RPC channel
+(`/lead-agent-only-leads`, endpoint `catalog`, owner-only) and merges it into the static
+baseline — known rows gain their served description, and a tool some other bundle mounts that
+the catalog does not know appears as an extra row, sorted after the baseline, flagged as
+*live-registry row, OFF by default*. Enforcement follows the same rule: an extra row is kept
+only when you explicitly turn it ON (and only for Leads constrained afterwards); it is never
+granted implicitly. A failed, refused, or timed-out read falls back to the built-in catalog
+with a one-line notice, and no failure path changes what the Lead actually experiences.
+`buildLiveCatalog()` never ships the registry's runtime fields (`execute`/`output`) over the
+wire, and a registry that cannot be read degrades to `live: false` instead of erroring.
 
 The page **leads with the Lead contract prompt the current selection produces**, shown as a
 quote above the groups: it is the text `constrain()` hands the Lead's system prompt, so the
@@ -189,7 +209,7 @@ library (`@deepseek-ai/schemastery`) from the Host that loaded it: a normal
 import first (a marketplace install that fetched dependencies), then the running
 process entry, then `$DSH_HARNESS_CHECKOUT` through the workspace's hoisted store.
 Offline and restart-safe. If none resolves, the plugin still enforces the catalog
-defaults; only the settings page is absent, because no config namespace exists.
+defaults; only the detail page is absent, because no config namespace exists.
 
 Turning every whitelist toggle off hides every preset tool: the restriction still
 runs and the Lead keeps exactly the guard rows (its delegation and Team tools) —
@@ -208,7 +228,7 @@ one only if you mean it — and the page shows a notice while one is set.
 | --- | --- |
 | `cordis.patch.yml` | Two host rows: the plugin, and the preset declaration. |
 | `index.js` | The plugin: per-Agent restriction, denial guard, prompt contract, catalog, `Config`. |
-| `client.js` | Client half: the `Lead agent only leads` settings page and the mirrored `LEAD_TOOL_CATALOG`. |
+| `client.js` | Client half: the `Lead agent only leads` detail page and the mirrored `LEAD_TOOL_CATALOG`. |
 | `locale/*.json` | Marketplace metadata (title/description). |
 | `verify.mjs` | Offline check suite — `node verify.mjs`. |
 | `CONTRACT.md` | Frozen interface, invariants, non-goals. |
@@ -216,7 +236,7 @@ one only if you mean it — and the page shows a notice while one is set.
 
 ## Configure
 
-Row config, in the profile patch. The settings page writes `tools`; these keys
+Row config, in the profile patch. The detail page writes `tools`; these keys
 are the manual equivalent:
 
 ```yaml
@@ -240,9 +260,14 @@ restrict is pruned rather than fatal; an explicit empty `leadTools` keeps
 node verify.mjs
 ```
 
-Sixty checks on a checkout whose `js-yaml` is reachable: the pure helpers,
-the `Config` schema shape, the catalog and its defaults (the reading tools off,
-`exit_plan_mode` and `present` on, in catalog order), the config-aware contract text
+The checks cover the pure helpers, the `Config` schema shape, the catalog and its
+defaults (the reading tools off, `exit_plan_mode` and `present` on, in catalog
+order), the live-universe merge (`buildLiveCatalog()`: catalog order kept, extras
+appended sorted and OFF by default, graceful degradation on a throwing root), the
+live-mirror enforcement rule (an explicitly toggled-ON catalog-external tool
+survives `constrain()`, an untoggled one stays hidden), the RPC channel (owner-only,
+forbidden for a foreign principal, optional when no connection is mounted), and the
+config-aware contract text
 (the frozen no-argument bytes and hash, the no-plan-mode invariant, the merged
 reconnaissance bullet asserted byte for byte, the resolved-tool-list sentence and its
 1/2/many/empty renderings, an empty deny list, a `subagent`-only deny, the gated
@@ -259,10 +284,13 @@ memory is bounded — consumed once, evicted oldest-first past 64 entries, dropp
 on disposal — with a one-shot unresolved warning re-armed by a resolved decision,
 and fail-closed follows composition capability so a registry-less Host is not
 over-restricted), a
-deep-parse of the patch that also proves this preset mounts exactly the shipped
-`standard` rows and configs, and a real load of `client.js` through a stubbed
-module loader
-that deep-compares the host and client catalogs. The suite needs no live Host; it
+deep-parse of the patch that proves this preset mounts the shipped
+`standard` rows in the same order and config, with exactly one documented
+difference — the deliberate plan-mode `section` text override, pinned
+paragraph for paragraph so an accidental edit still fails — and a real load of `client.js` through a stubbed
+module loader that deep-compares the host and client catalogs, mirrors the
+contract-preview builder byte for byte, and exercises the live-universe fetch
+(merge, malformed-payload fallback, refused/absent connection). The suite needs no live Host; it
 reads the harness checkout for `js-yaml` and `standard.patch.yml`, and the one
 aggregate deep-parse check is skipped when the checkout is unreachable.
 

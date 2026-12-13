@@ -15,7 +15,7 @@ spreads the shared `deepSeekConfigFields`), and `llm-pi-ai` reads
 **no** global settings namespace, CLI flag, environment variable, or GUI-core control for them, so a
 deployment that wants one policy for every route has to hand-edit each provider row.
 
-This plugin fills that gap with **one** Settings page, in two tiers:
+This plugin fills that gap with **one** page on its own Plugins detail page, in two tiers:
 
 - a **Global settings** card, first, holding every global knob in two labeled sub-groups inside the one
   card: **Retries** (the six retry values stored as a preset in this plugin's own settings namespace,
@@ -61,8 +61,8 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | Item | Value |
 | --- | --- |
 | Package | `dsh-llm-api-call-tuning` |
-| Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:98-99`) |
-| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2891`) |
+| Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:99`) |
+| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2898`) |
 | Loader entry id / row id | `llm-api-call-tuning` (`cordis.patch.yml`) |
 | Settings namespace | `llm-api-call-tuning` — this plugin's own `Config`, read/written with `ctx.configForms.get('llm-api-call-tuning')` |
 | Locale namespace | `llm-api-call-tuning` |
@@ -70,10 +70,10 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | Host module surface | `name`, `Config`, `DEFAULT_TUNE`, `TUNE_KEYS`, `TUNE_OPTIONS`, `TUNE_PROBLEMS`, `RETRY_MODES`, `RETRYABLE_CODES`, `OFFERED_RETRYABLE_CODES`, `DEFAULT_FETCH`, `FETCH_KEYS`, `FETCH_OPTIONS`, `PROVIDER_TIMEOUT_FIELDS`, `PROVIDER_TIMEOUT_KEYS`, `PROVIDER_TIMEOUT_OPTIONS`, `schemaLibrary`, `validateTune`, `apply`; **no** default export |
 | Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
 | Host side effect | A process-wide undici dispatcher wrapper, installed only while at least one fetch value is a number; the previous dispatcher is restored on clear/dispose only while the wrapper is still the current dispatcher. With both values `unset` — the shipped default — nothing is installed. Separately, one **in-memory** manual-retry desk per activation (no persisted state) and one authenticated prefix route on `/llm-api-call-tuning`. |
-| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2892`) |
-| Settings slot | `settings.section`, `id: 'llm-api-call-tuning'`, `order: 45`, `locale: 'llm-api-call-tuning'`, `label: () => t('nav')` (`client.js:2947-2955`) |
-| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2928-2933`) |
-| Manifest client injects | six entries in `package.json` `dsh.client.inject`: `dsh-client-connection`, `dsh-client-locale`, `dsh-client-ui-conversation` (dock slot), `dsh-client-ui-settings`, `dsh-client-ui-settings-general`, `dsh-api-remotes` |
+| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2899`) |
+| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-llm-api-call-tuning'` (the exact package name the page dispatches), `locale: 'llm-api-call-tuning'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`client.js:2954-2961`) |
+| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2935-2940`) |
+| Manifest client injects | five entries in `package.json` `dsh.client.inject`: `dsh-client-connection`, `dsh-client-locale`, `dsh-client-ui-conversation` (dock slot), `dsh-client-ui-settings`, `dsh-api-remotes` |
 | Host ↔ Client wire | Settings reads/writes ride the shared settings form mirror (`configForms`), whose `mutate()` calls the Host `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:129-151`). The provider directory is read from the Client Remote namespace `llm`. The **only** plugin-owned RPC is the authenticated manual-retry route (`/llm-api-call-tuning`, endpoints `state`/`decide`), called through `connection.rpc.call` and specified under *Manual same-turn retry → Wire contract*. |
 | Mount patch seed | **nothing**: the row carries no `config`, so the global defaults start on the upstream code defaults, both fetch timers start `unset`, and a fresh install changes no provider behavior |
 
@@ -814,7 +814,7 @@ nothing when no decision is pending.
   a route's deviation cannot be proven, and writing a timeout leaf would materialize a partial provider
   profile and could activate a dormant route. Such a route therefore never appears and is never written.
 - **The provider directory is read once, when the section mounts.** `readProviders()` runs in one
-  mount effect (`client.js:2266-2276`) and the page does **not** subscribe to
+  mount effect (`client.js:2275-2286`) and the page does **not** subscribe to
   `llm/adapters-updated`, `settings/document-updated`, or `connection/reset` the way the Models page
   does (`packages/client/ui-settings-models/src/client/index.ts:129-136`). Provider **form** snapshots
   are subscribed, so the deviating list and the picker still recompute when a provider form changes;
@@ -880,43 +880,41 @@ nothing when no decision is pending.
   and covers the missing-`undici` no-op in a child process. It cannot prove that a real HTTP request
   actually times out after the configured milliseconds; that remains a deployment check.
 - **Not published to any npm registry**, and `verify.mjs` is a hermetic offline suite: it starts no
-  Host and no browser, so it cannot confirm a live GUI save, the nav row's real position in the shell,
-  the next-request latency, or live dispatcher timing.
+  Host and no browser, so it cannot confirm a live GUI save, the detail page's real rendering in the
+  shell, the next-request latency, or live dispatcher timing.
 
 ## Client contract
 
 ### Registration (immediate)
 
-`apply(ctx)` registers the dictionary, the manual-retry dock, and the section synchronously; there is
-no `whileServed` gate and no deferred registration. The dock is registered **before** the settings-page
-guard (it is a Conversation-page contribution that must work on a Host that serves no settings form for
-this row). `configForms` is a **declared** client inject, so a composition without the settings service
-parks this fiber before `apply` runs: neither the dictionaries nor the section are registered and the
-page simply does not activate. The `forms === undefined` guard in `client.js:2942` is belt-and-braces
+`apply(ctx)` registers the dictionary, the manual-retry dock, and the bundle-config entry synchronously;
+there is no `whileServed` gate and no deferred registration. The dock is registered **before** the
+settings-form guard (it is a Conversation-page contribution that must work on a Host that serves no
+settings form for this row). `configForms` is a **declared** client inject, so a composition without the settings service
+parks this fiber before `apply` runs: neither the dictionaries nor the bundle-config entry are
+registered and the page simply does not activate. The `forms === undefined` guard in `client.js:2949` is belt-and-braces
 for a direct harness/composition that calls `apply` regardless; in a real composition it is never
 reached.
 
-The section registration is:
+The bundle-config registration is:
 
 ```js
 ctx.slots.register({
-  name: 'settings.section',
-  id: 'llm-api-call-tuning',
-  order: 45,
-  label: () => t('nav'),
+  name: 'plugins.bundle.config',
+  key: 'dsh-llm-api-call-tuning',
   locale: 'llm-api-call-tuning',
   inject: () => ({ form, t, getForm, readProviders }),
 }, TuningSection)
 ```
 
-Order 45 follows the in-tree sections (account `-10`, general `0`, models `10`, plugins `15`,
-agent-presets `20`) and the out-of-tree tools pages (`30`, `40`); it closes the nav without colliding.
-The restructure adds **no** new nav row: the whole merged page is this one `settings.section`.
+The entry carries no `id`, no `order`, and no `label`: `plugins.bundle.config` is a keyed cell the page
+dispatches by the exact package name, so it renders only on this bundle's page and the page renders
+its own heading. No subject gate is needed.
 
 A slot component receives more than the injected face. `TuningSection` gets the renderer **kit**
 (standard hooks and the framework `t` seat), the injected face `{ form, t, getForm, readProviders }`,
-and the owner `close` prop (`packages/client/ui-settings/src/client/contract/slots.ts:151-153`); it
-destructures the four injected members and ignores `close`. The injected `t` overrides the kit's seat
+and the owner `{ view: 'page' }` props (`plugins.bundle.config` passes no `form` and no `close`); it
+destructures the four injected members and ignores `view`. The injected `t` overrides the kit's seat
 and is the same bound function as the declared `locale` seat, so the duplication is harmless. Route
 cards are a separate `RouteCard` child component rendered with `{ row, t, form, defaultsValues,
 globalRetryValues, bodyTimeoutMs, onSettled }`, so a bare root render shows the global card and the
@@ -997,10 +995,11 @@ deviating list and the picker.
 
 ### Page copy
 
-The en and zh dictionaries are inline in `client.js` and carry the **same 135 keys**. English copy never
-contains CJK text; every key has a non-empty Chinese value. The nav label is the `nav` key, the page
-header/title is the `title` key, and `intro` describes the two tiers (the global card, then the
-deviating-only per-route cards). The merged layout introduced `global.*` (card heading, description,
+The en and zh dictionaries are inline in `client.js` and carry the **same 134 keys**. English copy never
+contains CJK text; every key has a non-empty Chinese value. The host detail page already draws the
+bundle title and description, so the section renders no page header of its own: `title` and `intro` stay
+dictionary-only orientation copy (the two tiers — the global card, then the deviating-only per-route
+cards). The merged layout introduced `global.*` (card heading, description,
 `retries` sub-group title, Save copy, note), `routes.*` (picker label/placeholder/Add, empty and
 all-listed notes, the two sub-group titles, and the picked-card hint), `status.routeReset`,
 `status.resetToGlobal`, `provider.resetToGlobal` / `provider.resettingToGlobal`,
@@ -1096,7 +1095,7 @@ the fetch tri-state: unset/absent/null, `0` disabled, boundaries, and the refuse
 (no install when unset; install and nullish-fill when numeric; `0` pass-through; live re-read on
 `loader/volatile-update`/`app-boot/config-reload`; restore-on-clear; restore-on-dispose only while still
 current; `NODE_USE_ENV_PROXY`; missing-`undici` warn-once no-op in a child process), the en/zh copy
-parity (135 keys), the offered eleven retryable codes vs the six defaults (the `OFFERED_RETRYABLE_CODES`
+parity (134 keys), the offered eleven retryable codes vs the six defaults (the `OFFERED_RETRYABLE_CODES`
 order and export, `Config`'s union/default split, and `validateTune`'s membership check), the
 provider-timeout metadata and the upstream schema/defaults it mirrors (including the row-root
 `llm-pi-ai/provider` directory shape and the two DeepSeek provider ids the family classifier keys on),
@@ -1118,5 +1117,5 @@ saving its timeout leaves at the row namespace root, and the docs' field tables 
 The "managed
 elsewhere" classification is exercised as a **defensive unit test** of `submitOps`/`refusalKind` with a
 rejecting fake form, not as real `ConfigForm` behaviour. It does **not** boot a Host or a browser: live
-GUI behaviour, the real nav row, next-request latency, whether a real HTTP request actually times out,
+GUI behaviour, the real detail-page rendering, next-request latency, whether a real HTTP request actually times out,
 and whether a live provider route aborts a slow first token remain deployment checks.

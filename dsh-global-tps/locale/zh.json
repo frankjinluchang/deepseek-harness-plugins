@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "全局 Token 速度",
+    "description": "在侧边栏底部新增一个紧凑区块，显示所有运行中会话（含子代理会话）的全局 Token 吞吐：输出、非缓存输入与缓存输入的每秒 Token 数，覆盖 3 秒、1 分钟、10 分钟和 1 小时四个窗口。区块位于“设置”上方；侧边栏收起到 56px 窄栏时变成一个 36px 图标，点击可展开完整矩阵卡片。Host 在 /dsh-global-tps/state.json 提供 JSON 快照，浏览器每秒轮询约三次。外部子代理后端（claude-code、codex、ACP）不经过 Host 模型流，因此不计入。窗口保存在内存中，重启服务后清零。停用该 bundle 会移除区块和路由。不读取或保存消息内容；该路由只读且仅在回环监听器上应答。",
+    "detail": "docs/DETAIL.zh.md"
+  },
+  "title": "全局 Token 速度",
+  "output": "输出",
+  "input": "非缓存输入",
+  "cache": "缓存输入",
+  "outputShort": "出",
+  "inputShort": "入",
+  "cacheShort": "缓存",
+  "expand": "展开全局 Token 速度",
+  "collapse": "收起全局 Token 速度",
+  "close": "关闭全局 Token 速度",
+  "reading.one": "⚡ {tps} tok/s · {sessions} 个会话",
+  "reading.other": "⚡ {tps} tok/s · {sessions} 个会话"
+}

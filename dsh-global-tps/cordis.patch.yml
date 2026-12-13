@@ -1,0 +1,9 @@
+# Bundle patch for dsh-global-tps: one top-level insert.
+#
+# The row is deliberately unscoped: a root-context row sees the process-wide
+# `llm/stream` waterfall, so its client half and JSON route cover every Session
+# in the Host process, including subagent children. The package itself declares
+# the Client module; this patch only adds the Host row.
+- insert:
+    - id: global-tps
+      name: 'dsh-global-tps'

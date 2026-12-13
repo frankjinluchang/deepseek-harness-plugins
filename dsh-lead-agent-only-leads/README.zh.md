@@ -9,7 +9,7 @@
 | Shell（`bash`）、文件写入（`write`、`edit`） | 是 | **否** |
 | 读取与搜索（`read`、`read_image`、`glob`、`grep`） | 是 | **否** |
 | 作业、调度、web、`subagent_fork`、workflow | 是 | **否** |
-| `ask_user_question`、`todo_write` | 是 | 是 |
+| `ask_user_question`、规划工具 | 是 | 是——启用 Timeline 插件包时为 Timeline 工具（`timeline_tree` … `timeline_reply`），否则为 `todo_write` |
 | Plan 模式（`exit_plan_mode`） | 是 | 是——该工具保持启用；约定既不提及也不鼓励规划 |
 | `present`（文件与图片卡片） | 是 | 是 |
 | `subagent`（启动 teammate）、`send_message`、`list_agents`、`interrupt_agent`、任务板 | 是 | 是 |
@@ -60,19 +60,23 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 这些查询依赖可能在本插件之后才启动的 Host 服务，因此插件惰性解析它们，在服务出现时重新检查每个 Agent，并在会话切换预设时重新协调。在读到权威预设之前它选择失败关闭而非猜测：「暂时无法判断」永远不会被当作「不是本预设」，一个已被约束的 Lead 不会因为一次暂时不可用的查询而被释放，而一个**可能**是 Lead 的 Agent 会被保持约束并重新检查，而不是放任其不受限制；若随后确认预设是另一个，它会被释放。Team 一侧在已挂载的 Team 服务提供成员查询时向成员名册询问；当前的 Agent Teams 服务没有该查询，因此插件退回到根会话——按构造它就是 Lead，因为每个 teammate 都是它的后代。这种保持只适用于宿主组合仍可能提供该预设的情形：从未挂载 preset registry 的 Host（headless 插件包）没有可执行的预设，因此不会约束它的 Agent，而不是把它们长期保持受限；而确实挂载了 registry 的 Web profile 仍保有首轮即约束的保证。判断落地后，下一步的工具列表就会反映它——无需重启 Host。（已经在进行中的那一步会先跑完。）
 
-## 设置页
+## 详情页
 
-该插件包在设置下提供一个 **Lead 只负责带领**页面（section id `lead-agent-only-leads-tools`），由 Host 针对 `lead-agent-only-leads` 行的 `configForms` 命名空间驱动。它按机制把整个工具全集分组，每行带说明与默认值，并为每个开关写入一个字典键：
+该插件包在插件自己的插件详情页上提供一个 **Lead 只负责带领**页面（以包名为键的 `plugins.bundle.config` 单元 `dsh-lead-agent-only-leads`），由 Host 针对 `lead-agent-only-leads` 行的 `configForms` 命名空间驱动。它按机制把整个工具全集分组，每行带说明与默认值，并为每个开关写入一个字典键：
 
-- **Whitelist**（35）——预设/全局层的工具；ON 保留该工具，OFF 隐藏它。默认 ON：`ask_user_question`、`todo_write`、`exit_plan_mode`、`present`；其余每一行——包括四个读取工具（`read`、`read_image`、`glob`、`grep`）——默认 OFF。
+- **Whitelist**（40）——预设/全局层的工具；ON 保留该工具，OFF 隐藏它。默认 ON：`ask_user_question`、五个 Timeline 工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）、`todo_write`、`exit_plan_mode`、`present`；其余每一行——包括四个读取工具（`read`、`read_image`、`glob`、`grep`）——默认 OFF。
+
+  五个 Timeline 工具与 `todo_write` 是互斥的规划对：Timeline 插件包启用（任一 Timeline 工具可见）时，Timeline 工具就是规划工具，`todo_write` 让位；插件包未启用时，`todo_write` 作为回退被恢复，Lead 永远不会失去规划工具。显式开关在两种情况下都优先。
 - **Guard**（9）——委派工具与八个 Team 工具。它们始终留在 Lead 的列表中，OFF 时由守卫拒绝而不是隐藏。默认 ON：`subagent` 与七个受控 Team 控件。默认 OFF：`wait_agent`。
 - **No effect**（6）——`/goal`、`/plan`、`/compact`（命令，不是工具）、`plugin_manager`、`plugin_market`（未挂载进此 profile），以及 `structured_output`（只出现在被委派的子进程里）。显示为禁用，并在开关位置显示 *不可切换* 徽标。这些行不再渲染 `default on/off` 行：该标签是无效的，因为插件完全忽略 `none` 条目，所以只有可切换的行才显示默认值。
+
+该页面同时反映**实时**工具全集，而不只是内置目录：挂载时它会通过插件自己的 RPC 通道（`/lead-agent-only-leads`，endpoint `catalog`，仅限 owner）拉取运行中 Host 的挂载集，并合并进静态基线——已知行获得其实时说明，而其他插件包挂载的、目录中不存在的工具会作为额外行出现在基线之后（按名排序），并标注*实时注册表行，默认关闭*。执行侧遵循同一规则：额外行只有在你显式打开时才会被保留（且只对此后建立的 Lead 生效），永远不会被隐式授予。读取失败、被拒绝或超时都会回退到内置目录并显示一行提示；任何失败路径都不会改变 Lead 实际经历的工具面。`buildLiveCatalog()` 绝不把注册表的运行时字段（`execute`/`output`）送过网络，注册表读不到时以 `live: false` 降级而不是报错。
 
 该页面**以当前选择所生成的 Lead 约定提示词开头**，作为引用块显示在分组之上：它就是 `constrain()` 交给 Lead 系统提示词的文本，因此可以把该页面读作「这就是将要告诉 Lead 的内容」。`client.js` 镜像了宿主端的 `leadContract()` 以及同一套保留/拒绝解析（catalog 开关，或按整体生效的旧版 `leadTools`/`denyTools` 数组——当开关不再驱动策略时，引用也随之遵循该覆盖），`verify.mjs` 则对两个构建器逐字节比较：catalog 默认值、关闭 `ask_user_question` 的选择、开启 `bash` 的选择、仅 `grep` 的选择（它钉住 `readersHidden` 分支），以及一次旧版覆盖。诚实的限制：客户端只根据本页 catalog 加开关推导三项能力论断与具名工具列表，无法读取宿主实时的 `reachable` 作用域，因此 profile 未挂载的工具仍会出现在预览里，而实时提示词会把它丢掉。引用随每次开关注更新，因为它由各行所渲染的同一份实时快照计算得出。
 
 开关是**易变的**：一次编辑会提交进运行中的配置而无需重挂插件，因此它作用于**此后被约束的 Lead**；已被约束的 Lead 保持它被约束时的工具面。首次安装需要重启一次 Host，客户端半边才会被发现；之后的 `client.js` 编辑会热重载。
 
-该插件包**不附带 `node_modules`**。`index.js` 从加载它的 Host 解析配置 schema 库（`@deepseek-ai/schemastery`）：先走普通 import（从市场安装并已拉取依赖的情形），然后是运行进程入口，最后通过工作区的提升存储读 `$DSH_HARNESS_CHECKOUT`。离线可用且重启安全。若都解析不到，插件仍会强制 catalog 默认值；只是设置页缺席，因为不存在配置命名空间。
+该插件包**不附带 `node_modules`**。`index.js` 从加载它的 Host 解析配置 schema 库（`@deepseek-ai/schemastery`）：先走普通 import（从市场安装并已拉取依赖的情形），然后是运行进程入口，最后通过工作区的提升存储读 `$DSH_HARNESS_CHECKOUT`。离线可用且重启安全。若都解析不到，插件仍会强制 catalog 默认值；只是详情页缺席，因为不存在配置命名空间。
 
 把每个 whitelist 开关都关掉会隐藏所有预设工具：限制照常执行，Lead 只保留那些 guard 行（委派工具与 Team 工具），绝不会重新握有全部工具面。开关列表中的工具未在本作用域挂载的情形（比如在 Linux 上除 `pwsh` 外全部关闭）结果相同，并且警告会列出未挂载的工具。唯一能让预设工具面保持完整的路径，是一条显式的旧版 `leadTools` 行配置，且其中所有名字在本作用域中都不存在。显式配置的旧版 `leadTools`/`denyTools` 数组仍会针对它自己的列表整体胜过 catalog——旧版 `leadTools` 列表同时会丢掉始终保留的 guard 行，所以只有确实想要时才这样写——并且在设置它时页面会显示提示。
 
@@ -82,7 +86,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 | --- | --- |
 | `cordis.patch.yml` | 两个 host 行：插件本身，以及预设声明。 |
 | `index.js` | 插件本体：按 Agent 的限制、拒绝守卫、提示词约定、catalog、`Config`。 |
-| `client.js` | 客户端半边：`Lead agent only leads` 设置页与镜像的 `LEAD_TOOL_CATALOG`。 |
+| `client.js` | 客户端半边：`Lead agent only leads` 详情页与镜像的 `LEAD_TOOL_CATALOG`。 |
 | `locale/*.json` | 市场元数据（标题/描述）。 |
 | `verify.mjs` | 离线检查套件——`node verify.mjs`。 |
 | `CONTRACT.md` | 冻结的接口、不变量与非目标。 |
@@ -90,7 +94,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 ## 配置
 
-行配置，写在 profile 补丁里。设置页写入 `tools`；以下这些键是手工等价物：
+行配置，写在 profile 补丁里。详情页写入 `tools`；以下这些键是手工等价物：
 
 ```yaml
 - id: lead-agent-only-leads
@@ -110,7 +114,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 node verify.mjs
 ```
 
-在 `js-yaml` 可达的检出上共 60 项检查：纯辅助函数、`Config` schema 形状、catalog 及其默认值（读取工具关闭，`exit_plan_mode` 与 `present` 开启，按 catalog 顺序）、感知配置的约定文本（冻结的无参字节与哈希、无 plan 模式不变量、逐字节断言的合并侦察条目、解析后工具列表句及其 1/2/多/空渲染、空拒绝列表、仅拒绝 `subagent`、按门控的 shell/写入/读取论断，以及插件在委派选择加入的覆盖形态下实际注册的文本）、插件在“继承工具面”模型下的行为（预设行加上基础插件包的全局 Team 行，包括一个未挂载 `exit_plan_mode` 的作用域）、开关→保留/拒绝映射（含全关与未知名字的情形）、预设分类契约（创建头从不决定当前预设、会话投影才决定、在 apply 之后才激活的 registry 会重新协调并释放真正的非 Lead、选择负载与 `session/event` 都会重新协调、Agent 发布之前观察到的选择会在创建时生效且其记录有界——一次消费、超过 64 条时按最旧优先淘汰、Agent 销毁时丢弃，未解析警告每个事件期只出现一次并由一次已解析的决定重新武装——以及失败关闭遵循宿主组合能力，因此未组合 preset registry 的 Host 不会被过度限制）、对补丁的深度解析（同时证明该预设恰好挂载随附的 `standard` 行与配置），以及通过桩模块加载器真实加载 `client.js` 并深度比较 host 与 client 的 catalog。该套件不需要实时 Host；它从 harness 检出读取 `js-yaml` 与 `standard.patch.yml`，当检出不可达时会跳过那一项聚合深度解析检查。
+在 `js-yaml` 可达的检出上，检查覆盖：纯辅助函数、`Config` schema 形状、catalog 及其默认值（读取工具关闭，`exit_plan_mode` 与 `present` 开启，按 catalog 顺序）、实时全集合并（`buildLiveCatalog()`：保持目录顺序、额外行按名排序且默认关闭、根读取抛错时优雅降级）、实时镜像的执行规则（显式打开的目录外工具能在 `constrain()` 后存活，未打开的保持隐藏）、RPC 通道（仅限 owner、外部 principal 被拒、未挂载 connection 时可选），以及感知配置的约定文本（冻结的无参字节与哈希、无 plan 模式不变量、逐字节断言的合并侦察条目、解析后工具列表句及其 1/2/多/空渲染、空拒绝列表、仅拒绝 `subagent`、按门控的 shell/写入/读取论断，以及插件在委派选择加入的覆盖形态下实际注册的文本）、插件在“继承工具面”模型下的行为（预设行加上基础插件包的全局 Team 行，包括一个未挂载 `exit_plan_mode` 的作用域）、开关→保留/拒绝映射（含全关与未知名字的情形）、预设分类契约（创建头从不决定当前预设、会话投影才决定、在 apply 之后才激活的 registry 会重新协调并释放真正的非 Lead、选择负载与 `session/event` 都会重新协调、Agent 发布之前观察到的选择会在创建时生效且其记录有界——一次消费、超过 64 条时按最旧优先淘汰、Agent 销毁时丢弃，未解析警告每个事件期只出现一次并由一次已解析的决定重新武装——以及失败关闭遵循宿主组合能力，因此未组合 preset registry 的 Host 不会被过度限制）、对补丁的深度解析（证明该预设按相同顺序与配置挂载随附的 `standard` 行，且只有一处文档化的差异——刻意改写的 plan-mode `section` 文本，逐段落钉死，因此意外改动仍会失败），以及通过桩模块加载器真实加载 `client.js`，深度比较 host 与 client 的 catalog、逐字节镜像约定预览构建器，并演练实时全集拉取（合并、畸形负载回退、被拒/缺席的 connection）。该套件不需要实时 Host；它从 harness 检出读取 `js-yaml` 与 `standard.patch.yml`，当检出不可达时会跳过那一项聚合深度解析检查。
 
 ## 为何如此设计
 

@@ -142,7 +142,14 @@ preset.
 ## The Lead's surface
 
 Kept from the preset (the catalog `whitelist` default): `ask_user_question`,
-`todo_write`, `exit_plan_mode`, `present`. The Lead cannot read, search, or view
+the five Timeline tools (`timeline_tree`, `timeline_tasks`, `timeline_pull`,
+`timeline_read`, `timeline_reply`) when the Timeline bundle is enabled, or the
+`todo_write` fallback when it is not, `exit_plan_mode`, `present`. The five
+Timeline tools and `todo_write` are a mutually exclusive planning pair: while
+any Timeline tool is visible it is the planning tool and `todo_write` steps
+aside; with no Timeline tool visible (the Timeline bundle not enabled)
+`todo_write` is restored so the Lead never loses a planning tool. The Lead
+cannot read, search, or view
 images: what it needs to know arrives in a teammate's report. `exit_plan_mode`
 stays an enabled tool — making a plan is allowed — but the contract never mentions
 plan mode or planning: it only names the tool inside the resolved tool list. Plan
@@ -211,22 +218,24 @@ visibility. (`subagent_fork` and `list_subagent_models` stay hidden: they are
 not in the text: making a plan stays allowed through `exit_plan_mode`, which the
 contract never advertises.)
 
-## Per-tool toggles (the settings page)
+## Per-tool toggles (the detail page)
 
 `LEAD_TOOL_CATALOG` in `index.js` is the single source of truth for the tool
-universe: 50 entries of `{ name, klass, def }`, fixed order, `klass` ∈
+universe: 55 entries of `{ name, klass, def }`, fixed order, `klass` ∈
 `whitelist` | `guard` | `none`. The client half (`client.js`) mirrors the array
 verbatim and `verify.mjs` deep-compares the two.
 
 | Class | Count | Toggle effect |
 | --- | --- | --- |
-| `whitelist` | 35 | ON ⇒ the name joins the Lead's allow list; OFF ⇒ omitted (the allow list hides it). |
+| `whitelist` | 40 | ON ⇒ the name joins the Lead's allow list; OFF ⇒ omitted (the allow list hides it). |
 | `guard` | 9 | Always named in the allow list ⇒ stays listed; OFF ⇒ denied by the guard; ON ⇒ no denial. |
 | `none` | 6 | No effect. Rendered inoperative: `/goal`, `/plan`, `/compact` (commands, not tools), `plugin_manager`, `plugin_market` (disabled rows), `structured_output` (child-only). |
 
-Defaults — ON is what the Lead can use today (4 + 8):
+Defaults — ON is what the Lead can use today (9 + 8):
 
-- ON: `ask_user_question`, `todo_write`, `exit_plan_mode`, `present` (whitelist)
+- ON: `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`,
+  `timeline_read`, `timeline_reply`, `todo_write`, `exit_plan_mode`, `present`
+  (whitelist)
   and `subagent`, `send_message`, `list_agents`, `interrupt_agent`,
   `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`
   (guard).
@@ -239,6 +248,44 @@ always named in the allow list and denied iff `tools[name] ?? def` is OFF. The
 page writes one dictionary key per toggle
 (`{ op: 'set', path: ['tools', name], value }`); an absent key means "use the
 catalog default", so new catalog entries inherit theirs.
+
+The live tool universe. The static catalog cannot know about a tool some **other
+bundle** mounts after this plugin was written (the Timeline bundle's five tools
+were such a case, hand-added to the catalog). So the page also asks the running
+Host for its **live** mount set: `index.js` registers the logical RPC channel
+`/lead-agent-only-leads` with the one endpoint `catalog` (the plugin's own
+`connection`, optional — a headless composition simply has no page to serve),
+served by `buildLiveCatalog({ readAll })` as
+`{ revision: string, live: boolean, tools: Array<{ name, description, klass, def, live }> }`.
+Rows are plain metadata — the registry's `execute`/`output` fields never cross
+the wire — and a read failure (the registry's unavailable error) degrades to the
+full known catalog with `live: false` instead of failing; `revision` counts the
+live names so a changed mount set is cache-bustable. The endpoint is **owner-only**
+(the Timeline storage precedent): a foreign principal or any other endpoint gets
+`{ ok: false, error: { code: 'lead-agent-only-leads/forbidden' } }`.
+
+The client page fetches the payload once per mount (3 s timeout) and **merges**
+it into the static baseline: known names keep their catalog class/default and
+gain the served description, catalog-external names append after the baseline,
+sorted, as `whitelist` rows with `def: false` — a mirror must never grant a tool
+implicitly — and render with an "extra row, OFF by default" note. A malformed
+payload, a refused or timed-out call, or a missing connection falls back to the
+static baseline with a one-line notice; the enforcement below is independent of
+the page, so a failed read changes nothing the Lead experiences.
+
+Enforcement follows the same rule: a **catalog-external** tool the scope really
+mounts, with an explicit `tools[name] = true` toggle, is kept (it trails the
+catalog-ordered keep list, sorted) instead of being dropped as unknown. An
+untoggled extra stays hidden — OFF by default — and a legacy `leadTools` still
+wins wholesale, so the implicit rule never fires on top of an explicit list.
+
+Two honest limits. First, the merge runs only when the page mounts and only the
+RPC answers: tools mounted later than that are invisible until a re-mount or a
+Host restart, and a Lead constrained before a toggle edit keeps its old surface
+(the usual volatile-config timing). Second, `constrain()` reads the scope once at
+Agent creation, so a tool a bundle mounts **after** a given Lead was created is
+not in that Lead's scope to begin with; the toggle only reaches Leads constrained
+afterwards.
 
 Precedence. An explicitly configured legacy `leadTools`/`denyTools` array wins
 **wholesale** for its own list, and the catalog is not consulted for that list —
@@ -291,8 +338,9 @@ a zero result means:
   about a scope the plugin did not choose, so the preset surface is left intact
   and a warning is logged.
 
-The page is `settings.section` id `lead-agent-only-leads-tools`, registered by the client
-half; the Host suppresses the auto-generated generic config page for this row
+The page is the bundle's keyed `plugins.bundle.config` cell, with
+`key: 'dsh-lead-agent-only-leads'`, registered by the client half on this plugin's own detail page; the Host suppresses the
+auto-generated generic config page for this row
 (`settings.configure({ auto: false })`, `index.js`).
 
 Schema resolution. `Config` needs the real `@deepseek-ai/schemastery`, not a bare
@@ -345,9 +393,9 @@ page is absent because no namespace is served.
    closes with each follow the policy `constrain()` resolved, and an unreadable
    scope keeps the conservative catalog wording. The text never mentions plan mode
    (only the `exit_plan_mode` tool name may appear, inside that list). The
-   no-argument `leadContract()` text is the frozen catalog-default text (1621 UTF-8
+   no-argument `leadContract()` text is the frozen catalog-default text (1694 UTF-8
    bytes, sha256
-   `70981d4fa57a6f4481a66ff11bba315d70068f0735dee5021936e4e0b3fdaf1e`), and
+   `e75080734094e961e90f7b27861790679283346266b8bfacac0ee1be089f53bb`), and
    `verify.mjs` asserts those exact values.
 6. The plugin fails safe. A configured name the registry rejects is dropped and
    the remaining allow list still applies. Everything that resolves to "keep
@@ -365,6 +413,14 @@ page is absent because no namespace is served.
    this preset"; a resolved non-Lead preset, a resolved non-Lead role, or a
    composition that can never provide the preset registry releases it (see *How
    the plugin finds its Leads*).
+8. The tool universe the page shows is the running Host's, not just this file's:
+   `buildLiveCatalog()` serves it over the plugin's own RPC channel, owner-only,
+   degrading to the known catalog on a failed read. Catalog-external tools the
+   scope mounts are implicit `whitelist` rows that are **OFF by default and
+   never granted implicitly**; only an explicit `tools[name] = true` keeps one,
+   and only for Leads constrained afterwards. The page's fallback (malformed
+   payload, refused call, timeout, no connection) is the static baseline, and no
+   failure path changes enforcement.
 
 ## Non-goals
 
@@ -374,6 +430,6 @@ page is absent because no namespace is served.
   entry that is already refused.
 - It does not stop teammates from waiting on each other. That is their job.
 - It does not make the Lead permanently blind. `read`, `read_image`, `glob`, and
-  `grep` stay in the catalog and on the settings page, so a profile can turn them
+  `grep` stay in the catalog and on the detail page, so a profile can turn them
   back on for the Lead; by default they are OFF, and a teammate does the reading
   and searching.

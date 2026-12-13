@@ -44,6 +44,7 @@ process.env.DSH_HARNESS_CHECKOUT ??= HARNESS
 
 const {
   apply,
+  buildLiveCatalog,
   Config,
   catalogDefaults,
   isTeamLead,
@@ -51,12 +52,15 @@ const {
   leadContract,
   nameList,
   rejectedNames,
+  resolvePlanningTools,
   resolveToolPolicy,
   restrictPruning,
   schemaLibrary,
   selectLeadTools,
   toolToggleMap,
   volatileValue,
+  LIVE_CATALOG_CHANNEL,
+  LIVE_CATALOG_ENDPOINT,
 } = await import('./index.js')
 
 /**
@@ -68,6 +72,12 @@ const {
  * exactly like a preset tool. The plan-mode row registers only
  * `exit_plan_mode`: plan mode itself is session state the user enters (the
  * `/plan` command or the composer), not a tool.
+ *
+ * The five Timeline tools are registered by the OPTIONAL Timeline bundle
+ * (`@deepseek-ai/dsh-timeline`), so they are deliberately NOT part of the
+ * inherited surface: a profile without that bundle never mounts them, and the
+ * plugin falls back to `todo_write` there. Tests that need them model them as
+ * an extra scope row (see `TIMELINE_TOOLS` below).
  */
 const INHERITED_SURFACE = [
   'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'glob', 'grep',
@@ -79,11 +89,37 @@ const INHERITED_SURFACE = [
 ]
 
 /**
- * Catalog-default keep list: every `whitelist` row whose `def` is true, in
- * catalog order. A Lead talks to the user, tracks the work, and can submit a
- * plan; it cannot read, search, write, or run anything.
+ * The optional planning tools, in catalog order. `timeline_tree` +
+ * `timeline_tasks` are the core; `timeline_pull` joins the default allow list;
+ * `timeline_read`/`timeline_reply` are included because the Timeline contract
+ * (guidance.ts) tells the plan owner to read discussion context and save replies
+ * itself. `todo_write` is the fallback kept when NONE of these is visible.
  */
-const KEPT_BY_DEFAULT = ['ask_user_question', 'todo_write', 'exit_plan_mode', 'present']
+const TIMELINE_TOOLS = [
+  'timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply',
+]
+
+/**
+ * Catalog-default keep list: every `whitelist` row whose `def` is true, in
+ * catalog order. This is what `resolveToolPolicy({})` and `catalogDefaults()`
+ * must return — including the whole planning pair (the five Timeline tools AND
+ * `todo_write`): the pair is resolved per scope in `constrain()`
+ * (`resolvePlanningTools`), so the catalog default keeps both and the
+ * restriction keeps exactly one set. A Lead talks to the user, plans on
+ * Timeline (or falls back to Todo), and can submit a plan; it cannot read,
+ * search, write, or run anything.
+ */
+const KEPT_BY_DEFAULT = [
+  'ask_user_question',
+  'timeline_tree',
+  'timeline_tasks',
+  'timeline_pull',
+  'timeline_read',
+  'timeline_reply',
+  'todo_write',
+  'exit_plan_mode',
+  'present',
+]
 
 /**
  * Every class-`guard` name, in catalog order: the delegation tool and the Team
@@ -92,8 +128,22 @@ const KEPT_BY_DEFAULT = ['ask_user_question', 'todo_write', 'exit_plan_mode', 'p
  */
 const GUARD_NAMES = LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'guard').map(entry => entry.name)
 
-/** The allow list a fresh Lead gets: the catalog keep list, then every guard name. */
-const DEFAULT_ALLOW = [...KEPT_BY_DEFAULT, ...GUARD_NAMES]
+/** The allow list a fresh Lead gets WITH the Timeline bundle mounted: the
+ * catalog keep list (minus the `todo_write` fallback, which the planning-pair
+ * resolution drops while any Timeline tool is visible), then every guard name. */
+const DEFAULT_ALLOW = [...KEPT_BY_DEFAULT.filter(name => name !== 'todo_write'), ...GUARD_NAMES]
+
+/**
+ * The default allow list a Lead gets on a scope WITHOUT the Timeline bundle:
+ * the catalog keep list minus the five absent Timeline tools — `todo_write`
+ * restored by `resolvePlanningTools` — then every guard name. The absent
+ * Timeline tools are NOT warned about: their absence is the trigger for the
+ * fallback, not a misconfiguration.
+ */
+const DEFAULT_ALLOW_NO_TIMELINE = [
+  ...KEPT_BY_DEFAULT.filter(name => !TIMELINE_TOOLS.includes(name)),
+  ...GUARD_NAMES,
+]
 
 /** The catalog's guard-off defaults, i.e. the deny list a fresh Lead gets. */
 const DENIED_BY_DEFAULT = ['wait_agent']
@@ -110,20 +160,25 @@ let sequence = 0
  * @param {object} [options] - preset id, Team role, extra session header.
  * @returns {object} the agent plus readers for what was registered on it.
  */
-function makeAgent({ preset = 'lead-agent-only-leads', role = 'lead', header = {} } = {}) {
+function makeAgent({ preset = 'lead-agent-only-leads', role = 'lead', header = {}, surface = INHERITED_SURFACE } = {}) {
   let allow
   const guards = []
   const sections = new Map()
+  // The restrictable universe grows with the surface: a test that models a
+  // late-mounted bundle's tools (or a catalog-external name) passes them here
+  // so `restrict()` accepts them, exactly as the real registry would accept
+  // every row the composition mounts.
+  const restrictable = new Set(surface)
   const agent = { id: `session-${sequence += 1}`, __role: role, session: { header: { agentPreset: preset, ...header } } }
   // The Agent's view: everything it inherits, filtered by any restriction. The
   // current Host registers the Team tools globally, so the model keeps no
   // Agent-layer exemption; `constrain()` names them in the allow list instead.
-  const visible = () => (allow ?? INHERITED_SURFACE)
+  // `surface` models the optional Timeline bundle's tools as extra global rows.
+  const visible = () => (allow ?? surface)
   const tools = {
     getAll: () => visible().map(name => ({ name })),
     restrict: filter => {
       const names = filter.allow ?? []
-      const restrictable = new Set(INHERITED_SURFACE)
       const rejected = names.filter(name => !restrictable.has(name))
       if (rejected.length > 0) {
         const quoted = rejected.map(name => `"${name}"`).join(', ')
@@ -163,7 +218,7 @@ function makeAgent({ preset = 'lead-agent-only-leads', role = 'lead', header = {
  *   Loader entry tree doubles as the composition-readability capability probe).
  * @returns {object} the context, an event emitter, and a teardown helper.
  */
-function makeHost({ agents = [], presets, teams, settings, loader } = {}) {
+function makeHost({ agents = [], presets, teams, settings, loader, tools } = {}) {
   const listeners = new Map()
   const effects = []
   const warnings = []
@@ -172,6 +227,11 @@ function makeHost({ agents = [], presets, teams, settings, loader } = {}) {
   /** Optional services, mutable so a test can simulate a late activation. */
   const services = new Map()
   if (presets !== undefined) services.set('agentPresets', presets)
+  // The plugin needs `tools` mounted to read the scope's universe (the live
+  // catalog RPC reads it too); model it as the first agent's registry unless
+  // a dedicated tools face overrides it.
+  if (agents.length > 0) services.set('tools', agents[0].ctx.tools)
+  if (tools !== undefined) services.set('tools', tools)
   if (teams !== undefined) services.set('agentTeams', teams)
   if (settings !== undefined) services.set('settings', settings)
   if (loader !== undefined) services.set('loader', loader)
@@ -251,7 +311,7 @@ function check(label, body) {
     body()
     results.push({ label, ok: true })
   } catch (error) {
-    results.push({ label, ok: false, error: error instanceof Error ? error.message : String(error) })
+    results.push({ label, ok: false, error: `${error instanceof Error ? error.stack ?? error.message : String(error)}` })
   }
 }
 
@@ -262,9 +322,17 @@ const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
 
 // --- manifest ---------------------------------------------------------------
 
-check('the manifest pins the 0.3.0-rc.1 version and engines', () => {
-  assert.equal(manifest.version, '0.3.0-rc.1', `version drifted to ${String(manifest.version)}`)
+check('the manifest pins the 0.3.0-rc.2 version and engines', () => {
+  assert.equal(manifest.version, '0.3.0-rc.2', `version drifted to ${String(manifest.version)}`)
   assert.equal(manifest.engines?.dsh, '^0.3.0-rc.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+})
+
+check('both locale files declare a detail document that exists', () => {
+  for (const file of ['locale/en.json', 'locale/zh.json']) {
+    const detail = JSON.parse(readFileSync(join(HERE, file), 'utf8')).meta?.detail
+    assert.equal(typeof detail, 'string', `${file} has no meta.detail`)
+    assert.ok(existsSync(join(HERE, detail)), `${file} names ${detail}, which does not exist`)
+  }
 })
 
 // --- pure helpers -----------------------------------------------------------
@@ -327,7 +395,19 @@ check('leadContract states the non-blocking contract and supersedes the wait rul
  * `leadContract({})`, and `leadContract({ deny: catalog.deny })` must all return
  * it byte for byte.
  */
-const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot run shell commands, you cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Your own tools are `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
+const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot run shell commands, you cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
+
+/**
+ * The frozen text for a scope WITHOUT the Timeline bundle: the frozen
+ * catalog-default text with the resolved planning list narrowed to
+ * `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present` —
+ * what `leadContract()` (the host's no-arg default) registers for such a
+ * scope, derived by removing the five Timeline rows from the keep list.
+ */
+const FROZEN_CONTRACT_TEXT_NO_TIMELINE = (() => {
+  const keep = catalogDefaults().keep.filter(name => !TIMELINE_TOOLS.includes(name))
+  return leadContract({ deny: catalogDefaults().deny, tools: keep })
+})()
 
 /** The user's exact reconnaissance wording, embedded so it is asserted byte for byte. */
 const RECON_BULLET = '- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.'
@@ -350,8 +430,8 @@ function mentionsPlanning(text) {
 check('leadContract() with no arguments is the frozen catalog-default text', () => {
   const text = leadContract()
   assert.equal(text, FROZEN_CONTRACT_TEXT)
-  assert.equal(Buffer.byteLength(text, 'utf8'), 1621, 'the frozen text is 1621 UTF-8 bytes')
-  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), '70981d4fa57a6f4481a66ff11bba315d70068f0735dee5021936e4e0b3fdaf1e')
+  assert.equal(Buffer.byteLength(text, 'utf8'), 1694, 'the frozen text is 1694 UTF-8 bytes')
+  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), 'e75080734094e961e90f7b27861790679283346266b8bfacac0ee1be089f53bb')
   assert.equal(leadContract({}), FROZEN_CONTRACT_TEXT, 'an empty options object must also keep the frozen text')
   // The contract must not read as if it mentioned or encouraged planning, even
   // though `exit_plan_mode` stays an enabled catalog tool and is therefore named
@@ -364,7 +444,7 @@ check('leadContract() with no arguments is the frozen catalog-default text', () 
   assert.match(text, /you may create a reconnaissance task/, 'the reconnaissance flow lives inside the brief bullet')
   assert.equal(/\bwait|\bblock/i.test(RECON_BULLET), false, 'the reconnaissance bullet must not introduce blocking language')
   // The claim paragraph names the resolved tools and the generic Team-tools phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
 })
 
 check('leadContract({ deny: [] }) states no refusal clause at all', () => {
@@ -406,7 +486,12 @@ check('leadContract defaults follow the catalog; deny grammar and hidden flags a
 
 check('the catalog defaults keep the user-facing tools, the planner, and present, in catalog order', () => {
   const catalog = catalogDefaults()
-  assert.deepEqual(catalog.keep, ['ask_user_question', 'todo_write', 'exit_plan_mode', 'present'])
+  // Both planning sets default ON at catalog level; the per-scope resolution
+  // (`resolvePlanningTools`) keeps exactly one of them in the restriction.
+  assert.deepEqual(catalog.keep, [
+    'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
+    'timeline_read', 'timeline_reply', 'todo_write', 'exit_plan_mode', 'present',
+  ])
   assert.deepEqual(catalog.deny, ['wait_agent'], 'only the wait tool is denied by default')
   const onRows = LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'whitelist' && entry.def).map(entry => entry.name)
   assert.deepEqual(catalog.keep, onRows, 'the keep list must follow catalog order')
@@ -460,9 +545,13 @@ check('the reading claim follows its flag, and no contract text mentions plannin
 
 check('the claim paragraph names the actual resolved tool list', () => {
   const text = leadContract()
-  // Default: exactly the catalog ON list, in catalog order, plus the generic phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present`, plus the Team tools;/)
-  assert.deepEqual(catalogDefaults().keep, ['ask_user_question', 'todo_write', 'exit_plan_mode', 'present'])
+  // Default: exactly the catalog ON list (both planning sets, in catalog order),
+  // plus the generic phrase.
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `exit_plan_mode`, and `present`, plus the Team tools;/)
+  assert.deepEqual(catalogDefaults().keep, [
+    'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
+    'timeline_read', 'timeline_reply', 'todo_write', 'exit_plan_mode', 'present',
+  ])
   // 1/2/many joining, in the order given, and never enumerating the Team tools.
   assert.match(leadContract({ tools: ['todo_write'] }), /Your own tools are `todo_write`, plus the Team tools;/)
   assert.match(leadContract({ tools: ['read', 'todo_write'] }), /Your own tools are `read` and `todo_write`, plus the Team tools;/)
@@ -490,7 +579,9 @@ check('the claim paragraph names the actual resolved tool list', () => {
 })
 
 check('selectLeadTools drops exit_plan_mode when the scope does not mount it', () => {
-  const keep = catalogDefaults().keep
+  // The planning-pair keep list for a scope without the Timeline bundle: the
+  // catalog keep minus the five Timeline rows (selectLeadTools is pair-agnostic).
+  const keep = catalogDefaults().keep.filter(name => !TIMELINE_TOOLS.includes(name))
   assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'present']), ['ask_user_question', 'todo_write', 'present'])
   assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'exit_plan_mode', 'present']), keep)
   assert.deepEqual(selectLeadTools(keep, ['exit_plan_mode']), ['exit_plan_mode'])
@@ -499,7 +590,8 @@ check('selectLeadTools drops exit_plan_mode when the scope does not mount it', (
 })
 
 check('the registered contract follows the resolved policy (delegation opt-in shape)', () => {
-  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
+  // No Timeline bundle in this model: the fallback `todo_write` is the planner.
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: INHERITED_SURFACE })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   // The delegation tool is a guard row that defaults ON, so it stays visible and
   // allowed without a profile override; a profile `tools` override adds the
@@ -530,7 +622,7 @@ check('the registered contract follows the resolved policy (delegation opt-in sh
 
 check('a scope that does not mount exit_plan_mode names only the tools it really keeps', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
-  lead.agent.ctx.tools.getAll = () => INHERITED_SURFACE.filter(name => name !== 'exit_plan_mode').map(name => ({ name }))
+  lead.agent.ctx.tools.getAll = () => INHERITED_SURFACE.filter(name => name !== 'exit_plan_mode').map(name => ({ name }))  // no Timeline bundle
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
   assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
@@ -581,11 +673,26 @@ check('Config declares a volatile tools dict and default-free volatile legacy ke
 })
 
 check('LEAD_TOOL_CATALOG has the frozen shape, classes, defaults, and order', () => {
-  assert.equal(LEAD_TOOL_CATALOG.length, 50)
+  assert.equal(LEAD_TOOL_CATALOG.length, 55)
   const by = klass => LEAD_TOOL_CATALOG.filter(entry => entry.klass === klass)
-  assert.equal(by('whitelist').length, 35)
+  assert.equal(by('whitelist').length, 40)
   assert.equal(by('guard').length, 9)
   assert.equal(by('none').length, 6)
+  // The five Timeline planning tools: one whitelist block, right after
+  // `ask_user_question` and before `todo_write`, all defaulting ON.
+  const timelineRows = LEAD_TOOL_CATALOG.filter(entry => TIMELINE_TOOLS.includes(entry.name))
+  assert.deepEqual(timelineRows.map(entry => entry.name), TIMELINE_TOOLS, 'the five Timeline rows must be exactly the frozen set, in order')
+  for (const entry of timelineRows) {
+    assert.equal(entry.klass, 'whitelist', `${entry.name} is a whitelist row`)
+    assert.equal(entry.def, true, `${entry.name} must default ON`)
+  }
+  const catalogNames = LEAD_TOOL_CATALOG.map(entry => entry.name)
+  assert.equal(
+    catalogNames.indexOf('todo_write') - catalogNames.indexOf('timeline_reply'),
+    1,
+    'todo_write must directly follow timeline_reply',
+  )
+  assert.equal(catalogNames.indexOf('timeline_tree') - catalogNames.indexOf('ask_user_question'), 1, 'the Timeline block starts right after ask_user_question')
   // The delegation tool is a guard row: the current Host starts a teammate with
   // `subagent`, so hiding it would leave the Lead unable to hand work out, and a
   // guard row stays visible and is REFUSED when its toggle is off.
@@ -639,19 +746,234 @@ check('toolToggleMap reads through a live volatile wrapper on every call', () =>
   assert.deepEqual(toolToggleMap({ tools: { get: () => live } }), { read: true }, 'a later call must see the new value')
 })
 
+// --- the live tool universe: buildLiveCatalog() and its enforcement rule ----
+
+/** A fake root registry: one row per name, descriptions from a map. */
+function makeRootTools(descriptions) {
+  return {
+    getAll: () => [...descriptions].map(([name, description]) => ({
+      name,
+      description,
+      // The runtime fields must never be carried into the served payload.
+      execute: () => {},
+      output: {},
+    })),
+  }
+}
+
+check('buildLiveCatalog merges the registry into the static baseline, in catalog order', () => {
+  const root = makeRootTools([
+    ['bash', 'Runs shell commands.'],
+    ['read', 'Reads a file.'],
+    // A catalog-external, live-mounted tool: the late-mounting-bundle case.
+    ['timeline_tree', 'Starts and selects the Timeline task tree.'],
+    ['zz_extra', 'Mounted by a future bundle.'],
+    ['alpha_extra', 'Another future tool.'],
+  ])
+  const served = buildLiveCatalog({ readAll: () => root.getAll() })
+  assert.equal(served.live, true, 'a read that answered is live')
+  assert.equal(served.revision, '5', 'the revision counts the live names')
+  // Every catalog name appears exactly once, in catalog order, carrying the
+  // registry description when mounted.
+  const baseline = served.tools.slice(0, LEAD_TOOL_CATALOG.length)
+  assert.deepEqual(baseline.map(row => row.name), LEAD_TOOL_CATALOG.map(entry => entry.name), 'the baseline must be the catalog, in order')
+  const bashRow = baseline.find(row => row.name === 'bash')
+  assert.equal(bashRow.description, 'Runs shell commands.', 'a mounted row carries the served description')
+  assert.equal(bashRow.klass, 'whitelist')
+  assert.equal(bashRow.def, false, 'a catalog row keeps its catalog default, not a registry fact')
+  assert.equal(bashRow.live, true)
+  const absentRow = baseline.find(row => row.name === 'workflow')
+  assert.equal(absentRow.description, '', 'an unmounted catalog row carries no description')
+  assert.equal(absentRow.live, false)
+  // Every served row must be serializable metadata only.
+  for (const row of served.tools) {
+    assert.deepEqual(Object.keys(row).sort(), ['def', 'description', 'klass', 'live', 'name'], `row ${row.name} must be plain metadata`)
+  }
+  // Extra names follow the baseline, sorted, as whitelist rows OFF by default.
+  const extras = served.tools.slice(LEAD_TOOL_CATALOG.length)
+  assert.deepEqual(extras.map(row => row.name), ['zz_extra', 'alpha_extra'].sort(), 'extras trail the baseline, sorted')
+  for (const row of extras) {
+    assert.equal(row.klass, 'whitelist', `extra ${row.name} is a whitelist row`)
+    assert.equal(row.def, false, `extra ${row.name} is OFF by default: a mirror must never grant a tool implicitly`)
+  }
+})
+
+check('buildLiveCatalog degrades gracefully: a throwing or absent root still serves the catalog', () => {
+  // A root that raises (the registry's unavailable error) is not an error here.
+  const throwing = buildLiveCatalog({ readAll: () => { throw new Error('The selected tool registry is unavailable.') } })
+  assert.equal(throwing.live, false, 'a failed read is not live')
+  assert.equal(throwing.revision, '0')
+  assert.deepEqual(throwing.tools.slice(0, LEAD_TOOL_CATALOG.length).map(row => row.name),
+    LEAD_TOOL_CATALOG.map(entry => entry.name), 'the known catalog is still served')
+  assert.equal(throwing.tools.every(row => row.live === false), true, 'no row claims to be live')
+  // No readAll at all: the same graceful answer.
+  const absent = buildLiveCatalog()
+  assert.equal(absent.live, false)
+  assert.equal(absent.tools.length, LEAD_TOOL_CATALOG.length)
+  // Junk rows are skipped, never crash the merge.
+  const junky = buildLiveCatalog({ readAll: () => [null, 42, { name: '' }, { name: 'ok', description: 5 }, { name: 'ok', description: 'fine' }] })
+  assert.equal(junky.live, true)
+  assert.deepEqual(junky.tools.find(row => row.name === 'ok').description, 'fine')
+})
+
+check('resolveToolPolicy keeps a catalog-external mounted tool that was toggled ON', () => {
+  // The live-mirror rule: an unknown name mounted by the scope, explicitly
+  // toggled ON, joins the keep list (trailing, sorted) instead of being
+  // dropped as unknown.
+  const available = [...INHERITED_SURFACE, 'brand_new_tool']
+  const toggled = resolveToolPolicy({ tools: { brand_new_tool: true } }, available)
+  assert.ok(toggled.keep.includes('brand_new_tool'), 'an ON toggle for a mounted unknown tool must be kept')
+  assert.deepEqual(toggled.keep.slice(KEPT_BY_DEFAULT.length), ['brand_new_tool'], 'extras trail the catalog-ordered keep list')
+  // Untoggled: OFF by default, never implicitly kept.
+  const untouched = resolveToolPolicy({ tools: { brand_new_tool: false } }, available)
+  assert.equal(untouched.keep.includes('brand_new_tool'), false, 'an unknown tool is OFF unless toggled ON')
+  const omitted = resolveToolPolicy({}, available)
+  assert.equal(omitted.keep.includes('brand_new_tool'), false, 'an untoggled unknown tool is not kept implicitly')
+  // Not mounted: a toggle for a name the scope does not mount stays out.
+  const unmounted = resolveToolPolicy({ tools: { brand_new_tool: true } }, INHERITED_SURFACE)
+  assert.equal(unmounted.keep.includes('brand_new_tool'), false, 'an unmounted unknown tool is not kept')
+  // A legacy list wins wholesale: the implicit rule never fires on top of it.
+  const legacy = resolveToolPolicy({ leadTools: ['read'], tools: { brand_new_tool: true } }, available)
+  assert.deepEqual(legacy.keep, ['read'], 'legacy leadTools still wins wholesale')
+  // Known names are unaffected by the new parameter.
+  assert.deepEqual(resolveToolPolicy({}, available).keep, KEPT_BY_DEFAULT)
+})
+
+check('a toggled-ON catalog-external tool SURVIVES constrain() instead of being dropped', () => {
+  const surface = [...INHERITED_SURFACE, ...TIMELINE_TOOLS, 'brand_new_tool']
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface })
+  const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  // The Timeline tools are MOUNTED (their bundle is enabled) but every toggle
+  // is off, so they win the planning pair over the `todo_write` fallback.
+  apply(host, { tools: { ...ALL_WHITELIST_OFF, timeline_tree: true, brand_new_tool: true } })
+  const allow = lead.activeAllow()
+  assert.ok(allow.includes('brand_new_tool'), 'an ON toggle for a live-only tool must reach the restriction')
+  assert.ok(allow.includes('timeline_tree'), 'the explicitly ON Timeline tool is kept')
+  assert.equal(allow.includes('todo_write'), false, 'a mounted Timeline tool wins the planning pair')
+  assert.equal(allow.includes('bash'), false, 'still everything else off')
+  // The guard rows are always named.
+  for (const own of GUARD_NAMES) assert.ok(allow.includes(own), `${own} stays on the list`)
+  assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
+})
+
+check('an untoggled catalog-external tool is hidden by default (OFF-by-default mirror)', () => {
+  const surface = [...INHERITED_SURFACE, ...TIMELINE_TOOLS, 'brand_new_tool']
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface })
+  const { host } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  apply(host, {})
+  assert.equal(lead.activeAllow().includes('brand_new_tool'), false, 'an unknown mounted tool must be hidden until toggled ON')
+})
+
 // --- behaviour on a Lead ----------------------------------------------------
+
+// The Timeline bundle mounted: the five planning tools are ordinary global rows
+// the restriction can reach, exactly like the preset's own tools.
+const TIMELINE_SURFACE = [...INHERITED_SURFACE, ...TIMELINE_TOOLS]
+
+check('planning pair resolves: Timeline tools visible, todo_write fallback steps aside', () => {
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: TIMELINE_SURFACE })
+  const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  apply(host, {})
+
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the Timeline tools replace the todo_write fallback')
+  const names = lead.names()
+  for (const tool of TIMELINE_TOOLS) {
+    assert.equal(names.includes(tool), true, `${tool} must stay visible when the Timeline bundle is mounted`)
+  }
+  assert.equal(names.includes('todo_write'), false, 'todo_write must be dropped while any Timeline tool is visible')
+  const text = lead.sections.get('lead-agent-only-leads:contract').text
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `exit_plan_mode`, and `present`, plus the Team tools;/,
+    'the contract names the resolved Timeline planning set, never the dropped fallback')
+  assert.equal(text.includes('`todo_write`'), false, 'the dropped fallback must not be offered')
+  assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
+})
+
+check('planning pair resolves: no Timeline tool visible, todo_write is restored as the fallback', () => {
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
+  const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  apply(host, {})
+
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the fallback keep list keeps todo_write and none of the absent Timeline tools')
+  const names = lead.names()
+  assert.equal(names.includes('todo_write'), true, 'todo_write must survive when the Timeline bundle is not enabled')
+  for (const tool of TIMELINE_TOOLS) {
+    assert.equal(names.includes(tool), false, `${tool} is not mounted and must not appear`)
+  }
+  const text = lead.sections.get('lead-agent-only-leads:contract').text
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present`, plus the Team tools;/,
+    'the contract names the fallback planner, not the absent Timeline tools')
+  assert.equal(text.includes('timeline_tree'), false, 'absent Timeline tools must not be offered')
+  assert.equal(warnings.length, 0, `the absent Timeline tools are the fallback trigger, not a misconfiguration: no warning expected, got: ${warnings.join(' | ')}`)
+})
+
+check('an explicit planning toggle wins over the pair resolution', () => {
+  // todo_write explicitly ON: it stays alongside the Timeline tools.
+  const on = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: TIMELINE_SURFACE })
+  const { host: hostOn } = makeHost({ agents: [on.agent], presets: presetRegistry, teams: roster })
+  apply(hostOn, { tools: { todo_write: true } })
+  assert.equal(on.names().includes('todo_write'), true, 'an explicit todo_write toggle ON must keep the fallback')
+  assert.equal(on.names().includes('timeline_tree'), true, 'the Timeline tools stay too')
+
+  // A Timeline tool explicitly OFF: it steps aside even though Timeline is mounted.
+  const off = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: TIMELINE_SURFACE })
+  const { host: hostOff } = makeHost({ agents: [off.agent], presets: presetRegistry, teams: roster })
+  apply(hostOff, { tools: { timeline_tree: false, timeline_tasks: false, timeline_pull: false, timeline_read: false, timeline_reply: false } })
+  for (const tool of TIMELINE_TOOLS) {
+    assert.equal(off.names().includes(tool), false, `${tool} toggled OFF must stay out`)
+  }
+  assert.equal(off.names().includes('todo_write'), false, 'todo_write stays dropped: Timeline is still mounted, the user turned the tools off deliberately')
+
+  // todo_write explicitly OFF with Timeline mounted: stays out.
+  const dropped = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: TIMELINE_SURFACE })
+  const { host: hostDropped } = makeHost({ agents: [dropped.agent], presets: presetRegistry, teams: roster })
+  apply(hostDropped, { tools: { todo_write: false } })
+  assert.equal(dropped.names().includes('todo_write'), false)
+  assert.equal(dropped.names().includes('timeline_tasks'), true, 'the Timeline tools are unaffected')
+
+  // todo_write explicitly OFF without Timeline: the user meant no planning tool.
+  const none = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
+  const { host: hostNone } = makeHost({ agents: [none.agent], presets: presetRegistry, teams: roster })
+  apply(hostNone, { tools: { todo_write: false } })
+  assert.equal(none.names().includes('todo_write'), false, 'an explicit OFF must not be resurrected by the fallback')
+})
+
+check('resolvePlanningTools is a pure, explicit rule', () => {
+  const base = ['ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply', 'todo_write', 'exit_plan_mode', 'present']
+  // Timeline visible: drop the fallback.
+  assert.deepEqual(
+    resolvePlanningTools(base, TIMELINE_SURFACE),
+    base.filter(name => name !== 'todo_write'),
+  )
+  // An explicit ON keeps it.
+  assert.deepEqual(
+    resolvePlanningTools(base, TIMELINE_SURFACE, { todo_write: true }),
+    base,
+  )
+  // No Timeline visible: restore the fallback.
+  assert.deepEqual(
+    resolvePlanningTools(base.filter(name => !TIMELINE_TOOLS.includes(name)), INHERITED_SURFACE),
+    base.filter(name => !TIMELINE_TOOLS.includes(name)),
+  )
+  // An explicit OFF is honoured.
+  assert.deepEqual(
+    resolvePlanningTools(base.filter(name => !TIMELINE_TOOLS.includes(name) && name !== 'todo_write'), INHERITED_SURFACE, { todo_write: false }),
+    base.filter(name => !TIMELINE_TOOLS.includes(name) && name !== 'todo_write'),
+  )
+  // Never invents a name that was not requested (the input is a subset rule).
+  assert.deepEqual(resolvePlanningTools(['bash'], INHERITED_SURFACE), ['bash', 'todo_write'])
+})
 
 check('Lead of this preset: preset tools hidden, Team tools kept, wait_agent refused', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
 
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the restriction is the configured keep list')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the restriction is the configured keep list')
   const names = lead.names()
   for (const hidden of ['bash', 'pwsh', 'write', 'edit', 'read', 'read_image', 'glob', 'grep', 'subagent_fork', 'list_subagent_models', 'workflow']) {
     assert.equal(names.includes(hidden), false, `${hidden} must be hidden from the Lead`)
   }
-  for (const kept of DEFAULT_ALLOW) {
+  for (const kept of DEFAULT_ALLOW_NO_TIMELINE) {
     assert.equal(names.includes(kept), true, `${kept} must stay visible`)
   }
   assert.equal(names.includes('subagent'), true, 'the delegation tool must stay visible: it starts the teammate')
@@ -663,7 +985,9 @@ check('Lead of this preset: preset tools hidden, Team tools kept, wait_agent ref
 
   const section = lead.sections.get('lead-agent-only-leads:contract')
   assert.notEqual(section, undefined, 'the Lead gets its own contract section')
-  assert.equal(section.text, FROZEN_CONTRACT_TEXT, 'the catalog default must register the frozen contract text')
+  // No Timeline bundle in this surface: the registered contract is the fallback
+  // text that names `todo_write` instead of the Timeline tools.
+  assert.equal(section.text, FROZEN_CONTRACT_TEXT_NO_TIMELINE, 'the catalog default must register the frozen contract text')
   assert.equal(section.order > 600 && section.order < 800, true, 'it is ordered after TEAM_POLICY (600)')
   assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
 
@@ -706,7 +1030,7 @@ check('A live re-preset applies and lifts the contract', () => {
 
   agent.agent.ctx.__preset = 'lead-agent-only-leads'
   host.emit('agent-preset/selected', agent.agent.id)
-  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW)
+  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE)
 
   agent.agent.ctx.__preset = 'standard'
   host.emit('agent-preset/selected', agent.agent.id)
@@ -720,7 +1044,7 @@ check('Without a Team service, only a root Session is a Lead', () => {
   const child = makeAgent({ preset: 'lead-agent-only-leads', header: { parentSession: 'session-0' } })
   const { host } = makeHost({ agents: [root.agent, child.agent], presets: presetRegistry })
   apply(host, {})
-  assert.deepEqual(root.activeAllow(), DEFAULT_ALLOW)
+  assert.deepEqual(root.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE)
   assert.equal(child.activeAllow(), undefined)
 })
 
@@ -867,7 +1191,7 @@ check('constraining a Lead turns Team mode on for its root Session, once', () =>
   const plain = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   const bare = makeHost({ agents: [plain.agent], presets: presetRegistry, teams: roster })
   apply(bare.host, {})
-  assert.deepEqual(plain.activeAllow(), DEFAULT_ALLOW, 'the Lead is still constrained without the mode controls')
+  assert.deepEqual(plain.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the Lead is still constrained without the mode controls')
   assert.equal(bare.warnings.length, 0, `no warnings expected, got: ${bare.warnings.join(' | ')}`)
 })
 
@@ -875,7 +1199,7 @@ check('a class-none toggle has no effect on either list', () => {
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   const { host } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, { tools: { '/plan': true, plugin_manager: true, structured_output: true } })
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW)
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE)
   assert.match(lead.deny('wait_agent'), /disabled for a non-blocking Lead/, 'guard defaults still apply')
 })
 
@@ -886,11 +1210,11 @@ check('a volatile toggle edit reaches a Lead created afterwards, without a remou
   const agents = [first.agent]
   const { host } = makeHost({ agents, presets: presetRegistry, teams: roster })
   apply(host, config)
-  assert.deepEqual(first.activeAllow(), DEFAULT_ALLOW, 'precondition: the first Lead got the defaults')
+  assert.deepEqual(first.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'precondition: the first Lead got the defaults')
   // A settings-page write commits into the running config in place; `apply` is
   // not re-run, so the running Lead must keep its surface.
   live = { bash: true }
-  assert.deepEqual(first.activeAllow(), DEFAULT_ALLOW, 'a running Lead must not be re-reconciled')
+  assert.deepEqual(first.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'a running Lead must not be re-reconciled')
   const second = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
   agents.push(second.agent)
   host.emit('agent/created', { agent: second.agent })
@@ -913,6 +1237,94 @@ check('apply suppresses the automatic settings page only when a settings service
   apply(without.host, {})
   assert.equal(without.presentations.length, 0)
   assert.equal(without.warnings.length, 0, `no warnings expected without a settings service; got: ${without.warnings.join(' | ')}`)
+})
+
+// --- the live-catalog RPC channel: handler behaviour on a fake ctx -----------
+
+/**
+ * Build a minimal `connection` face that records the registered handler, so a
+ * test can invoke the channel exactly as the transport would.
+ * @returns {{ connection: object, handlers: Map<string, Function> }} the face and its handlers.
+ */
+function makeConnectionFace() {
+  const handlers = new Map()
+  return {
+    handlers,
+    connection: {
+      rpc: {
+        handle: (channel, handler) => {
+          handlers.set(channel, handler)
+          return () => handlers.delete(channel)
+        },
+      },
+    },
+  }
+}
+
+const OWNER_PEER = { principal: { kind: 'owner' } }
+const FOREIGN_PEER = { principal: { kind: 'guest' } }
+
+const LIVE_RPC_LABEL = 'the settings page RPC channel serves the live catalog to the owner only'
+try {
+
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: [...INHERITED_SURFACE, ...TIMELINE_TOOLS] })
+  const face = makeConnectionFace()
+  const { host, warnings } = makeHost({
+    agents: [lead.agent],
+    presets: presetRegistry,
+    teams: roster,
+    // A dedicated tools face so the RPC read is independent of the agent scope.
+    tools: makeRootTools([['bash', 'Runs shell commands.'], ['brand_new_tool', 'Future bundle tool.']]),
+  })
+  host.provide('connection', face.connection)
+  apply(host, {})
+
+  const handler = face.handlers.get(LIVE_CATALOG_CHANNEL)
+  assert.equal(typeof handler, 'function', 'apply must register the catalog handler on the channel')
+
+  // Owner + catalog endpoint: the live universe.
+  const ok = await handler(LIVE_CATALOG_ENDPOINT, {}, undefined, OWNER_PEER)
+  assert.equal(ok.ok, true, 'the owner read must succeed')
+  assert.equal(ok.value.live, true)
+  const names = ok.value.tools.map(row => row.name)
+  assert.equal(names.length, LEAD_TOOL_CATALOG.length + 1, 'the catalog plus the one extra mounted tool')
+  assert.ok(names.includes('brand_new_tool'), 'the extra mounted tool is served')
+  assert.ok(names.includes('timeline_tree'), 'the Timeline tools are served too (their root rows exist in this scope)')
+  assert.equal(ok.value.tools.find(row => row.name === 'bash').description, 'Runs shell commands.')
+  // The runtime fields never cross the wire.
+  for (const row of ok.value.tools) {
+    assert.equal(row.execute, undefined, 'a served row must not carry execute')
+  }
+
+  // A foreign principal is refused.
+  const denied = await handler(LIVE_CATALOG_ENDPOINT, {}, undefined, FOREIGN_PEER)
+  assert.equal(denied.ok, false)
+  assert.equal(denied.error.code, 'lead-agent-only-leads/forbidden')
+  // A wrong endpoint is refused.
+  const wrong = await handler('other', {}, undefined, OWNER_PEER)
+  assert.equal(wrong.ok, false)
+
+  // A root that raises degrades to the known catalog with `live: false`.
+  host.retract('tools')
+  host.provide('tools', { getAll: () => { throw new Error('The selected tool registry is unavailable.') } })
+  const degraded = await handler(LIVE_CATALOG_ENDPOINT, {}, undefined, OWNER_PEER)
+  assert.equal(degraded.ok, true)
+  assert.equal(degraded.value.live, false)
+  assert.equal(degraded.value.tools.length, LEAD_TOOL_CATALOG.length)
+  assert.equal(warnings.length, 0, `a degraded read must not warn; got: ${warnings.join(' | ')}`)
+
+  host.unload()
+  results.push({ label: LIVE_RPC_LABEL, ok: true })
+} catch (error) {
+  results.push({ label: LIVE_RPC_LABEL, ok: false, error: error instanceof Error ? error.stack ?? error.message : String(error) })
+}
+
+check('the RPC channel is optional: a composition without connection boots silently', () => {
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
+  const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  apply(host, {})
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'enforcement is independent of the channel')
+  assert.equal(warnings.length, 0, `no warnings expected without a connection; got: ${warnings.join(' | ')}`)
 })
 
 // --- preset classification: projection authority and fail-closed -------------
@@ -950,12 +1362,12 @@ check('a preset registry that activates after apply re-reconciles the Lead', () 
   const { host, warnings } = makeHost({ agents: [lead.agent], teams: roster })
   apply(host, {})
   // No registry yet: an unresolvable preset must not read as "not ours".
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'an unresolvable preset must keep a possible Lead restricted')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'an unresolvable preset must keep a possible Lead restricted')
   assert.match(warnings.join(' | '), /not resolvable yet/, 'the unresolved path must warn instead of falling back silently')
   // The registry activates; its projection names this Lead.
   lead.agent.session.__projectedPreset = 'lead-agent-only-leads'
   host.provide('agentPresets', projectionRegistry)
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the resolved projection must keep the restriction')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the resolved projection must keep the restriction')
   assert.equal(lead.guards.length, 1, 're-reconciling must not duplicate the guard')
   assert.equal(lead.sections.size, 1, 're-reconciling must not duplicate the section')
 })
@@ -964,7 +1376,7 @@ check('a late-arriving registry releases a genuine non-Lead', () => {
   const other = makeAgent({ preset: 'standard', role: 'lead' })
   const { host } = makeHost({ agents: [other.agent], teams: roster })
   apply(host, {})
-  assert.deepEqual(other.activeAllow(), DEFAULT_ALLOW, 'precondition: fail-closed while the preset is unresolved')
+  assert.deepEqual(other.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'precondition: fail-closed while the preset is unresolved')
   other.agent.session.__projectedPreset = 'standard'
   host.provide('agentPresets', projectionRegistry)
   assert.equal(other.activeAllow(), undefined, 'a resolved non-Lead preset must be released')
@@ -979,7 +1391,7 @@ check('the projection decides the first turn, not the creation header', () => {
   lead.agent.session.__projectedPreset = 'lead-agent-only-leads'
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: projectionRegistry, teams: roster })
   apply(host, {})
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the projected Lead must be constrained on its first turn')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the projected Lead must be constrained on its first turn')
   assert.equal(lead.guards.length, 1)
   assert.equal(warnings.length, 0, `no warnings expected once the projection answers; got: ${warnings.join(' | ')}`)
 })
@@ -1002,13 +1414,13 @@ check('the agent-preset/selected payload classifies while the projection is unre
   const agent = makeAgent({ preset: 'standard', role: 'lead' })
   const { host } = makeHost({ agents: [agent.agent], teams: roster })
   apply(host, {})
-  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW, 'precondition: fail-closed without a projection')
+  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'precondition: fail-closed without a projection')
   // The registry re-emits `(sessionId, agentPreset)`; without a projection the
   // payload is the secondary signal.
   host.emit('agent-preset/selected', agent.agent.id, 'standard')
   assert.equal(agent.activeAllow(), undefined, 'a payload naming another preset must release')
   host.emit('agent-preset/selected', agent.agent.id, 'lead-agent-only-leads')
-  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW, 'a payload naming the Lead preset must constrain')
+  assert.deepEqual(agent.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'a payload naming the Lead preset must constrain')
 })
 
 check('session/event reconciles a selection recorded in the session log', () => {
@@ -1018,7 +1430,7 @@ check('session/event reconciles a selection recorded in the session log', () => 
   assert.equal(lead.activeAllow(), undefined, 'precondition: not constrained yet')
   lead.agent.session.__projectedPreset = 'lead-agent-only-leads'
   host.emit('session/event', { id: lead.agent.id }, { type: 'agent-preset/selected', data: { agentPreset: 'lead-agent-only-leads' } })
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the session event must reconcile the Agent')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the session event must reconcile the Agent')
 })
 
 check('a selection observed before the Agent is published applies at creation', () => {
@@ -1030,7 +1442,7 @@ check('a selection observed before the Agent is published applies at creation', 
   assert.equal(lead.activeAllow(), undefined, 'the Agent does not exist yet')
   agents.push(lead.agent)
   host.emit('agent/created', { agent: lead.agent })
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the early selection must be applied when the Agent appears')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the early selection must be applied when the Agent appears')
 })
 
 // --- per-Agent bookkeeping: bounded, pruned, and capability-aware -------------
@@ -1057,11 +1469,11 @@ check('unresolved warnings are one-shot per episode and re-armed by a resolved d
   // Resolving ends the episode; a fresh unresolved one warns again.
   lead.agent.session.__projectedPreset = 'lead-agent-only-leads'
   host.provide('agentPresets', projectionRegistry)
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW)
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE)
   host.retract('agentPresets')
   host.emit('agent/created', { agent: lead.agent })
   assert.equal(unresolvedWarnings(), 2, 'a resolved decision must re-arm the warning entry')
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'the fresh episode fails closed again')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the fresh episode fails closed again')
 })
 
 check('a disposed Agent leaves no bookkeeping behind', () => {
@@ -1090,7 +1502,7 @@ check('remembered pre-publication selections stay bounded and are consumed once'
   host.emit('agent-preset/selected', lead.agent.id, 'lead-agent-only-leads')
   agents.push(lead.agent)
   host.emit('agent/created', { agent: lead.agent })
-  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW, 'a remembered selection must still classify at publication')
+  assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'a remembered selection must still classify at publication')
 
   // Consumed, not merely read: the first publication resolves to the payload,
   // and a second reconcile has no hint left (so the unresolved state returns).
@@ -1100,7 +1512,7 @@ check('remembered pre-publication selections stay bounded and are consumed once'
   host.emit('agent/created', { agent: second.agent })
   assert.equal(second.activeAllow(), undefined, 'the remembered non-Lead selection releases at publication')
   host.emit('agent/created', { agent: second.agent })
-  assert.deepEqual(second.activeAllow(), DEFAULT_ALLOW, 'a second publication must not see a stale remembered selection')
+  assert.deepEqual(second.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'a second publication must not see a stale remembered selection')
 })
 
 // The Loader entry tree is the composition, so the harness can model the two
@@ -1133,7 +1545,7 @@ check('fail-closed follows composition capability, so a registry-less Host is no
   const webLead = makeAgent({ preset: 'standard', role: 'lead' })
   const web = makeHost({ agents: [webLead.agent], teams: roster, loader: WEB_LOADER })
   apply(web.host, {})
-  assert.deepEqual(webLead.activeAllow(), DEFAULT_ALLOW, 'a composed-but-pending registry must keep the first-turn guarantee')
+  assert.deepEqual(webLead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'a composed-but-pending registry must keep the first-turn guarantee')
   assert.equal(web.warnings.filter(message => /not resolvable yet/.test(message)).length, 1)
 
   // A disabled registry row never starts, so it is not a capability either.
@@ -1210,10 +1622,54 @@ if (yaml === undefined) {
     assert.equal(config.plugins.find(row => row.id === 'tool-bash').disabled.js, "process.platform === 'win32'", 'the platform guard survives as a JS expression')
   })
 
+  // The one deliberate difference from the shipped standard environment: this
+  // preset rewrites the plan-mode `section` text (cordis.patch.yml, the
+  // `planning` group) so the plan-mode prompt routes planning through the
+  // Timeline tools and keeps `todo_write` as the implementation-phase tracker.
+  // The parity check below allows exactly that one key, pinned to the intended
+  // wording here, so any other drift — or an accidental edit of the override
+  // itself — still fails.
+  const PLAN_MODE_OVERRIDE = 'The tool catalog stays the same across modes for request-cache stability. These plan-mode rules override any later tool description or guidance that suggests using mutation tools; those tools remain listed to keep the tool catalog unchanged. Planning this phase runs on the Timeline tools (timeline_tree, timeline_tasks, timeline_pull, timeline_read, timeline_reply) when they are mounted — todo_write is only the fallback for a session without them. Do not use todo_write to track this planning phase when the Timeline tools are available: it tracks implementation after an approved plan, while the plan itself belongs in exit_plan_mode.'
+
   check('This preset mounts the shipped standard rows, in the same order and config', () => {
     const ours = loadPatch(join(HERE, 'cordis.patch.yml'))[0].insert[1].config.plugins
     const standard = loadPatch(STANDARD_PRESET)[0].insert[0].config.plugins
-    assert.deepEqual(ours, standard, 'teammates inherit this preset, so it must stay the standard environment')
+    assert.equal(ours.length, standard.length, 'the preset must mount exactly the standard row count')
+    for (let index = 0; index < standard.length; index += 1) {
+      const oursRow = ours[index]
+      const standardRow = standard[index]
+      assert.equal(oursRow?.id, standardRow?.id, `row ${index} must keep the standard id and position`)
+      if (oursRow.id !== 'planning') {
+        assert.deepEqual(oursRow, standardRow, `row ${index} (${oursRow.id}) must be byte-identical to the standard row`)
+        continue
+      }
+      // The one allowed difference: the plan-mode section override.
+      assert.equal(oursRow.name, standardRow.name, 'the planning group name must match')
+      assert.deepEqual(oursRow.isolate, standardRow.isolate, 'the planning group isolate must match')
+      assert.deepEqual(oursRow.config.map(entry => entry.id), standardRow.config.map(entry => entry.id), 'the planning group members must match')
+      for (let member = 0; member < standardRow.config.length; member += 1) {
+        const oursMember = oursRow.config[member]
+        const standardMember = standardRow.config[member]
+        assert.equal(oursMember.id, standardMember.id, `planning member ${member} must keep the standard id`)
+        assert.equal(oursMember.name, standardMember.name, `planning member ${member} must keep the standard package`)
+        if (oursMember.id === 'plan-mode') {
+          const oursSection = oursMember.config.section
+          const standardSection = standardMember.config.section
+          // The override must be the shipped text with exactly the planning
+          // paragraph replaced, paragraph for paragraph — nothing else moves.
+          const oursParagraphs = oursSection.split('\n\n')
+          const standardParagraphs = standardSection.split('\n\n')
+          assert.equal(oursParagraphs.length, standardParagraphs.length, 'the override must keep the shipped paragraph structure')
+          const differing = oursParagraphs
+            .map((paragraph, paragraphIndex) => paragraph === standardParagraphs[paragraphIndex] ? -1 : paragraphIndex)
+            .filter(paragraphIndex => paragraphIndex !== -1)
+          assert.deepEqual(differing, [2], 'exactly the planning paragraph may differ from the shipped text')
+          assert.equal(oursParagraphs[2], PLAN_MODE_OVERRIDE, 'the plan-mode override must match the intended Timeline-planning wording exactly')
+        } else {
+          assert.deepEqual(oursMember, standardMember, `planning member ${member} (${oursMember.id}) must be byte-identical to the standard member`)
+        }
+      }
+    }
   })
 }
 
@@ -1229,6 +1685,8 @@ const CLIENT_PATH = join(HERE, 'client.js')
 const CATALOG_PARITY_LABEL = `Host and client LEAD_TOOL_CATALOG are deep-equal (${LEAD_TOOL_CATALOG.length} entries, same order)`
 /** Label for the client-side contract-preview parity result below. */
 const CONTRACT_PREVIEW_LABEL = 'the client contract preview mirrors the host builder (5 selection cases)'
+/** Label for the client-side live-universe fetch and fallback result below. */
+const CLIENT_LIVE_LABEL = 'the client page merges the live catalog and falls back to the static baseline on failure'
 if (!existsSync(CLIENT_PATH)) {
   results.push({ label: `${CATALOG_PARITY_LABEL} (skipped: client.js is absent)`, ok: true, skipped: true })
 } else {
@@ -1291,6 +1749,56 @@ if (!existsSync(CLIENT_PATH)) {
       results.push({ label: CONTRACT_PREVIEW_LABEL, ok: true })
     } catch (error) {
       results.push({ label: CONTRACT_PREVIEW_LABEL, ok: false, error: error instanceof Error ? error.message : String(error) })
+    }
+    // The live-universe fetch and its baseline fallback.
+    try {
+      assert.equal(typeof face.staticRows, 'function', 'the face must expose staticRows')
+      assert.equal(typeof face.mergeLiveRows, 'function', 'the face must expose mergeLiveRows')
+      assert.equal(typeof face.fetchLiveRows, 'function', 'the face must expose fetchLiveRows')
+      // The static fallback is exactly the catalog, with no live claims.
+      const baseline = face.staticRows()
+      assert.deepEqual(baseline.map(row => row.name), LEAD_TOOL_CATALOG.map(entry => entry.name))
+      assert.equal(baseline.every(row => row.live === false && row.description === ''), true)
+      // A served payload merges: baseline order kept, extras appended sorted.
+      const served = buildLiveCatalog({ readAll: () => [
+        { name: 'brand_new_tool', description: 'Future bundle tool.' },
+        { name: 'bash', description: 'Runs shell commands.' },
+      ] })
+      const merged = face.mergeLiveRows(served)
+      assert.equal(merged.ok, true)
+      assert.deepEqual(merged.rows.map(row => row.name), [...LEAD_TOOL_CATALOG.map(entry => entry.name), 'brand_new_tool'])
+      assert.equal(merged.rows.find(row => row.name === 'bash').description, 'Runs shell commands.')
+      const extraRow = merged.rows.find(row => row.name === 'brand_new_tool')
+      assert.equal(extraRow.klass, 'whitelist')
+      assert.equal(extraRow.def, false, 'an extra row is OFF by default on the client too')
+      // Malformed or absent payloads degrade to the static baseline.
+      for (const junk of [undefined, null, {}, { tools: 'nope' }, 42]) {
+        const degraded = face.mergeLiveRows(junk)
+        assert.equal(degraded.ok, false, 'a malformed payload must not count as served')
+        assert.deepEqual(degraded.rows, baseline, 'the fallback rows are the static baseline')
+      }
+      // A payload whose `tools` array holds only unusable rows is still a
+      // well-formed answer: it renders the full baseline, nothing extra.
+      const junky = face.mergeLiveRows({ tools: [null, 1, { name: 5 }] })
+      assert.equal(junky.ok, true, 'a well-formed but empty tools array is a valid (empty) live answer')
+      assert.deepEqual(junky.rows, baseline, 'an empty live answer still renders the full baseline')
+      // fetchLiveRows: no connection, a throwing call, a rejected call (the
+      // transport's abort lands here), a non-ok result, and a successful call
+      // each resolve to the documented shape — never a throw.
+      const absent = await face.fetchLiveRows({ get: () => undefined })
+      assert.deepEqual(absent, { ok: false }, 'no connection service resolves to the fallback')
+      const throwing = await face.fetchLiveRows({ get: () => ({ rpc: { call: () => { throw new Error('boom') } } }) })
+      assert.deepEqual(throwing, { ok: false }, 'a throwing call resolves to the fallback')
+      const aborted = await face.fetchLiveRows({ get: () => ({ rpc: { call: () => Promise.reject(new Error('aborted')) } }) })
+      assert.deepEqual(aborted, { ok: false }, 'an aborted call resolves to the fallback')
+      const refused = await face.fetchLiveRows({ get: () => ({ rpc: { call: async () => ({ ok: false, error: { code: 'x', message: 'y', details: {} } }) } }) })
+      assert.deepEqual(refused, { ok: false }, 'a refused call resolves to the fallback')
+      const good = await face.fetchLiveRows({ get: () => ({ rpc: { call: async () => ({ ok: true, value: served }) } }) })
+      assert.equal(good.ok, true, 'a served call resolves to the merged rows')
+      assert.deepEqual(good.rows, merged.rows)
+      results.push({ label: CLIENT_LIVE_LABEL, ok: true })
+    } catch (error) {
+      results.push({ label: CLIENT_LIVE_LABEL, ok: false, error: error instanceof Error ? error.message : String(error) })
     }
   } catch (error) {
     results.push({

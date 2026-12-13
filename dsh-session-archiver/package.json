@@ -34,7 +34,8 @@
     "README.md",
     "README.zh.md",
     "CONTRACT.md",
-    "LICENSE"
+    "LICENSE",
+    "docs"
   ],
   "scripts": {
     "verify": "node verify.mjs"
@@ -50,12 +51,10 @@
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-sidebar",
         "@deepseek-ai/dsh-client-ui-session",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-api-workspace-controller"
       ]
-    },
-    "icon": "./icon.svg"
+    }
   }
 }

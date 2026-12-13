@@ -32,7 +32,8 @@
     "README.md",
     "README.zh.md",
     "CONTRACT.md",
-    "LICENSE"
+    "LICENSE",
+    "docs"
   ],
   "scripts": {
     "verify": "node verify.mjs"
@@ -47,7 +48,6 @@
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-settings-general",
         "@deepseek-ai/dsh-api-remotes"
       ]
     }

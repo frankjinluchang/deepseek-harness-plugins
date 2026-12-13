@@ -1,7 +1,8 @@
 /**
- * Client half of dsh-backend-restart: a General-settings row that
- * asks the Host process to replace itself through the frozen /backend-restart
- * channel, waits for the successor to answer again, then reloads the page.
+ * Client half of dsh-backend-restart: a page on this plugin's own Plugins
+ * detail page that asks the Host process to replace itself through the frozen
+ * /backend-restart channel, waits for the successor to answer again, then reloads
+ * the page.
  * Plain browser bundle module; React is the only module-table request.
  */
 window.__ModuleLoader__.load({
@@ -14,6 +15,13 @@ window.__ModuleLoader__.load({
     /** Channel, endpoints, and dictionary namespace frozen by CONTRACT.md. */
     const CHANNEL = '/backend-restart';
     const NS = 'backend-restart';
+
+    /**
+     * The npm package name, which is also the loader entry id and this bundle's
+     * `plugins.bundle.config` cell key: the page dispatches the cell by package
+     * name and renders it only on this bundle's own page.
+     */
+    const MODULE_ID = 'dsh-backend-restart';
 
     /* Recovery budget: the old listener must disappear, then the successor
      * must answer. Both phases are bounded so the user never waits on a dead
@@ -75,22 +83,26 @@ window.__ModuleLoader__.load({
      * unmounting the plugin removes every rule it added. Host theme tokens
      * only, and class names are namespaced to avoid collisions. */
     const STYLE_TEXT = [
-      '.dsr-setting { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 60px; padding: 16px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }',
-      '.dsr-setting-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-right: 48px; }',
+      /* The page owns the title; this is the section's one settings row: host
+       * 60px geometry, top-aligned copy, and a hairline only between rows. */
+      '.dsr-setting { box-sizing: border-box; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; min-height: 60px; padding: 14px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }',
+      '.dsr-setting:last-child { border-bottom: none; }',
+      '.dsr-setting-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }',
       '.dsr-setting-title { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
       '.dsr-setting-description { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dsr-setting-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dsr-setting-action { flex: none; display: flex; align-items: center; gap: 8px; }',
       '.dsr-alert { max-width: 220px; overflow: hidden; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }',
       '.dsr-alert-block { max-width: none; white-space: normal; }',
-      '.dsr-button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 10px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 18px; cursor: pointer; }',
-      '.dsr-button:disabled { cursor: not-allowed; opacity: 0.4; }',
-      '.dsr-outline { border: 0.5px solid var(--dsw-alias-border-l3); }',
-      '.dsr-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }',
+      '.dsr-button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 12px; border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; }',
+      '.dsr-button:disabled { cursor: default; opacity: 0.4; }',
+      '.dsr-outline { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }',
       '.dsr-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }',
-      '.dsr-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }',
-      '.dsr-row-button { height: 36px; min-width: 90px; max-width: 280px; padding: 0 14px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; white-space: nowrap; }',
-      '.dsr-row-button:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }',
+      /* The row action keeps host md-button geometry and brand fill; dialog
+       * buttons stay the 28px sm-button size. */
+      '.dsr-row-button { height: 36px; min-width: 90px; max-width: 280px; padding: 0 14px; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); font-size: 14px; line-height: 22px; white-space: nowrap; }',
+      '@media (hover: hover) { .dsr-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); } .dsr-primary:hover:not(:disabled), .dsr-row-button:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); } .dsr-close:hover { background: var(--dsw-alias-interactive-bg-hover); } }',
+      ':is(.dsr-button, .dsr-row-button, .dsr-close):focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }',
       '.dsr-overlay { pointer-events: auto; position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; }',
       '.dsr-mask { position: absolute; inset: 0; backdrop-filter: var(--dsw-mask-blur); }',
       '.dsr-mask::after { content: ""; position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); }',
@@ -99,8 +111,7 @@ window.__ModuleLoader__.load({
       '.dsr-content { display: flex; flex-direction: column; width: 100%; }',
       '.dsr-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 22px 14px 12px 24px; }',
       '.dsr-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; line-height: 24px; font-weight: 500; }',
-      '.dsr-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }',
-      '.dsr-close:hover { background: var(--dsw-alias-interactive-bg-hover); }',
+      '.dsr-close { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; }',
       '.dsr-description { margin: 0; padding: 0 24px; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
       '.dsr-body { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; padding: 0 24px; }',
       '.dsr-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }',
@@ -253,7 +264,7 @@ window.__ModuleLoader__.load({
           if (event.defaultPrevented || event.isComposing
             || event.ctrlKey || event.altKey || event.metaKey) return;
           if (event.key === 'Escape' && !event.shiftKey) {
-            // Capture-phase ownership keeps the settings panel behind this
+            // Capture-phase ownership keeps whatever page is behind this
             // dialog from consuming the same Escape.
             event.preventDefault();
             event.stopPropagation();
@@ -330,7 +341,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Render the General-settings restart row and its confirmation dialog.
+     * Render this plugin's restart action on its own detail page, together with
+     * its confirmation dialog.
      * @param props.t - localized copy for this plugin's namespace.
      * @param props.callHost - Host RPC caller for the frozen channel.
      * @returns the preference row, or null while Host status is still unresolved.
@@ -493,7 +505,7 @@ window.__ModuleLoader__.load({
       name: 'dsh-backend-restart',
       inject: ['slots', 'locale', 'connection'],
       /**
-       * Register the plugin dictionaries and the General-settings restart row.
+       * Register the plugin dictionaries and the detail-page restart action.
        * @param ctx - client root context.
        */
       apply(ctx) {
@@ -508,12 +520,12 @@ window.__ModuleLoader__.load({
         // A composition without the shared Host transport cannot reach this
         // backend: contribute nothing instead of a dead action.
         if (ctx.get('connection') === undefined) return;
-        // The row sits in the Updates group, immediately above the version row
-        // (`current-version` is `settings.general.group.updates.item` order 101).
-        ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
-          name: 'settings.general.group.updates.item',
-          id: 'backend-restart',
-          order: 100.5,
+        // The action lives in this bundle's own Plugins config cell: the page
+        // dispatches `plugins.bundle.config` by package name, so no detail-page
+        // subject gate and no list id/order are involved.
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: MODULE_ID,
           locale: NS,
           inject: () => ({ callHost }),
         }, RestartAction));

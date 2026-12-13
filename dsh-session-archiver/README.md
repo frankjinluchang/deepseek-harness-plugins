@@ -5,8 +5,7 @@ English | [中文](README.zh.md)
 A DSH **Web-GUI** page that manages DSH's **native** session archive flag. It archives
 selected sessions, bulk-archives every session older than a configurable age (30 days by
 default), searches and filters the same top-level conversations the stock sidebar lists,
-and restores archived sessions. It renders in the main panel as **Session archive** and
-adds one **Archives** icon to the sidebar panel list.
+and restores archived sessions. The page lives on this plugin's own Plugins detail page.
 
 The page owns **no archive store**. The archive set is a workspace-registry concept that
 DSH already persists globally in `workspace.json` as `global.archivedSessionIds`, written
@@ -68,7 +67,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiv
 
 ## Use
 
-Open the **Archives** icon in the sidebar panel list. The page has:
+Open **Plugins**, select the **Session archive** plugin, and open its detail page. The page has:
 
 | Control | Behaviour |
 | --- | --- |
@@ -99,10 +98,9 @@ the registry writes, and the busy state disables every action while a batch is i
 | Restore | `ctx.get('uiWorkspace').unarchiveSession(sessionId)`. |
 | Ready gate | Actions stay disabled until `sessions.phase === 'ready'` and `workspaces.phase === 'ready'`. |
 
-Both page ids are `session-archive` (the `main` keyed-slot key and the
-`sidebar.panellist` id); the dictionary namespace is the bundle row id
-`session-archiver`. The wire
-contract is frozen in [CONTRACT.md](CONTRACT.md).
+The page is one `plugins.bundle.config` cell keyed by the exact package name
+`dsh-session-archiver`, so it renders only on this plugin's own detail page; the dictionary namespace is the bundle row id
+`session-archiver`. The wire contract is frozen in [CONTRACT.md](CONTRACT.md).
 
 ## Failure behaviour
 

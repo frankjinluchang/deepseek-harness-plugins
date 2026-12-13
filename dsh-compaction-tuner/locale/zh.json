@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "压缩调优",
-    "description": "为当前配置中的每个 Agent 预设统一设置 compaction-basic 的全部策略选项——阈值、压力余量、保留策略、摘要目标、token 上限、重试次数、按模型策略与自动开关。每个字段都标注上游代码默认值与允许范围。"
+    "description": "为当前配置中的每个 Agent 预设统一设置 compaction-basic 的全部策略选项——阈值、压力余量、保留策略、摘要目标、token 上限、重试次数、按模型策略与自动开关。每个字段都标注上游代码默认值与允许范围。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

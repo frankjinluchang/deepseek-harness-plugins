@@ -1,0 +1,1 @@
+**Manage DSH's native session archive flag here.** Select sessions or everything older than a configurable age, archive or restore them, and search and filter the same top-level sessions the sidebar lists. Archiving is durable and profile-wide, keeps sessions on disk, and clears the pin.

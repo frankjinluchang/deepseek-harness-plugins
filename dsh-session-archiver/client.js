@@ -1,6 +1,6 @@
 /**
- * Client half of dsh-session-archiver: one Web-GUI "Session archive" page over
- * DSH's NATIVE archive flag.
+ * Client half of dsh-session-archiver: one "Session archive" page on this plugin's
+ * own Plugins detail page over DSH's NATIVE archive flag.
  *
  * WHY a page and not a store
  * The archive set is already durable and global: `workspace.json` ->
@@ -48,20 +48,14 @@ window.__ModuleLoader__.load({
     const h = React.createElement;
     const { useState } = React;
 
-    /** Dictionary namespace: the profile row id, which is not the panel id. */
+    /** Dictionary namespace: the profile row id. */
     const NS = 'session-archiver';
     /**
-     * One id addresses both halves of this page: the `main` keyed-slot key and
-     * the `sidebar.panellist` list id. The sidebar selects the main panel by
-     * this id, so they MUST stay identical.
+     * The npm package name is also the loader entry id and this bundle's
+     * `plugins.bundle.config` cell key: the page dispatches the cell by this
+     * exact package name and renders it only on this bundle's own page.
      */
-    const PANEL_ID = 'session-archive';
-    /**
-     * Sidebar nav order among `sidebar.panellist` rows: Plugins (0),
-     * Schedules (10), the out-of-tree dsh-context page (20). 25 places this
-     * page directly after those, leaving 21-24 free for a future entry.
-     */
-    const PANEL_ORDER = 25;
+    const MODULE_ID = 'dsh-session-archiver';
 
     /** localStorage key of the persisted age threshold; the component owns no other storage. */
     const AGE_STORAGE_KEY = 'dsh-session-archiver:age-days';
@@ -84,7 +78,6 @@ window.__ModuleLoader__.load({
 
     /** English dictionary; the locale files carry the matching page keys. */
     const en = {
-      'panel': 'Archives',
       'title': 'Session archive',
       'intro': 'Archive sessions you no longer need. Archiving uses the native DSH registry flag: archived sessions stay on disk, stay restorable, and leave every session list that shares this profile.',
       'note.native': 'Archiving is durable and profile-wide, and it clears the session pin. The stock session list keeps its "Archived only" filter, per-row actions, and Undo toast; this page only adds batch and age-based selection.',
@@ -149,7 +142,6 @@ window.__ModuleLoader__.load({
 
     /** Chinese dictionary; key-for-key the same as {@link en}. */
     const zh = {
-      'panel': '归档',
       'title': '会话归档',
       'intro': '在这里归档不再需要的会话。归档使用 DSH 原生的注册表标记：归档的会话仍保存在磁盘上、随时可以恢复，并会从共享同一配置的会话列表中隐藏。',
       'note.native': '归档是持久且配置全局的，同时会清除会话的置顶。原生的“仅归档”筛选、行内归档操作与撤销提示仍然保留；此页面只增加批量选择与按时间选择。',
@@ -214,49 +206,64 @@ window.__ModuleLoader__.load({
 
     /**
      * Page stylesheet, rendered beside the page so the bundle injects nothing
-     * into `<head>`. Every color falls back to a neutral literal because the
-     * page must render in a shell whose theme variables are still loading.
+     * into `<head>`. Every value is a host design-platform token: the plugin
+     * page is inside the `plugins.bundle.config` detail column, so it inherits
+     * the host surface instead of drawing its own page chrome.
      */
     const STYLE_TEXT = `
-.dsa-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; overflow-y: auto; padding: 24px 28px 32px; color: var(--dsw-alias-label-primary, #1f2329); background: var(--dsw-alias-bg-base, #ffffff); font-size: 13px; line-height: 1.5; }
-.dsa-header { display: flex; flex-direction: column; gap: 4px; }
-.dsa-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 28px; }
-.dsa-intro, .dsa-note, .dsa-hint { margin: 0; color: var(--dsw-alias-label-secondary, #5c6270); }
-.dsa-note { border-left: 3px solid var(--dsw-alias-brand-primary, #658eff); background: color-mix(in srgb, var(--dsw-alias-brand-primary, #658eff) 8%, transparent); border-radius: 4px; padding: 8px 10px; }
-.dsa-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; border: 1px solid var(--dsw-alias-border-l2, #e5e6eb); border-radius: 8px; padding: 12px; }
-.dsa-tabs { display: inline-flex; gap: 2px; border-radius: 6px; background: var(--dsw-alias-bg-layer-2, #f5f6f8); padding: 2px; }
-.dsa-tab { border: 0; border-radius: 5px; background: transparent; color: var(--dsw-alias-label-secondary, #5c6270); cursor: pointer; font: inherit; padding: 4px 12px; }
-.dsa-tab-on { background: var(--dsw-alias-bg-base, #ffffff); color: var(--dsw-alias-label-primary, #1f2329); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
-.dsa-field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.dsa-field-label { color: var(--dsw-alias-label-secondary, #5c6270); font-size: 12px; }
-.dsa-input { box-sizing: border-box; min-width: 180px; border: 1px solid var(--dsw-alias-border-l2, #e5e6eb); border-radius: 6px; background: var(--dsw-alias-bg-layer-1, #ffffff); color: inherit; font: inherit; padding: 6px 8px; }
-.dsa-field-age .dsa-input { min-width: 0; width: 84px; }
+.dsa-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }
+.dsa-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.dsa-hint { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }
+.dsa-controls { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; border: 0.5px solid var(--dsw-alias-settings-card-stroke); border-radius: var(--dsw-radius-xl); background: var(--dsw-alias-settings-card-fill); padding: 16px; }
+.dsa-tabs { display: inline-flex; gap: 2px; border-radius: var(--dsw-radius-sm); background: var(--dsw-alias-bg-layer-2); padding: 2px; }
+.dsa-tab { border: 0; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; font: inherit; font-size: 12px; line-height: 18px; padding: 4px 12px; }
+.dsa-tab-on { background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-weight: 500; }
+.dsa-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dsa-field-label { color: var(--dsw-alias-label-primary); font-size: 13px; font-weight: 500; line-height: 1.5; }
+.dsa-input { box-sizing: border-box; height: 34px; padding: 0 12px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 1.5; }
+.dsa-input:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
+.dsa-field .dsa-input { width: 200px; }
+.dsa-field-age .dsa-input { width: 84px; }
 .dsa-field-toggle { gap: 2px; }
 .dsa-toggle { display: inline-flex; align-items: center; gap: 6px; }
-.dsa-toggle input { margin: 0; }
+.dsa-check input, .dsa-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-button-primary-fill); }
 .dsa-actions, .dsa-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.dsa-button { border: 1px solid transparent; border-radius: 6px; background: var(--dsw-alias-button-primary-fill, #4d6bfe); color: var(--dsw-alias-label-primary-foreground, #ffffff); cursor: pointer; font: inherit; padding: 5px 12px; }
-.dsa-button:disabled { opacity: 0.45; cursor: default; }
-.dsa-outline { border-color: var(--dsw-alias-border-l2, #e5e6eb); background: transparent; color: var(--dsw-alias-label-primary, #1f2329); }
-.dsa-danger { background: var(--dsw-alias-state-error-primary, #d4380d); }
-.dsa-counts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; color: var(--dsw-alias-label-secondary, #5c6270); }
-.dsa-counts b { color: var(--dsw-alias-label-primary, #1f2329); font-variant-numeric: tabular-nums; }
-.dsa-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #d4380d) 35%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d4380d) 7%, transparent); padding: 8px 10px; }
-.dsa-notice { margin: 0; border-radius: 6px; background: var(--dsw-alias-bg-layer-2, #f5f6f8); padding: 6px 10px; }
+.dsa-button { height: 28px; padding: 0 12px; border: 0; border-radius: var(--dsw-radius-sm); font: inherit; font-size: 12px; line-height: 18px; cursor: pointer; background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }
+.dsa-outline { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; color: var(--dsw-alias-label-primary); }
+.dsa-danger { background: var(--dsw-alias-state-error-primary); }
+.dsa-button:disabled { opacity: 0.4; cursor: default; }
+.dsa-counts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.dsa-counts b { color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
+.dsa-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent); border-radius: var(--dsw-radius-md); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; padding: 8px 10px; }
+.dsa-notice { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
 .dsa-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.dsa-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; border-bottom: 1px solid var(--dsw-alias-border-l2, #e5e6eb); padding: 7px 4px; }
-.dsa-row-archived { background: color-mix(in srgb, var(--dsw-alias-label-secondary, #5c6270) 4%, transparent); }
-.dsa-check { display: inline-flex; }
+.dsa-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); padding: 10px 4px; font-size: 13px; line-height: 20px; }
+.dsa-row:last-child { border-bottom: none; }
+.dsa-row-archived { background: color-mix(in srgb, var(--dsw-alias-label-secondary) 4%, transparent); }
+.dsa-check { display: inline-flex; align-items: center; }
 .dsa-row-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.dsa-row-title { overflow-wrap: anywhere; font-weight: 600; }
-.dsa-row-cwd { overflow: hidden; color: var(--dsw-alias-label-secondary, #5c6270); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.dsa-row-when { color: var(--dsw-alias-label-secondary, #5c6270); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
-.dsa-badge { border: 1px solid var(--dsw-alias-border-l2, #e5e6eb); border-radius: 999px; color: var(--dsw-alias-label-secondary, #5c6270); padding: 0 8px; font-size: 11px; white-space: nowrap; }
-.dsa-empty { color: var(--dsw-alias-label-secondary, #5c6270); padding: 24px 4px; text-align: center; }
-.dsa-more { display: flex; align-items: center; gap: 10px; }
-.dsa-dialog { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--dsw-alias-border-l2, #e5e6eb); border-radius: 8px; background: var(--dsw-alias-bg-layer-1, #ffffff); box-shadow: 0 8px 24px rgb(0 0 0 / 12%); padding: 16px; }
-.dsa-dialog-title { margin: 0; font-size: 15px; font-weight: 600; }
-.dsa-dialog-body { margin: 0; color: var(--dsw-alias-label-secondary, #5c6270); }
+.dsa-row-title { overflow-wrap: anywhere; font-weight: 500; }
+.dsa-row-cwd { overflow: hidden; color: var(--dsw-alias-label-secondary); font-family: var(--ds-font-family-code, ui-monospace, monospace); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.dsa-row-when { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; line-height: 18px; }
+.dsa-badge { box-sizing: border-box; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 999px; color: var(--dsw-alias-label-secondary); padding: 0 8px; font-size: 11px; line-height: 16px; white-space: nowrap; }
+.dsa-empty { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; padding: 24px 4px; text-align: center; }
+.dsa-more { display: flex; align-items: center; gap: 12px; }
+.dsa-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.dsa-mask { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur); }
+.dsa-dialog { box-sizing: border-box; position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; width: min(420px, 100%); border-radius: var(--dsw-radius-panel); background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); padding: 20px; }
+.dsa-dialog-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; line-height: 24px; font-weight: 500; }
+.dsa-dialog-body { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 14px; line-height: 22px; }
+.dsa-dialog .dsa-actions { justify-content: flex-end; padding-top: 4px; }
+@media (hover: hover) {
+.dsa-tab:hover:not(.dsa-tab-on) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dsa-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsa-button:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }
+.dsa-button.dsa-danger:hover:not(:disabled) { background: var(--dsw-alias-state-error-primary); }
+.dsa-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
+}
+:is(.dsa-button, .dsa-outline):focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.dsa-tab:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px; }
+.dsa-check input:focus-visible, .dsa-toggle input:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 `;
 
     /**
@@ -457,14 +464,17 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The "Session archive" page.
+     * The "Session archive" page on this plugin's own Plugins detail page.
      *
      * Standard props (framework-injected, never imported):
      * `useSessions` / `useWorkspaces` selector hooks, and `t` from the declared
      * `locale` namespace. The applied `inject` face supplies the two native
      * archive commands, which stay lazy on the client service.
      *
-     * @param {object} props - composed `main` slot props.
+     * The `plugins.bundle.config` cell is keyed by the package name and the
+     * owner passes only `{ view: 'page' }`, so no subject gate is needed.
+     *
+     * @param {object} props - composed `plugins.bundle.config` slot props.
      * @returns {object} the page element tree.
      */
     function SessionArchivePage({ useSessions, useWorkspaces, archiveSession, unarchiveSession, t }) {
@@ -650,10 +660,6 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'dsa-page' },
         h('style', null, STYLE_TEXT),
-        h('header', { className: 'dsa-header' },
-          h('h2', { className: 'dsa-title' }, t('title')),
-          h('p', { className: 'dsa-intro' }, t('intro')),
-        ),
         h('p', { className: 'dsa-note' }, t('note.native')),
         !ready
           ? h('p', { className: 'dsa-hint', role: 'status' }, sessions.phase === 'ready' ? t('phase.workspaces') : t('phase.loading'))
@@ -775,31 +781,34 @@ window.__ModuleLoader__.load({
             onClick: () => { setRefusal(null); },
           }, t('action.dismiss')),
         ),
-        stopPrompt === null ? null : h('div', {
-          className: 'dsa-dialog',
-          role: 'dialog',
-          'aria-modal': 'true',
-          'aria-label': t('stop.confirmTitle'),
-        },
-          h('p', { className: 'dsa-dialog-title' }, t('stop.confirmTitle')),
-          h('p', { className: 'dsa-dialog-body' }, stopPrompt.ids.length === 1
-            ? t('stop.confirmBody', { title: (rows.find(candidate => candidate.id === stopPrompt.ids[0]) ?? { title: stopPrompt.ids[0] }).title })
-            : t('stop.confirmBodyBulk', { n: stopPrompt.ids.length })),
-          h('div', { className: 'dsa-actions' },
-            h('button', {
-              type: 'button',
-              className: 'dsa-button dsa-danger',
-              'data-action': 'stop-confirm',
-              disabled: busyNow,
-              onClick: () => { void runArchive(stopPrompt.ids, true); },
-            }, busy !== null && busy.kind === 'archive' ? t('bulk.archiving') : t('stop.confirm')),
-            h('button', {
-              type: 'button',
-              className: 'dsa-button dsa-outline',
-              'data-action': 'stop-cancel',
-              disabled: busyNow,
-              onClick: () => { setStopPrompt(null); },
-            }, t('stop.cancel')),
+        stopPrompt === null ? null : h('div', { className: 'dsa-overlay', role: 'presentation' },
+          h('div', { className: 'dsa-mask', 'aria-hidden': 'true' }),
+          h('div', {
+            className: 'dsa-dialog',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': t('stop.confirmTitle'),
+          },
+            h('p', { className: 'dsa-dialog-title' }, t('stop.confirmTitle')),
+            h('p', { className: 'dsa-dialog-body' }, stopPrompt.ids.length === 1
+              ? t('stop.confirmBody', { title: (rows.find(candidate => candidate.id === stopPrompt.ids[0]) ?? { title: stopPrompt.ids[0] }).title })
+              : t('stop.confirmBodyBulk', { n: stopPrompt.ids.length })),
+            h('div', { className: 'dsa-actions' },
+              h('button', {
+                type: 'button',
+                className: 'dsa-button dsa-danger',
+                'data-action': 'stop-confirm',
+                disabled: busyNow,
+                onClick: () => { void runArchive(stopPrompt.ids, true); },
+              }, busy !== null && busy.kind === 'archive' ? t('bulk.archiving') : t('stop.confirm')),
+              h('button', {
+                type: 'button',
+                className: 'dsa-button dsa-outline',
+                'data-action': 'stop-cancel',
+                disabled: busyNow,
+                onClick: () => { setStopPrompt(null); },
+              }, t('stop.cancel')),
+            ),
           ),
         ),
         h('ul', { className: 'dsa-list', 'aria-label': t('list.aria') },
@@ -849,33 +858,6 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /**
-     * Sidebar panel icon. The owner passes `size`; the glyph takes the current
-     * label color through `currentColor` so both sidebar modes theme it.
-     * @param {object} props - `sidebar.panellist` owner share.
-     * @returns {object} the icon element.
-     */
-    function SessionArchiveIcon({ size }) {
-      const edge = typeof size === 'number' ? size : 18;
-      return h('svg', {
-        width: edge,
-        height: edge,
-        viewBox: '0 0 24 24',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.8,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        'aria-hidden': 'true',
-        focusable: 'false',
-      },
-        h('path', { d: 'M3.5 8.5h17v10a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V8.5Z' }),
-        h('path', { d: 'M3.5 8.5 5.6 4.9A2 2 0 0 1 7.3 4h9.4a2 2 0 0 1 1.7.9l2.1 3.6' }),
-        h('path', { d: 'M12 16.5V12' }),
-        h('path', { d: 'M9.8 14.2 12 16.5l2.2-2.3' }),
-      );
-    }
-
     /** The client plugin object the module loader mounts. */
     const plugin = {
       name: 'dsh-session-archiver',
@@ -887,15 +869,14 @@ window.__ModuleLoader__.load({
        */
       inject: ['slots', 'locale', 'uiWorkspace'],
       /**
-       * Register the dictionary and the page/icon pair. Both registrations are
-       * slot injections, so the page lands whenever the owning sidebar/layout
+       * Register the dictionary and the detail-page entry. The registration is
+       * a slot injection, so the page lands whenever the owning Plugins-page
        * declarations are on the ledger, in any activation order.
        * @param {object} ctx - the client root context.
        * @returns {void}
        */
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'dsh-session-archiver: dictionaries');
-        const t = ctx.locale.bind(NS);
 
         /**
          * Archive one session through the stock UI service, resolved lazily so
@@ -927,19 +908,15 @@ window.__ModuleLoader__.load({
           return service.unarchiveSession(sessionId);
         };
 
-        ctx.slots.inject('main', () => ctx.slots.register({
-          name: 'main',
-          key: PANEL_ID,
+        // The page lives in this bundle's own Plugins config cell: the page
+        // dispatches `plugins.bundle.config` by package name, so no detail-page
+        // subject gate and no list id/order are involved.
+        ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
+          name: 'plugins.bundle.config',
+          key: MODULE_ID,
           locale: NS,
           inject: () => ({ archiveSession, unarchiveSession }),
         }, SessionArchivePage));
-        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-          name: 'sidebar.panellist',
-          id: PANEL_ID,
-          order: PANEL_ORDER,
-          locale: NS,
-          label: () => t('panel'),
-        }, SessionArchiveIcon));
       },
     };
 

@@ -35,7 +35,8 @@
     "LICENSE",
     "README.md",
     "README.zh.md",
-    "CONTRACT.md"
+    "CONTRACT.md",
+    "docs"
   ],
   "scripts": {
     "verify": "node verify.mjs"
@@ -49,8 +50,7 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-connection",
-        "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-settings-general"
+        "@deepseek-ai/dsh-client-locale"
       ]
     }
   }

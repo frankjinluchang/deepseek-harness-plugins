@@ -1,6 +1,6 @@
 /**
- * Client half of dsh-lead-agent-only-leads: one settings PAGE that toggles which
- * tools a non-blocking Lead may use.
+ * Client half of dsh-lead-agent-only-leads: one page on this plugin's own Plugins
+ * detail page that toggles which tools a non-blocking Lead may use.
  *
  * Plain browser bundle (no build step): it self-registers with the page's
  * module loader and requests React, the only module-table entry it needs.
@@ -23,16 +23,18 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useState } = React;
+    const { useCallback, useEffect, useState } = React;
 
     /** Settings namespace: the Host profile row id that carries the `tools` map. */
     const HOST_NS = 'lead-agent-only-leads';
     /** Locale dictionary namespace. */
     const NS = 'lead-agent-only-leads';
-    /** Settings section key (drives the shell's `only` filtering). */
-    const SECTION_ID = 'lead-agent-only-leads-tools';
-    /** Nav position: after Models (20), keeping the deployment-shaping pages together. */
-    const SECTION_ORDER = 30;
+    /**
+     * The npm package name is also the loader entry id and this bundle's
+     * `plugins.bundle.config` cell key: the page dispatches the cell by this
+     * exact package name and renders it only on this bundle's own page.
+     */
+    const MODULE_ID = 'dsh-lead-agent-only-leads';
 
     /**
      * The complete Lead tool universe, grouped by the mechanism a toggle uses.
@@ -50,6 +52,16 @@ window.__ModuleLoader__.load({
       { name: 'glob', klass: 'whitelist', def: false },
       { name: 'grep', klass: 'whitelist', def: false },
       { name: 'ask_user_question', klass: 'whitelist', def: true },
+      // Optional planning rows: the five Timeline tools default ON and
+      // `todo_write` is their fallback. The Host keeps exactly ONE set per
+      // scope (Timeline tools when the bundle is enabled, `todo_write` when it
+      // is not); this page is the toggle surface, and the preview shows the
+      // catalog default.
+      { name: 'timeline_tree', klass: 'whitelist', def: true },
+      { name: 'timeline_tasks', klass: 'whitelist', def: true },
+      { name: 'timeline_pull', klass: 'whitelist', def: true },
+      { name: 'timeline_read', klass: 'whitelist', def: true },
+      { name: 'timeline_reply', klass: 'whitelist', def: true },
       { name: 'todo_write', klass: 'whitelist', def: true },
       { name: 'bash', klass: 'whitelist', def: false },
       { name: 'pwsh', klass: 'whitelist', def: false },
@@ -112,11 +124,22 @@ window.__ModuleLoader__.load({
     /** Group order and headings. */
     const GROUPS = ['whitelist', 'guard', 'none'];
 
+    /**
+     * The logical RPC channel and endpoint the page reads the LIVE tool
+     * universe from, mirroring the host half's `LIVE_CATALOG_CHANNEL` /
+     * `LIVE_CATALOG_ENDPOINT`.
+     */
+    const LIVE_CATALOG_CHANNEL = '/lead-agent-only-leads';
+    const LIVE_CATALOG_ENDPOINT = 'catalog';
+    /** Give up on the live read after this long; fall back to the static catalog. */
+    const LIVE_CATALOG_TIMEOUT_MS = 3000;
+
     const en = {
-      'nav': 'Lead agent only leads',
       'title': 'Lead agent only leads',
       'intro': 'Choose which tools a Team Lead may use under the Lead agent only leads preset. The rest of the Team always keeps the standard surface.',
       'applyNote': 'Changes apply to Leads set up after the change. A Lead that is already running keeps the tools it already has.',
+      'mirrorExtra': 'This row is served by the running profile\'s live tool registry, not by this page\'s static catalog. It is OFF by default and never granted implicitly; turning it ON keeps it for Leads set up afterwards.',
+      'mirrorUnavailable': 'The live tool registry did not answer, so this page shows only the built-in catalog. Tools mounted by the running profile may be missing.',
       'contract.title': 'Lead contract prompt for the current selection',
       'contract.note': 'Preview only. This is the prompt a Lead of this preset receives. It is derived from this page\'s catalog and toggles, so it cannot know which of these tools the running profile actually mounts.',
       'overridden': 'This profile sets leadTools or denyTools explicitly, which overrides every toggle on this page. Remove those keys to use the toggles.',
@@ -140,7 +163,12 @@ window.__ModuleLoader__.load({
       'tool.glob.desc': 'Finds files by path pattern. Hidden by default: teammates locate the code.',
       'tool.grep.desc': 'Searches file contents. Hidden by default: teammates search the workspace.',
       'tool.ask_user_question.desc': 'Asks the user a question when the decision is theirs. Kept.',
-      'tool.todo_write.desc': 'Tracks a short todo list in the session. Kept.',
+      'tool.timeline_tree.desc': 'Starts and selects the session\'s Timeline task tree. Kept: planning runs on Timeline when its bundle is enabled.',
+      'tool.timeline_tasks.desc': 'Adds, edits, and completes Timeline tasks. Kept: this is the Lead\'s planning tool.',
+      'tool.timeline_pull.desc': 'Pulls a task receipt and the tree state before a final answer. Kept.',
+      'tool.timeline_read.desc': 'Reads Timeline state, including discussion context. Kept.',
+      'tool.timeline_reply.desc': 'Replies to a Timeline discussion thread. Kept: the Lead relays and records the discussion.',
+      'tool.todo_write.desc': 'Tracks a short todo list in the session. Fallback: kept only when no Timeline tool is mounted; with the Timeline bundle enabled the timeline_* tools replace it.',
       'tool.bash.desc': 'Runs shell commands. Turning this on lets the Lead start long jobs and block on them — the mode exists to keep the Lead answering instead.',
       'tool.pwsh.desc': 'Runs PowerShell commands (Windows only). Turning this on re-introduces blocking shell work.',
       'tool.write.desc': 'Writes files. Turning this on makes the Lead do the writing instead of briefing a teammate.',
@@ -188,10 +216,11 @@ window.__ModuleLoader__.load({
     };
 
     const zh = {
-      'nav': 'Lead 只负责带领',
       'title': 'Lead 只负责带领',
       'intro': '选择「Lead 只负责带领」预设下 Team Lead 可以使用的工具。Team 其他成员始终保持标准工具面。',
       'applyNote': '更改对之后建立的 Lead 生效。正在运行的 Lead 会保留现有工具。',
+      'mirrorExtra': '这一行来自运行中 Profile 的实时工具注册表，而不是本页的内置目录。它默认关闭、不会被隐式授予；打开后，之后建立的 Lead 会保留它。',
+      'mirrorUnavailable': '实时工具注册表没有应答，本页只显示内置目录；运行中 Profile 挂载的工具可能缺失。',
       'contract.title': '当前选择对应的 Lead 契约提示词',
       'contract.note': '仅为预览。这是该预设下的 Lead 实际收到的提示词；它由本页的目录与开关推导，无法得知运行中的 Profile 实际挂载了哪些工具。',
       'overridden': '该 Profile 显式设置了 leadTools 或 denyTools，会整体覆盖本页的所有开关。移除这些键后开关才会生效。',
@@ -215,7 +244,12 @@ window.__ModuleLoader__.load({
       'tool.glob.desc': '按路径模式查找文件。默认关闭：由队友定位代码。',
       'tool.grep.desc': '搜索文件内容。默认关闭：由队友检索工作区。',
       'tool.ask_user_question.desc': '在需要用户决策时提问。予以保留。',
-      'tool.todo_write.desc': '在会话中维护一份简短的待办列表。予以保留。',
+      'tool.timeline_tree.desc': '启动并选择会话的 Timeline 任务树。予以保留：启用 Timeline 扩展后，规划在 Timeline 上进行。',
+      'tool.timeline_tasks.desc': '添加、编辑和完成 Timeline 任务。予以保留：这是 Lead 的规划工具。',
+      'tool.timeline_pull.desc': '在给出最终答案前拉取任务回执与任务树状态。予以保留。',
+      'tool.timeline_read.desc': '读取 Timeline 状态，包括讨论上下文。予以保留。',
+      'tool.timeline_reply.desc': '回复 Timeline 讨论帖。予以保留：Lead 负责转达并记录讨论。',
+      'tool.todo_write.desc': '在会话中维护一份简短的待办列表。回退工具：仅在没有挂载任何 Timeline 工具时保留；启用 Timeline 扩展后由 timeline_* 工具取代。',
       'tool.bash.desc': '运行 shell 命令。开启后 Lead 可以启动长任务并阻塞等待——该模式存在的意义正是让 Lead 保持可应答。',
       'tool.pwsh.desc': '运行 PowerShell 命令（仅 Windows）。开启后会重新引入阻塞式 shell 工作。',
       'tool.write.desc': '写入文件。开启后由 Lead 自己写作，而不是交给队友。',
@@ -264,37 +298,36 @@ window.__ModuleLoader__.load({
 
     /** One stylesheet string; class names are namespaced and colors use host theme tokens. */
     const STYLE_TEXT = [
-      '.dll-page { display: flex; flex-direction: column; gap: 16px; padding: 4px 0 24px; }',
-      '.dll-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 16px; line-height: 24px; font-weight: 500; }',
-      '.dll-intro { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
+      '.dll-page { box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; }',
       '.dll-note { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dll-notice { box-sizing: border-box; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
-      '.dll-quote { box-sizing: border-box; margin: 0; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-left: 3px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
+      '.dll-quote { box-sizing: border-box; margin: 0; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }',
       '.dll-quote-title { margin: 0 0 6px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; font-weight: 500; }',
       '.dll-quote-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
       '.dll-quote-note { margin: 6px 0 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dll-alert { margin: 0; color: var(--dsw-alias-state-error-primary); font-size: 12px; line-height: 18px; }',
       '.dll-group { display: flex; flex-direction: column; }',
-      '.dll-group-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 22px; font-weight: 500; }',
-      '.dll-group-note { margin: 2px 0 4px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
+      '.dll-group-title { margin: 0; padding: 16px 0 0; color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px; font-weight: 500; }',
+      '.dll-group-note { margin: 2px 0 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dll-row { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 60px; padding: 14px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }',
+      '.dll-row:last-child { border-bottom: none; }',
       '.dll-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }',
-      '.dll-row-name { color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 20px; }',
+      '.dll-row-name { color: var(--dsw-alias-label-primary); font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 13px; line-height: 20px; font-weight: 500; }',
       '.dll-row-name[data-nondefault="true"] { font-weight: 600; }',
       '.dll-row-desc { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }',
       '.dll-row-default { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dll-row-none { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }',
       '.dll-row-action { flex: none; display: flex; align-items: center; gap: 8px; }',
       '.dll-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: var(--dsw-radius-sm); color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }',
-      '.dll-switch { position: relative; display: inline-flex; width: 36px; height: 20px; cursor: pointer; }',
+      '.dll-switch { position: relative; display: inline-flex; flex: none; width: 36px; height: 20px; cursor: pointer; }',
       '.dll-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }',
       '.dll-switch input:disabled { cursor: not-allowed; }',
-      '.dll-track { box-sizing: border-box; width: 36px; height: 20px; border-radius: 10px; background: var(--dsw-alias-interactive-bg-hover); transition: background 120ms ease; }',
-      '.dll-track::after { content: ""; display: block; width: 16px; height: 16px; margin: 2px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); box-shadow: var(--dsw-elevation-prominent); transition: transform 120ms ease; }',
-      '.dll-switch input:checked + .dll-track { background: var(--dsw-alias-button-primary-fill); }',
+      '.dll-track { box-sizing: border-box; width: 36px; height: 20px; border-radius: 999px; background: var(--dsw-alias-border-l3); transition: background 120ms ease; }',
+      '.dll-track::after { content: ""; display: block; width: 16px; height: 16px; margin: 2px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }',
+      '.dll-switch input:checked + .dll-track { background: var(--dsw-alias-brand-primary); }',
       '.dll-switch input:checked + .dll-track::after { transform: translateX(16px); }',
-      '.dll-switch input:focus-visible + .dll-track { outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 2px; }',
-      '.dll-switch input:disabled + .dll-track { opacity: 0.4; }',
+      '.dll-switch input:focus-visible + .dll-track { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }',
+      '.dll-switch input:disabled + .dll-track { opacity: 0.4; cursor: not-allowed; }',
     ].join('\n');
 
     /**
@@ -307,6 +340,93 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The static display rows of the built-in catalog: the same names, order,
+     * classes, and defaults the catalog declares, with no live description.
+     * This is the fallback universe when the live read fails or times out.
+     * @returns {Array<{name: string, description: string, klass: string, def: boolean, live: boolean}>}
+     *   one row per catalog entry.
+     */
+    function staticRows() {
+      return LEAD_TOOL_CATALOG.map(entry => ({
+        name: entry.name,
+        description: '',
+        klass: entry.klass,
+        def: entry.def,
+        live: false,
+      }));
+    }
+
+    /**
+     * Merge a served live catalog payload into display rows.
+     *
+     * A well-formed payload is `{ live: boolean, tools: [{ name, description,
+     * klass, def, live }] }` (the host's `buildLiveCatalog()` shape). Baseline
+     * order is kept: the served rows that carry a catalog name replace the
+     * static baseline row in place; extra names (mounted by the running
+     * profile, absent from this page's catalog) are appended after it, sorted,
+     * as `whitelist` rows with `def: false` — displayed, toggleable, and OFF by
+     * default, mirroring the host's implicit-whitelist rule. A malformed or
+     * missing payload degrades to the static rows with `ok: false`.
+     * @param payload - the served catalog value, or anything else.
+     * @returns {{ ok: boolean, rows: Array<object> }} the merged display rows.
+     */
+    function mergeLiveRows(payload) {
+      const baseline = staticRows();
+      if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.tools)) {
+        return { ok: false, rows: baseline };
+      }
+      const byName = new Map(baseline.map(row => [row.name, row]));
+      const catalogNames = new Set(LEAD_TOOL_CATALOG.map(entry => entry.name));
+      const extras = [];
+      for (const served of payload.tools) {
+        if (served === null || typeof served !== 'object') continue;
+        const toolName = served.name;
+        if (typeof toolName !== 'string' || toolName.length === 0) continue;
+        const description = typeof served.description === 'string' ? served.description : '';
+        const known = catalogNames.has(toolName);
+        const klass = known && (served.klass === 'whitelist' || served.klass === 'guard' || served.klass === 'none')
+          ? served.klass
+          : 'whitelist';
+        const def = known ? served.def === true : false;
+        const row = { name: toolName, description, klass, def, live: served.live === true };
+        // An extra (catalog-external) row carries a flag the page renders as
+        // the "live registry row, OFF by default" note; baseline rows never do.
+        if (known) byName.set(toolName, row);
+        else if (!extras.some(existing => existing.name === toolName)) extras.push({ ...row, extra: true });
+      }
+      extras.sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, rows: [...baseline.map(entry => byName.get(entry.name)), ...extras] };
+    }
+
+    /**
+     * Fetch the live tool universe once. An absent `connection` service, a
+     * failed call, a non-`ok` result, and a timeout all resolve to
+     * `{ ok: false }` so the page can say the mirror did not answer and fall
+     * back to the static baseline; the read is aborted if the page unmounts
+     * first.
+     * @param ctx - the client context owning the `connection` service.
+     * @returns {Promise<{ ok: boolean, rows?: Array<object> }>} the served rows.
+     */
+    async function fetchLiveRows(ctx) {
+      const connection = typeof ctx.get === 'function' ? ctx.get('connection') : ctx.connection;
+      if (connection === undefined || connection.rpc === undefined || typeof connection.rpc.call !== 'function') {
+        return { ok: false };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), LIVE_CATALOG_TIMEOUT_MS);
+      try {
+        const result = await connection.rpc.call(LIVE_CATALOG_CHANNEL, LIVE_CATALOG_ENDPOINT, {}, controller.signal);
+        if (result === null || typeof result !== 'object' || result.ok !== true) return { ok: false };
+        const merged = mergeLiveRows(result.value);
+        return merged.ok ? { ok: true, rows: merged.rows } : { ok: false };
+      } catch {
+        return { ok: false };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    /**
      * The catalog-derived defaults, mirroring the host's `catalogDefaults()` and
      * its `DEFAULT_LEAD_TOOLS`/`DEFAULT_DENIED_TOOLS` constants (which mirror the
      * same filters). Deriving them here keeps the two halves from drifting: the
@@ -316,6 +436,52 @@ window.__ModuleLoader__.load({
       LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'whitelist' && entry.def).map(entry => entry.name));
     const DEFAULT_DENIED_TOOLS = Object.freeze(
       LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'guard' && !entry.def).map(entry => entry.name));
+
+    /**
+     * The default allow list the no-argument contract preview names, mirroring
+     * the host's `DEFAULT_LEAD_TOOLS`: the catalog ON list with the
+     * `todo_write` fallback dropped, because the default policy assumes the
+     * Timeline bundle is mounted (five Timeline rows default ON, and the host
+     * drops `todo_write` while any of them is visible).
+     */
+    const DEFAULT_PREVIEW_TOOLS = Object.freeze(
+      DEFAULT_LEAD_TOOLS.filter(name => name !== 'todo_write'));
+
+    /**
+     * The Timeline planning tools, in catalog order, mirroring the host's
+     * `TIMELINE_TOOLS`. When any of them is ON in the resolved policy the
+     * optional `todo_write` row steps aside (Timeline IS the planning tool);
+     * when NONE is ON — the Timeline bundle is not enabled — `todo_write` is
+     * restored as the fallback. Mirrors the host's `resolvePlanningTools()`
+     * for the toggle-driven case; an explicit `leadTools` override wins
+     * wholesale and never goes through here.
+     */
+    const TIMELINE_TOOLS = Object.freeze([
+      'timeline_tree',
+      'timeline_tasks',
+      'timeline_pull',
+      'timeline_read',
+      'timeline_reply',
+    ]);
+
+    /**
+     * Resolve the optional planning pair of a keep list, mirroring the host's
+     * `resolvePlanningTools()`: with any Timeline tool visible drop
+     * `todo_write`; with none visible restore it. The client preview has no
+     * live scope, so "visible" means "ON in the resolved toggle policy".
+     * @param keep - the resolved keep list.
+     * @param toggles - the sparse per-tool override map (`config.tools`).
+     * @returns a new list; a subset of the input.
+     */
+    function resolvePreviewPlanning(keep, toggles) {
+      const timelineOn = TIMELINE_TOOLS.some(name => toggles[name] === true);
+      if (timelineOn) {
+        return keep.filter(name => name !== 'todo_write' || toggles[name] === true);
+      }
+      return keep.includes('todo_write') || toggles.todo_write === false
+        ? [...keep]
+        : [...keep, 'todo_write'];
+    }
 
     /**
      * Normalize a configured or defaulted name list, mirroring the host's
@@ -402,7 +568,7 @@ window.__ModuleLoader__.load({
       // stance the boolean flags take.
       const tools = Array.isArray(options?.tools)
         ? [...new Set(options.tools.filter(entry => typeof entry === 'string' && entry.length > 0))]
-        : DEFAULT_LEAD_TOOLS
+        : DEFAULT_PREVIEW_TOOLS
       // Only an explicit `false` drops a claim: an unknown flag keeps today's text.
       const shellHidden = options?.shellHidden !== false
       const writersHidden = options?.writersHidden !== false
@@ -458,7 +624,10 @@ Hand every part of the job out, and answer the user as soon as it is out.
      */
     function contractPreviewFor(config = {}) {
       const policy = resolvePreviewPolicy(config);
-      const keep = policy.keep;
+      const toggles = plainValue(config.tools) ?? {};
+      const keep = policy.keepConfigured
+        ? policy.keep
+        : resolvePreviewPlanning(policy.keep, toggles);
       return contractPreview({
         deny: policy.deny,
         shellHidden: !keep.includes('bash') && !keep.includes('pwsh'),
@@ -499,10 +668,11 @@ Hand every part of the job out, and answer the user as soon as it is out.
      * the description, plus a switch; a `none` row renders neither — that label
      * was inert for a row no toggle can affect — and instead shows the reason and
      * a `Not toggleable` badge where the switch would be.
-     * @param props - row entry, live value, deviation flag, disabled state, and writers.
+     * @param props - row entry, displayed description, extra-row flag, live value,
+     *   deviation flag, disabled state, and writers.
      * @returns the row element.
      */
-    function ToolRow({ entry, enabled, deviates, disabled, pending, onToggle, t }) {
+    function ToolRow({ entry, description, extra, enabled, deviates, disabled, pending, onToggle, t }) {
       const reason = entry.klass === 'none' ? NONE_REASON[entry.name] : undefined;
       // Bold the LABEL alone when the shown value leaves the code default; a `none`
       // row has no toggle, so its label never marks a deviation.
@@ -513,10 +683,13 @@ Hand every part of the job out, and answer the user as soon as it is out.
             className: 'dll-row-name',
             'data-nondefault': nonDefault ? 'true' : undefined,
           }, entry.name),
-          h('p', { className: 'dll-row-desc' }, t(descKey(entry.name))),
+          h('p', { className: 'dll-row-desc' }, description === undefined ? t(descKey(entry.name)) : description),
           entry.klass === 'none'
             ? null
             : h('p', { className: 'dll-row-default' }, t(entry.def ? 'default.on' : 'default.off')),
+          extra === true
+            ? h('p', { className: 'dll-row-none' }, t('mirrorExtra'))
+            : null,
           reason === undefined
             ? null
             : h('p', { className: 'dll-row-none' }, t(`none.${reason}`)),
@@ -540,15 +713,31 @@ Hand every part of the job out, and answer the user as soon as it is out.
     }
 
     /**
-     * The "Lead agent only leads" settings page: every catalog tool grouped by class, each row with
-     * its description, its default, and its toggle.
+     * The "Lead agent only leads" page on this plugin's own Plugins detail page:
+     * every catalog tool grouped by class, each row with its description, its
+     * default, and its toggle. On mount it fetches the LIVE tool universe from
+     * the Host's settings RPC channel and merges it into the static baseline
+     * (extra names appended, OFF by default); a failed or timed-out read falls
+     * back to the static baseline and says so. The fetch runs once per page
+     * mount — there is no live subscription.
      * @param props - slot owner props, the injected face, and localized copy.
      * @returns the page element tree.
      */
-    function LeadToolsPage({ useLeadTools, setTool, t }) {
+    function LeadToolsPage({ useLeadTools, setTool, loadCatalog, t }) {
       const snapshot = useLeadTools(value => value);
       const [pending, setPending] = useState(() => new Set());
       const [failed, setFailed] = useState(false);
+      // The live-catalog fetch result: `null` while in flight (the static
+      // baseline renders meanwhile), `{ ok, rows }` once it settles.
+      const [catalog, setCatalog] = useState(null);
+
+      useEffect(() => {
+        let alive = true;
+        Promise.resolve(loadCatalog())
+          .then(result => { if (alive) setCatalog(result); })
+          .catch(() => { if (alive) setCatalog({ ok: false }); });
+        return () => { alive = false; };
+      }, [loadCatalog]);
 
       const toggle = useCallback((name, next) => {
         setFailed(false);
@@ -578,6 +767,10 @@ Hand every part of the job out, and answer the user as soon as it is out.
       const tools = (snapshot.value !== undefined && snapshot.value !== null && typeof snapshot.value.tools === 'object' && snapshot.value.tools !== null)
         ? snapshot.value.tools
         : {};
+      // Display universe: the served rows when the live read answered, the
+      // static baseline otherwise (in flight, failed, or timed out).
+      const usingLive = catalog !== null && catalog.ok === true;
+      const rows = usingLive ? catalog.rows : staticRows();
       // The quote reflects the selection the rows below show; when a legacy
       // `leadTools`/`denyTools` override is present the toggles do not drive
       // policy, so the quote is derived from those keys instead — the lists the
@@ -588,28 +781,39 @@ Hand every part of the job out, and answer the user as soon as it is out.
 
       return h('div', { className: 'dll-page' },
         h('style', null, STYLE_TEXT),
-        h('div', null,
-          h('h2', { className: 'dll-title' }, t('title')),
-          h('p', { className: 'dll-intro' }, t('intro')),
-          h('blockquote', { className: 'dll-quote' },
-            h('p', { className: 'dll-quote-title' }, t('contract.title')),
-            h('div', { className: 'dll-quote-body' }, contractText),
-            h('p', { className: 'dll-quote-note' }, t('contract.note')),
-          ),
-          h('p', { className: 'dll-note' }, t('applyNote')),
+        // The Plugins detail page above already draws the bundle title and
+        // description, so this section opens with the prompt preview instead
+        // of its own header.
+        h('blockquote', { className: 'dll-quote' },
+          h('p', { className: 'dll-quote-title' }, t('contract.title')),
+          h('div', { className: 'dll-quote-body' }, contractText),
+          h('p', { className: 'dll-quote-note' }, t('contract.note')),
         ),
+        h('p', { className: 'dll-note' }, t('applyNote')),
         overridden ? h('div', { className: 'dll-notice', role: 'status' }, t('overridden')) : null,
+        catalog !== null && !usingLive ? h('p', { className: 'dll-note', role: 'status' }, t('mirrorUnavailable')) : null,
         failed ? h('p', { className: 'dll-alert', role: 'alert' }, t('error')) : null,
         ...GROUPS.map(group => h('section', { className: 'dll-group', key: group },
-          h('h3', { className: 'dll-group-title' }, t(`group.${group}`)),
+          h('h4', { className: 'dll-group-title' }, t(`group.${group}`)),
           h('p', { className: 'dll-group-note' }, t(`group.${group}.note`)),
-          ...LEAD_TOOL_CATALOG.filter(entry => entry.klass === group).map(entry => {
+          ...rows.filter(entry => entry.klass === group).map(entry => {
             // The effective on/off the switch shows: an unset name falls back to
             // the catalog default. The label is bold exactly when that differs.
-            const enabled = tools[entry.name] === undefined ? entry.def : tools[entry.name] === true;
+            const enabled = tools[entry.name] === undefined || tools[entry.name] === null
+              ? entry.def
+              : tools[entry.name] === true;
+            // A locale-dictionary name always shows its localized text; an
+            // extra (catalog-external) row has no dictionary entry and shows
+            // the served description instead.
+            const localized = t(descKey(entry.name));
+            const description = localized.startsWith('tool.') || localized.startsWith('cmd.')
+              ? undefined
+              : entry.description;
             return h(ToolRow, {
               key: entry.name,
               entry,
+              description,
+              extra: usingLive && typeof entry.extra === 'boolean' ? entry.extra : false,
               enabled,
               deviates: enabled !== entry.def,
               disabled: !writable,
@@ -638,6 +842,13 @@ Hand every part of the job out, and answer the user as soon as it is out.
        */
       contractPreviewFor,
       /**
+       * The static display rows and the live-merge rule; verify.mjs uses them
+       * to prove the page falls back to the baseline when the live read fails.
+       */
+      staticRows,
+      mergeLiveRows,
+      fetchLiveRows,
+      /**
        * Register the dictionaries, follow the Host namespace, and mount the page.
        * @param ctx - client root context.
        */
@@ -646,16 +857,19 @@ Hand every part of the job out, and answer the user as soon as it is out.
         const form = ctx.configForms.get(HOST_NS);
         const store = createFormStore(form);
         ctx.effect(() => () => store.dispose(), 'dsh-lead-agent-only-leads: form state');
-        ctx.effect(() => ctx.configForms.whileServed([HOST_NS], () => ctx.slots.inject('settings.section',
+        ctx.effect(() => ctx.configForms.whileServed([HOST_NS], () => ctx.slots.inject('plugins.bundle.config',
           () => ctx.slots.register({
-            name: 'settings.section',
-            id: SECTION_ID,
-            order: SECTION_ORDER,
-            label: () => ctx.locale.bind(NS)('nav'),
+            name: 'plugins.bundle.config',
+            key: MODULE_ID,
             locale: NS,
+            // The cell is keyed by the package name and the page owns its own
+            // heading, so the entry carries no id, order, or label.
             inject: () => ({
               hooks: { leadTools: store },
               setTool: (name, next) => form.mutate([{ op: 'set', path: ['tools', name], value: next }]),
+              // One live-universe fetch per page mount, resolving (never
+              // rejecting) to `{ ok, rows? }`.
+              loadCatalog: () => fetchLiveRows(ctx),
             }),
           }, LeadToolsPage))), 'dsh-lead-agent-only-leads: tools page');
       },

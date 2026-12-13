@@ -2,8 +2,7 @@
 
 English | [中文](README.zh.md)
 
-A DSH plugin that adds a **Restart backend** row at the end of the **General** settings page, just
-above the version information. The action asks the running Host for permission to replace itself and then
+A DSH plugin that adds a **Restart backend** action on this plugin's own Plugins detail page. The action asks the running Host for permission to replace itself and then
 relaunches the same command with the same working directory and environment, so the backend comes back on the
 same port with the same Harness home. Running turns, terminals, and browser connections are interrupted; the
 browser reloads itself once the successor listens again.
@@ -40,10 +39,8 @@ Nothing here is published to an npm registry.
 
 ## Use
 
-Open Settings (the account menu at the bottom of the sidebar, then **Settings**), stay on **General**, and
-choose **Restart** on the **Restart backend** row that closes the page, immediately above the version line.
-Confirm with **Restart**. On Linux web builds there is no keyboard shortcut for Settings; the account menu is
-the entry point.
+Open Plugins (the account menu at the bottom of the sidebar, then **Plugins**), open the **DSH backend
+restart** plugin, and choose **Restart** on the action shown on its detail page. Confirm with **Restart**.
 
 The action stays disabled with a localized note while a restart already owns the process, and it explains
 itself when the running process cannot relaunch (an Electron main process, a launcher without swappable
@@ -80,8 +77,8 @@ argv, or a launcher that never exits).
 | --- | --- |
 | `index.js` | Host half: the channel, the refusal rules, the launch command, the exit request. |
 | `restart-helper.js` | Detached successor supervisor; waits for the slot, starts and settles the new backend. |
-| `client.js` | Browser half: the General-settings restart row, the confirmation, and the reload recovery. |
-| `locale/en.json`, `locale/zh.json` | Plugin display metadata for the Plugin Manager and Settings inventory. |
+| `client.js` | Browser half: the detail-page restart action, the confirmation, and the reload recovery. |
+| `locale/en.json`, `locale/zh.json` | Plugin display metadata for the Plugin Manager. |
 | `icon.svg` | Plugin artwork, declared as the manifest `icon` for the Plugin Manager. |
 | `cordis.patch.yml` | Bundle patch that inserts the plugin row into the profile. |
 | `verify.mjs` | Hermetic self-check for the manifest, both halves, and the supervisor. |

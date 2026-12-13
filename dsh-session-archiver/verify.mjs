@@ -189,13 +189,24 @@ function createReactStub() {
     }
   }
 
+  // The real slot component is a detail-page gate that returns an element
+  // whose type is the page component; real React renders that nested element,
+  // so the stub must resolve function-typed nodes too. The gate owns no hooks,
+  // so the page's hooks keep the same slot order on this instance.
+  const expand = node => {
+    if (node === null || typeof node !== 'object') return node
+    if (typeof node.type === 'function') return expand(node.type(node.props))
+    if (Array.isArray(node.children)) return { ...node, children: node.children.map(expand) }
+    return node
+  }
+
   const render = inst => {
     inst.hookIndex = 0
     inst.effects = new Map()
     inst.storeSlots = new Map()
     current = inst
     try {
-      inst.tree = inst.component(inst.props)
+      inst.tree = expand(inst.component(inst.props))
     } finally {
       current = null
     }
@@ -478,12 +489,12 @@ function mount(options = {}) {
   const ctx = fakeClientContext({ uiWorkspace })
   ctx.state.language = options.language ?? 'en'
   clientPlugin.apply(ctx)
-  const registration = ctx.state.registered.find(entry => entry.options.name === 'main')
-  const panel = ctx.state.registered.find(entry => entry.options.name === 'sidebar.panellist')
+  const registration = ctx.state.registered.find(entry => entry.options.name === 'plugins.bundle.config')
   const face = registration.options.inject()
   const t = ctx.locale.bind(registration.options.locale)
   const instance = react.mount(registration.component, {
     ...face,
+    view: 'page',
     useSessions: selector => selector(react.React.useSyncExternalStore(sessionStore.subscribe, sessionStore.getSnapshot)),
     useWorkspaces: selector => selector(react.React.useSyncExternalStore(workspaceStore.subscribe, workspaceStore.getSnapshot)),
     t,
@@ -491,7 +502,6 @@ function mount(options = {}) {
   return {
     ctx,
     registration,
-    panel,
     instance,
     sessionStore,
     workspaceStore,
@@ -537,6 +547,7 @@ const SHIPPED_FILES = [
   'README.zh.md',
   'CONTRACT.md',
   'LICENSE',
+  'docs',
 ]
 
 await check('the manifest declares the frozen package identity', () => {
@@ -578,7 +589,6 @@ await check('the manifest declares a Web client half with informational package 
     '@deepseek-ai/dsh-client-locale',
     '@deepseek-ai/dsh-client-ui-renderer',
     '@deepseek-ai/dsh-client-ui-layout',
-    '@deepseek-ai/dsh-client-ui-sidebar',
     '@deepseek-ai/dsh-client-ui-session',
     '@deepseek-ai/dsh-client-ui-workspace',
     '@deepseek-ai/dsh-api-workspace-controller',
@@ -589,7 +599,7 @@ await check('the manifest declares a Web client half with informational package 
 
 await check('the manifest and the export map both declare the package icon', () => {
   assert.equal(manifest.icon, './icon.svg', 'the top-level package.json icon is what the plugin metadata reader loads')
-  assert.equal(manifest.dsh?.icon, './icon.svg', 'dsh.icon is declared for installers that read it from the dsh block')
+  assert.equal(manifest.dsh?.icon, undefined, 'dsh.icon is not a manifest-schema field and must stay absent')
   assert.equal(manifest.exports?.['./icon'], './icon.svg')
   const icon = read('icon.svg')
   assert.match(icon, /^<svg[^>]*viewBox="0 0 36 36"/, 'icon.svg must stay a 36x36 SVG')
@@ -664,13 +674,21 @@ await check('both locale files carry non-empty display metadata', () => {
   assert.equal(localeZh.meta.title, '会话归档')
 })
 
+await check('both locale files declare a detail document that exists', () => {
+  for (const [language, locale] of [['en', localeEn], ['zh', localeZh]]) {
+    const detail = locale.meta?.detail
+    assert.equal(typeof detail, 'string', `${language} has no meta.detail`)
+    assert.ok(existsSync(join(here, detail)), `${language} names ${detail}, which does not exist`)
+  }
+})
+
 await check('the English and Chinese dictionaries are key-for-key identical', () => {
   const stripMeta = locale => Object.fromEntries(Object.entries(locale).filter(([key]) => key !== 'meta'))
   const en = stripMeta(localeEn)
   const zh = stripMeta(localeZh)
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'an en/zh key drifted')
   for (const key of Object.keys(en)) assert.ok(en[key].length > 0 && zh[key].length > 0, `blank copy for "${key}"`)
-  for (const key of ['panel', 'title', 'filter.active', 'filter.archived', 'filter.all', 'selectOld', 'stop.action']) {
+  for (const key of ['title', 'filter.active', 'filter.archived', 'filter.all', 'selectOld', 'stop.action']) {
     assert.ok(key in en, `the page dictionary is missing "${key}"`)
   }
   // The page is localized, not just decorated: most Chinese values must be Chinese.
@@ -736,56 +754,52 @@ await check('the client plugin declares the waitable services and no settings pa
   assert.equal(ctx.state.registered.some(entry => entry.options.name === 'settings.section'), false)
 })
 
-await check('apply() registers exactly the page and its sidebar panel icon', () => {
+await check('apply() registers exactly one plugins.bundle.config cell', () => {
   const ctx = fakeClientContext({ uiWorkspace: fakeUiWorkspace() })
   clientPlugin.apply(ctx)
-  assert.deepEqual(ctx.state.injections, ['main', 'sidebar.panellist'])
-  assert.equal(ctx.state.registered.length, 2)
-  const [main, panel] = ctx.state.registered
-  assert.equal(main.options.name, 'main')
-  assert.equal(main.options.key, 'session-archive')
-  assert.equal(main.options.locale, 'session-archiver')
-  assert.equal(panel.options.name, 'sidebar.panellist')
-  assert.equal(panel.options.id, 'session-archive')
-  assert.equal(panel.options.locale, 'session-archiver')
-  assert.equal(panel.options.order, 25, 'the sidebar order must stay in the documented free slot')
-  assert.equal(typeof panel.options.label, 'function')
-  assert.equal(panel.options.label(), 'Archives')
-  assert.equal(main.options.store, undefined, 'the page owns no store')
-  assert.equal(panel.options.store, undefined, 'the icon owns no store')
-  // The two ids must be one id: the sidebar resolves the main panel by it.
-  assert.equal(main.options.key, panel.options.id)
+  assert.deepEqual(ctx.state.injections, ['plugins.bundle.config'])
+  assert.equal(ctx.state.registered.length, 1)
+  const [entry] = ctx.state.registered
+  assert.equal(entry.options.name, 'plugins.bundle.config')
+  assert.equal(entry.options.key, 'dsh-session-archiver')
+  assert.equal(entry.options.id, undefined, 'a keyed config cell carries no list id')
+  assert.equal(entry.options.locale, 'session-archiver')
+  // A keyed cell takes no order and no label: the page owns its heading and
+  // dispatches the cell by key.
+  assert.equal(entry.options.order, undefined)
+  assert.equal(entry.options.label, undefined)
+  assert.equal(entry.options.store, undefined, 'the page owns no store')
+  assert.equal(typeof entry.options.inject, 'function')
+  const face = entry.options.inject()
+  assert.equal(typeof face.archiveSession, 'function')
+  assert.equal(typeof face.unarchiveSession, 'function')
 })
 
 await check('the page dictionary is the declared locale namespace', () => {
   const ctx = freshClientContext().state
   assert.equal(ctx.dictionaries[0].ns, 'session-archiver')
-  const registered = ctx.registered.find(entry => entry.options.name === 'main')
+  const registered = ctx.registered.find(entry => entry.options.name === 'plugins.bundle.config')
   assert.equal(registered.options.locale, ctx.dictionaries[0].ns)
 })
 
-await check('the sidebar icon is a self-contained SVG at the owner-provided size', () => {
+await check('the config cell is keyed by the exact package name and carries no list fields', () => {
   const ctx = freshClientContext().state
-  const panel = ctx.registered.find(entry => entry.options.name === 'sidebar.panellist')
-  assert.equal(typeof panel.component, 'function')
-  const tree = panel.component({ size: 16, active: true })
-  assert.equal(tree.type, 'svg')
-  assert.equal(tree.props.width, 16)
-  assert.equal(tree.props.height, 16)
-  assert.equal(tree.props['aria-hidden'], 'true', 'a decorative icon must stay out of the accessibility tree')
-  assert.equal(tree.children.length, 4, 'the archive-box icon is four paths')
+  const entry = ctx.registered.find(item => item.options.name === 'plugins.bundle.config')
+  assert.equal(typeof entry.component, 'function')
+  assert.equal(entry.options.key, 'dsh-session-archiver', 'the keyed cell must use the exact package name')
+  assert.equal(entry.options.id, undefined, 'a keyed cell carries no list id')
+  assert.equal(entry.options.order, undefined)
+  assert.equal(entry.options.label, undefined)
 })
 
-await check('a Chinese locale renders Chinese page and sidebar copy', () => {
+await check('a Chinese locale renders Chinese page copy', () => {
   const ui = mount({ language: 'zh' })
-  const heading = findAll(ui.tree(), node => node.type === 'h2')[0]
-  assert.equal(directText(heading), '会话归档')
   assert.ok(ui.text().includes('未归档'), 'the filter tabs are not localized')
-  const ctx = fakeClientContext({ uiWorkspace: fakeUiWorkspace() })
-  ctx.state.language = 'zh'
-  clientPlugin.apply(ctx)
-  const panel = ctx.state.registered.find(entry => entry.options.name === 'sidebar.panellist')
-  assert.equal(panel.options.label(), '归档')
+  assert.ok(ui.text().includes(ui.t('note.native')), 'the page note is not localized')
+  // The Plugins detail page above the section draws the bundle title, so the
+  // section must not repeat it with its own page heading.
+  assert.equal(findAll(ui.tree(), node => node.type === 'h2' || node.type === 'h3').length, 0,
+    'the page must not draw its own heading inside the plugin section')
 })
 
 /* ══ 6. page data projection ══════════════════════════════════════════════ */
@@ -1231,10 +1245,10 @@ await check('the README states the native semantics and the install command', ()
 await check('CONTRACT.md freezes the identities, data rows, and error semantics', () => {
   const contract = read('CONTRACT.md')
   for (const needle of [
-    'session-archiver', 'dsh-session-archiver', 'session-archive',
+    'session-archiver', 'dsh-session-archiver',
     'useSessions', 'useWorkspaces', 'uiWorkspace',
     'archiveSession', 'unarchiveSession', 'workspace/session-active', 'stopActivity',
-    'archivedSessionIds', 'updatedAt', 'sidebar.panellist',
+    'archivedSessionIds', 'updatedAt', 'plugins.bundle.config',
     'origin', 'Include subagent sessions', 'top-level conversations',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)

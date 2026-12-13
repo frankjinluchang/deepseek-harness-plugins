@@ -904,10 +904,11 @@ export async function applyToEntry(entry, values, warn = () => {}) {
  *   option's kind, default and allowed range.
  */
 export function apply(ctx, config = {}) {
-  // The bundle ships its own settings page, so suppress the auto-generated
-  // generic config form for this same row; otherwise one namespace renders two
-  // pages. This is a HOST call by construction: only the Host can register an
-  // instance page policy (`settings.configure`, see the ui-settings precedent
+  // The bundle ships its own page on the plugin's Plugins detail page, so
+  // suppress the auto-generated generic config form for this same row;
+  // otherwise the row would render a second, generic settings surface. This is
+  // a HOST call by construction: only the Host can register an instance page
+  // policy (`settings.configure`, see the ui-settings precedent
   // packages/client/ui-settings/src/index.ts:23-24). Guarded, because a policy
   // conflict must not fail the boot.
   ctx.inject(['settings'], child => child.effect(() => {

@@ -1,0 +1,19 @@
+{
+  "meta": {
+    "title": "Global token speed",
+    "description": "Adds a compact block at the sidebar foot showing global token throughput across every running Session, including subagent children: output, uncached input and cached input tokens per second over 3 s, 1 min, 10 min and 1 h windows. The block sits above Settings, becomes a 36px chip while the sidebar is collapsed to its 56px rail, and opens the full matrix in a card. The Host serves a JSON snapshot at /dsh-global-tps/state.json and the browser polls it about three times a second. External subagent backends (claude-code, codex, ACP) bypass the Host model stream and are not counted. Windows are in memory and reset on server restart. Turning the bundle off removes the block and the route. No message content is read or stored; the route is read-only and answers on the loopback listener.",
+    "detail": "docs/DETAIL.md"
+  },
+  "title": "Global token speed",
+  "output": "Output",
+  "input": "Uncached input",
+  "cache": "Cached input",
+  "outputShort": "out",
+  "inputShort": "in",
+  "cacheShort": "cache",
+  "expand": "Expand global token speed",
+  "collapse": "Collapse global token speed",
+  "close": "Close global token speed",
+  "reading.one": "⚡ {tps} tok/s · {sessions} session",
+  "reading.other": "⚡ {tps} tok/s · {sessions} sessions"
+}

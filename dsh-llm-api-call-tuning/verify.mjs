@@ -8,13 +8,13 @@
  * runtime, or constant regression cannot hide behind a stand-in. If any cannot
  * be resolved this file FAILS loudly
  * instead of skipping: a silent skip here would green-light a `Config` that
- * renders no settings section, or defaults that no longer match upstream.
+ * renders no detail page, or defaults that no longer match upstream.
  *
  * Run:
  *   DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/verify.mjs
  *
  * What it does NOT cover: the live mechanism against a booted Host (a real
- * settings save, the real nav row, next-request latency, or a live model call
+ * settings save, the real detail page, next-request latency, or a live model call
  * whose headers/body actually time out under the installed dispatcher) is a
  * deployment property, not this file. The dispatcher side effect is exercised
  * against a recording fake dispatcher and the Host's real `undici` globals;
@@ -74,7 +74,7 @@ async function check(label, body) {
 /**
  * Minimal React double: enough of `createElement`, `useId`, `useRef`,
  * `useState`, `useCallback`, `useEffect`, and `useSyncExternalStore` to drive
- * the settings page and its provider rows as trees of host elements.
+ * the detail page and its provider rows as trees of host elements.
  * @returns the stub React object plus its mount helper.
  */
 function createReactStub() {
@@ -687,12 +687,14 @@ function registrationByName(ctx, name) {
 /** The manual-retry dock registration (registered BEFORE the settings guard). */
 const dockRegistration = ctx => registrationByName(ctx, 'conversation.input.dock')
 
-/** The tuning settings section registration. */
-const settingsRegistration = ctx => registrationByName(ctx, 'settings.section')
+/** The tuning bundle-config registration. */
+const settingsRegistration = ctx => registrationByName(ctx, 'plugins.bundle.config')
 
 /**
- * Mount the real settings section against a fresh form set. The dock is
- * registered first on purpose, so the section is selected BY NAME.
+ * Mount the real config page against a fresh form set. The dock is
+ * registered first on purpose, so the cell is selected BY NAME. The real
+ * `plugins.bundle.config` seam spreads `{ view: 'page' }` over the injected
+ * face and passes no `form`; the keyed cell already belongs to this bundle.
  * @param options - passed through to {@link fakeContext}.
  * @returns the context, registration, injected face, and mounted page.
  */
@@ -701,7 +703,7 @@ function mountPage(options = {}) {
   clientPlugin.apply(ctx)
   const registration = settingsRegistration(ctx)
   const face = registration.options.inject()
-  const page = react.mount(registration.component, face)
+  const page = react.mount(registration.component, { ...face, view: 'page' })
   return { ctx, registration, face, page }
 }
 
@@ -770,7 +772,6 @@ await check('the manifest declares the frozen identity, bundle patch, engines, a
       '@deepseek-ai/dsh-client-locale',
       '@deepseek-ai/dsh-client-ui-conversation',
       '@deepseek-ai/dsh-client-ui-settings',
-      '@deepseek-ai/dsh-client-ui-settings-general',
       '@deepseek-ai/dsh-api-remotes',
     ],
     `dsh.client.inject drifted: ${JSON.stringify(manifest.dsh.client.inject)}`,
@@ -806,6 +807,14 @@ await check('both locale files carry the display metadata of a shipped dictionar
     assert.ok((locale.meta?.title ?? '').length > 0, `${file} meta.title is empty`)
     assert.equal(typeof locale.meta?.description, 'string', `${file} has no meta.description`)
     assert.ok((locale.meta?.description ?? '').length > 0, `${file} meta.description is empty`)
+  }
+})
+
+await check('both locale files declare a detail document that exists', () => {
+  for (const file of ['locale/en.json', 'locale/zh.json']) {
+    const detail = readJson(file).meta?.detail
+    assert.equal(typeof detail, 'string', `${file} has no meta.detail`)
+    assert.ok(existsSync(join(here, detail)), `${file} names ${detail}, which does not exist`)
   }
 })
 
@@ -1048,12 +1057,14 @@ await check("the provider-timeout keys are NOT fields of this plugin's Config: C
   )
 })
 
-await check('the loader id, host name, section id, locale NS, and dictionary NS all agree', () => {
+await check('the loader id, host name, config cell key, locale NS, and dictionary NS all agree', () => {
   const options = clientPluginApplyRegistration()
   assert.equal(host.name, patchRow[1], `index.js name ${host.name} and the loader entry id ${patchRow[1]} disagree`)
-  assert.equal(options?.id, 'llm-api-call-tuning', `the client section id drifted to ${String(options?.id)}`)
+  assert.equal(options?.name, 'plugins.bundle.config', `the client slot name drifted to ${String(options?.name)}`)
+  assert.equal(options?.key, 'dsh-llm-api-call-tuning', `the config cell key drifted to ${String(options?.key)}`)
   assert.equal(options?.locale, 'llm-api-call-tuning', `the client locale NS drifted to ${String(options?.locale)}`)
-  assert.equal(COPY.en.nav, localeEn.meta.title, 'the nav copy and locale/en.json meta.title disagree')
+  assert.ok(COPY.en.title, 'the page title copy is missing')
+  assert.equal(localeEn.meta.title, 'LLM API call tuning', 'locale/en.json meta.title drifted')
 })
 
 /** The section registration from one throwaway apply, used by identity checks. */
@@ -2033,7 +2044,7 @@ await check('README.zh.md carries the two fetch rows with an unset default and t
 
 await check('CONTRACT.md documents the identity, addresses, and exact operation shapes', () => {
   for (const token of [
-    'dsh-llm-api-call-tuning', 'llm-api-call-tuning', 'settings.section', 'order: 45',
+    'dsh-llm-api-call-tuning', 'llm-api-call-tuning', 'plugins.bundle.config',
     'llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai',
     "['retryPolicy']", "['providers', <id>, 'retryPolicy']",
     "'retryPolicy', 'mode'", "'retryPolicy', 'maxRetries'", "'retryPolicy', 'retryableCodes'",
@@ -2096,7 +2107,7 @@ await check('README.md and README.zh.md document install, the page location, the
     assert.ok(text.includes('pnpm dsh plugin --profile web add link:'), `${file} does not state the workspace install command`)
     assert.ok(text.includes('plugin_manager'), `${file} does not offer the plugin_manager alternative`)
     assert.ok(text.includes('dsh-llm-api-call-tuning'), `${file} does not name the bundle`)
-    assert.match(text, /order 45/, `${file} does not state the nav order`)
+    assert.match(text, /Plugins detail page|插件详情页|插件的插件详情页/, `${file} does not state the detail-page location`)
     assert.match(text, /npm/, `${file} does not carry the npm note`)
     for (const option of ALL_OPTIONS) {
       assert.ok(text.includes(`\`${option.key}\``), `${file} does not name the field ${option.key}`)
@@ -2434,32 +2445,32 @@ await check('the locale metadata descriptions mention the provider timeouts in b
 
 /* ══ 8. client registration and copy ═══════════════════════════════════════ */
 
-await check('apply registers the dock FIRST, then exactly one settings.section, with the frozen ids/order/label/locale', () => {
+await check('apply registers the dock FIRST, then exactly one plugins.bundle.config cell, keyed by the package name, with no id/order/label', () => {
   const loadingOwn = makeForms({ 'llm-api-call-tuning': new BoundForm('llm-api-call-tuning', loadingSnapshot) })
   const { ctx, registration } = mountPage({ forms: loadingOwn })
-  assert.deepEqual(ctx.state.injections, ['conversation.input.dock', 'settings.section'], `slots.inject was called with ${JSON.stringify(ctx.state.injections)}`)
+  assert.deepEqual(ctx.state.injections, ['conversation.input.dock', 'plugins.bundle.config'], `slots.inject was called with ${JSON.stringify(ctx.state.injections)}`)
   assert.equal(ctx.state.registered.length, 2, `apply registered ${ctx.state.registered.length} slots before the namespace was ready`)
   const dock = dockRegistration(ctx)
   assert.equal(dock.options.name, 'conversation.input.dock', `the dock slot name drifted to ${String(dock.options.name)}`)
   assert.equal(dock.options.id, 'manual-retry', `the dock id drifted to ${String(dock.options.id)}`)
   assert.equal(dock.options.order, 20, `the dock order drifted to ${String(dock.options.order)}`)
   assert.equal(dock.options.locale, 'llm-api-call-tuning', `the dock locale NS drifted to ${String(dock.options.locale)}`)
-  assert.equal(registration.options.name, 'settings.section', `the settings slot name drifted to ${String(registration.options.name)}`)
-  assert.equal(registration.options.id, 'llm-api-call-tuning', `the section id drifted to ${String(registration.options.id)}`)
-  assert.equal(registration.options.order, 45, `the section order drifted to ${String(registration.options.order)}`)
-  assert.equal(typeof registration.options.label, 'function', 'the section label must be a thunk: a plain string would not follow the locale revision')
-  assert.equal(registration.options.label(), EN.nav, 'the nav label does not resolve through the dictionary')
+  assert.equal(registration.options.name, 'plugins.bundle.config', `the config slot name drifted to ${String(registration.options.name)}`)
+  assert.equal(registration.options.key, 'dsh-llm-api-call-tuning', `the config cell key drifted to ${String(registration.options.key)}`)
+  assert.equal(registration.options.id, undefined, `a keyed cell must carry no list id: ${String(registration.options.id)}`)
+  assert.equal(registration.options.order, undefined, `the entry must carry no order: ${String(registration.options.order)}`)
+  assert.equal(registration.options.label, undefined, `the entry must carry no label: ${String(registration.options.label)}`)
   assert.equal(registration.options.locale, 'llm-api-call-tuning', `the locale NS drifted to ${String(registration.options.locale)}`)
   assert.equal(ctx.state.effects[0], 'dsh-llm-api-call-tuning: dictionaries', `the dictionary effect label drifted to ${String(ctx.state.effects[0])}`)
   assert.equal(ctx.state.dictionaries.length, 1, `apply registered ${ctx.state.dictionaries.length} dictionaries`)
   assert.equal(ctx.state.dictionaries[0].ns, 'llm-api-call-tuning', 'the dictionary NS drifted')
 })
 
-await check('the en and zh dictionaries carry the same 135-key set and every statically referenced key resolves', () => {
+await check('the en and zh dictionaries carry the same 134-key set and every statically referenced key resolves', () => {
   const en = COPY.en
   const zh = COPY.zh
   assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), 'the en and zh dictionaries do not carry identical key SETS')
-  assert.equal(Object.keys(en).length, 135, `the per-language dictionary key count drifted to ${Object.keys(en).length}`)
+  assert.equal(Object.keys(en).length, 134, `the per-language dictionary key count drifted to ${Object.keys(en).length}`)
   /* Static audit: every key the client can hand to its translate helper must
    * resolve in BOTH languages. Three sources are unioned so a new call site
    * cannot slip through:
@@ -2497,11 +2508,11 @@ await check('the en and zh dictionaries carry the same 135-key set and every sta
       referenced.add(family.template.replace(/\$\{[^}]+\}/, value))
     }
   }
-  const allowed = new Set(['remote.llm', 'remote.models', 'settings.section', 'conversation.input.dock'])
+  const allowed = new Set(['remote.llm', 'remote.models', 'plugins.bundle.config', 'conversation.input.dock'])
   for (const match of clientSource.matchAll(/'([a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)'/g)) {
     if (!allowed.has(match[1])) referenced.add(match[1])
   }
-  assert.equal(referenced.size, 135, `the static reference set drifted to ${referenced.size} keys; update the audit when the page gains a call site`)
+  assert.equal(referenced.size, 132, `the static reference set drifted to ${referenced.size} keys; update the audit when the page gains a call site`)
   const missing = [...referenced].filter(key => typeof en[key] !== 'string' || typeof zh[key] !== 'string').sort()
   assert.deepEqual(missing, [], `the client references dictionary keys missing from en/zh: ${JSON.stringify(missing)}`)
   /* Copy quality: English carries no CJK; every value in both languages is a
@@ -2518,7 +2529,7 @@ await check('the en and zh dictionaries carry the same 135-key set and every sta
   }
   /* The user-facing families the merged page depends on must be named. */
   for (const key of [
-    'nav', 'title', 'intro', 'global.heading', 'global.retriesHeading', 'global.save',
+    'title', 'intro', 'global.heading', 'global.retriesHeading', 'global.save',
     'global.saving', 'global.note', 'defaults.description', 'defaults.applyAll', 'defaults.applying',
     'defaults.applyAllNote', 'providers.heading', 'providers.description', 'providers.loading',
     'providers.unavailable', 'providers.error', 'providers.empty', 'routes.pickerLabel',
@@ -2580,16 +2591,16 @@ await check('the injected face carries exactly the four members, and the page ig
   const registration = settingsRegistration(ctx)
   const injected = registration.options.inject()
   assert.doesNotThrow(
-    () => react.mount(registration.component, { ...injected, close: () => { throw new Error('close must not be called') } }),
-    'the page called the shell close prop',
+    () => react.mount(registration.component, { ...injected, view: 'page' }),
+    'the page rejected the owner view prop',
   )
 })
 
-await check('a direct apply() without ctx.configForms registers the dock but no settings page (belt-and-braces; real compositions park the fiber first)', () => {
+await check('a direct apply() without ctx.configForms registers the dock but no bundle-config cell (belt-and-braces; real compositions park the fiber first)', () => {
   const ctx = fakeContext()
   Object.defineProperty(ctx, 'configForms', { value: undefined })
   assert.doesNotThrow(() => clientPlugin.apply(ctx), 'apply threw without configForms')
-  assert.equal(ctx.state.registered.filter(entry => entry.options?.name === 'settings.section').length, 0, 'a settings.section was registered without configForms')
+  assert.equal(ctx.state.registered.filter(entry => entry.options?.name === 'plugins.bundle.config').length, 0, 'a plugins.bundle.config was registered without configForms')
   assert.equal(ctx.state.registered.filter(entry => entry.options?.name === 'conversation.input.dock').length, 1, 'the dock must register even without configForms')
   assert.equal(ctx.state.dictionaries.length, 1, 'the dictionaries should still be registered')
 })
@@ -2628,7 +2639,17 @@ await check('the page renders ONE global card (retries + fetch timeouts) and ONE
   )
   assert.equal(textInputs(page.tree).length, 6, `the page root rendered ${textInputs(page.tree).length} text inputs (expected the global 4 retry + 2 fetch; route cards are child placeholders)`)
   const text = renderedText(page.tree)
-  for (const key of ['title', 'intro', 'global.description', 'global.retriesHeading', 'global.note', 'defaults.description', 'defaults.applyAllNote', 'fetch.description', 'providers.description']) {
+  /* The host detail page draws the bundle title and description above this section, so the
+   * section renders no page header of its own; `title`/`intro` stay dictionary-only copy. */
+  assert.equal(
+    findAll(page.tree, node => node.type === 'header' && node.props.className === 'dlct-header').length,
+    0,
+    'the section renders a page header the host detail page already draws',
+  )
+  for (const key of ['title', 'intro']) {
+    assert.equal(text.includes(EN[key]), false, `the section repeats the page-level "${key}" copy the host already draws`)
+  }
+  for (const key of ['global.description', 'global.retriesHeading', 'global.note', 'defaults.description', 'defaults.applyAllNote', 'fetch.description', 'providers.description']) {
     assert.ok(text.includes(EN[key]), `the merged page is missing the "${key}" copy`)
   }
   for (const key of ['global.save', 'defaults.applyAll', 'fetch.reset']) {
@@ -4911,7 +4932,7 @@ await check('a dock mounted without the connection service stays hidden and neve
   page.unmount()
 })
 
-/* ══ 17. cross-half contract and the settings page beside the dock ════════ */
+/* ══ 17. cross-half contract and the detail page beside the dock ════════ */
 
 await check('both halves agree on the channel, endpoints, poll cadence, cap, and the six manualRetry copy keys', async () => {
   const harness = manualRetryHost()
@@ -4948,10 +4969,10 @@ await check('the client declares the connection service its dock calls and resol
   page.unmount()
 })
 
-await check('the settings page still renders (and the dock stays hidden) when connection/webServer are unavailable', async () => {
+await check('the detail page still renders (and the dock stays hidden) when connection/webServer are unavailable', async () => {
   const headless = mountPage()
   await flush()
-  assert.equal(sectionCards(headless.page.tree).length, 2, 'the settings page stopped rendering without the browser services')
+  assert.equal(sectionCards(headless.page.tree).length, 2, 'the detail page stopped rendering without the browser services')
   assert.deepEqual(ctxEffectsOf(headless.ctx), ['dsh-llm-api-call-tuning: dictionaries'], 'the client registered extra effects')
   assert.equal(headless.ctx.state.injections.length, 2, 'the dock and settings slot registrations drifted')
   headless.page.unmount()

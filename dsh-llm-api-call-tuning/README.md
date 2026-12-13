@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-A DSH plugin that puts **one** Settings page behind the model-request retry policy of **every active
+A DSH plugin that puts **one** page on its own Plugins detail page behind the model-request retry policy of **every active
 model provider route**. DSH resolves one retry policy per route — retry mode, max retries, retryable
 failure codes, and a bounded exponential backoff with jitter (`packages/llm/llm/src/retry-policy.ts`) —
 but each provider owns its own copy (`llm-deepseek` and `llm-deepseek-account` under `retryPolicy`,
@@ -82,8 +82,8 @@ registry: installing from this checkout, an absolute path, or `npm pack` is the 
 
 ## Use
 
-Open **Settings** (the account menu at the bottom of the sidebar) and choose **LLM API call tuning**,
-the last nav row (section order 45). The page renders exactly two tiers:
+Open **Plugins**, select the **LLM API call tuning** plugin, and open its detail page. The page
+renders exactly two tiers:
 
 1. **Global settings** — one card, first, with two labeled sub-groups and one **Save global settings**:
    - **Retries** — one control for each of the six retry fields in the table below. These values are
@@ -403,10 +403,10 @@ side effects if the model re-issues the same tool calls, and the bar shows the p
 
 ## Troubleshooting
 
-- **The nav row is missing.** The bundle is not loaded into the active profile, or the page has not
+- **The page is missing.** The bundle is not loaded into the active profile, or the page has not
   been reloaded since the install. Check the install command aborted cleanly, do a full page reload,
-  and if the row is still absent restart the backend so the profile patch is read again. The row is
-  expected at the end of the Settings nav (order 45).
+  and if the entry is still absent restart the backend so the profile patch is read again. The page is
+  expected on the plugin's own Plugins detail page.
 - **A route card is missing.** Only routes that **deviate** are listed: a route whose effective retry
   policy equals the global retry values in every leaf and that stores no timeout leaf is not shown. Use
   the route picker to add it if you want to override it; picking writes nothing until you edit a field.
@@ -466,8 +466,9 @@ network, no server, no file writes — and resolves the **real** `@deepseek-ai/s
 vendored Cordis 4.2.0, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
-rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh
-copy parity (135 keys), the offered eleven retryable codes vs the six defaults (the exported offered-code
+rules, `apply()`, the client registration (one `plugins.bundle.config` cell keyed by the package name
+`dsh-llm-api-call-tuning`), the
+en/zh copy parity (134 keys), the offered eleven retryable codes vs the six defaults (the exported offered-code
 order, the `Config` union/default split, and `validateTune` membership), the client/host retry-default
 mirror (`CODE_RETRY_DEFAULTS` deep-equalled against the host `DEFAULT_TUNE`), the rendered two-tier layout
 (the single global card precedes the per-route
@@ -496,7 +497,7 @@ defensive unit path with a rejecting fake form; real settings-form refusals reso
 
 A green run reports `0 failed, 0 skipped` for its full check list and exits `0`. That is an offline
 contract check, not a live GUI test: it starts no Host or browser and does not exercise a real
-settings save, the real nav row, next-request latency, a real HTTP request whose headers/body/stream
+settings save, the real detail-page rendering, next-request latency, a real HTTP request whose headers/body/stream
 actually time out under the installed dispatcher, or a live provider route's timeout aborting a slow
 first token. Those remain deployment checks; the suite proves the
 wire contract and the dispatcher's shape, not the wire's timing.
@@ -506,7 +507,7 @@ wire contract and the dispatcher's shape, not the wire's timing.
 | File | Role |
 | --- | --- |
 | `index.js` | Host half: the six retry global-default fields and the two process-wide fetch fields (`Config`), `DEFAULT_TUNE`/`TUNE_OPTIONS`, `DEFAULT_FETCH`/`FETCH_KEYS`/`FETCH_OPTIONS`, frozen `PROVIDER_TIMEOUT_FIELDS`/`PROVIDER_TIMEOUT_KEYS`/`PROVIDER_TIMEOUT_OPTIONS` metadata, `validateTune()`, and `apply(ctx, config)`, which suppresses the auto page, installs/restores the opt-in fetch-timeout dispatcher wrapper, and registers the manual-retry listener plus its authenticated `state`/`decide` route. |
-| `client.js` | Browser half: the **LLM API call tuning** Settings section, rendered as one **Global settings** card and one **Per-route overrides** tier (route picker above the list, one merged retry + timeout card per deviating route), plus local validation and leaf-path writes through the provider forms and its own namespace, and the **manual-retry dock** above the composer (id `manual-retry`, order 20). |
+| `client.js` | Browser half: the **LLM API call tuning** detail page, rendered as one **Global settings** card and one **Per-route overrides** tier (route picker above the list, one merged retry + timeout card per deviating route), plus local validation and leaf-path writes through the provider forms and its own namespace, and the **manual-retry dock** above the composer (id `manual-retry`, order 20). |
 | `cordis.patch.yml` | Bundle patch that inserts the `llm-api-call-tuning` row with **no seed**. |
 | `locale/en.json`, `locale/zh.json` | Plugin display metadata for the Plugin Manager and Settings inventory. |
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client` injects, `exports`, `files`). |

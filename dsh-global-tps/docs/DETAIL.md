@@ -1,0 +1,1 @@
+**Global token throughput in the sidebar foot.** A compact block above Settings shows output, uncached input, and cached input tokens per second over 3 s / 1 min / 10 min / 1 h across every running Session, becomes a rail chip when the sidebar collapses, and opens the full 3×4 matrix in a card on click; there is no settings page.

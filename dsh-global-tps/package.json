@@ -1,0 +1,56 @@
+{
+  "name": "dsh-global-tps",
+  "version": "0.3.0-rc.1",
+  "private": false,
+  "type": "module",
+  "description": "Global real-time output tokens/second across all running DeepSeek Harness Sessions.",
+  "author": {
+    "name": "Luchang Jin",
+    "email": "ljin.luchang@gmail.com"
+  },
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jinluchang/deepseek-harness-plugins.git",
+    "directory": "dsh-global-tps"
+  },
+  "homepage": "https://github.com/jinluchang/deepseek-harness-plugins/tree/main/dsh-global-tps",
+  "bugs": { "url": "https://github.com/jinluchang/deepseek-harness-plugins/issues" },
+  "engines": { "dsh": "^0.3.0-rc.1" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "verify.mjs",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh.md",
+    "CONTRACT.md",
+    "LICENSE",
+    "docs"
+  ],
+  "scripts": {
+    "verify": "node verify.mjs"
+  },
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

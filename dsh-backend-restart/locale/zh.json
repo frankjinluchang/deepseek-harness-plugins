@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "DSH 后端重启",
-    "description": "在「通用」设置页末尾添加一个用于重启 DSH 后端进程的操作。"
+    "description": "在插件自己的详情页上添加一个用于重启 DSH 后端进程的操作。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

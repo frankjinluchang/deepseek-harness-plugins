@@ -2,11 +2,11 @@
 
 English | [中文](README.zh.md)
 
-A DSH plugin that puts **one** control in Settings for the compaction policy of **every agent
+A DSH plugin that puts **one** control on the plugin's own Plugins detail page for the compaction policy of **every agent
 preset in the active profile**. A profile usually declares several
 `@deepseek-ai/dsh-agent-preset` rows, each with its own `compaction-basic` child; this plugin owns the
 **full eleven-key `compaction-basic` policy surface** in its own row, renders it as the **Compaction
-tuner** Settings section, and applies it **in memory** to every mounted `compaction-basic` entry so all
+tuner** page on its own Plugins detail page, and applies it **in memory** to every mounted `compaction-basic` entry so all
 of them run the same tune. Today those values are edited by hand in each preset patch, and forgetting
 one preset leaves it on different compaction behaviour.
 
@@ -103,8 +103,8 @@ Nothing here is published to an npm registry.
 
 ## Use
 
-Open Settings (the account menu at the bottom of the sidebar, then **Settings**) and choose
-**Compaction tuner**, the last nav row. The page shows one control per owned option, in this order.
+Open **Plugins**, select the **Compaction tuner** plugin, and open its detail page. The page shows
+one control per owned option, in this order.
 The *Accepts* column is the allowed range the Host enforces (or that `compaction-basic` enforces at
 load, marked *upstream*); the *Code default* column is the upstream `compaction-basic` resolution
 fallback. **That code default is also what this install runs**: the bundle seeds nothing, so the tuner's
@@ -413,7 +413,7 @@ byte-identical.
 | File | Role |
 | --- | --- |
 | `index.js` | Host half: `OPTION_SPECS` declares all eleven options once (key, kind, code default, allowed range, schemastery field); owns them, finds every mounted `compaction-basic` entry, and applies the tune in memory. |
-| `client.js` | Browser half: the **Compaction tuner** Settings section, one control per option, its single atomic save, and the bold live-apply notice plus an optional **Restart backend** action (soft dependency on `dsh-backend-restart`). |
+| `client.js` | Browser half: the **Compaction tuner** detail page, one control per option, its single atomic save, and the bold live-apply notice plus an optional **Restart backend** action (soft dependency on `dsh-backend-restart`). |
 | `cordis.patch.yml` | Bundle patch that inserts the tuner row with **no seed**, so the tuner runs the upstream code defaults. |
 | `locale/en.json`, `locale/zh.json` | Plugin display metadata for the Plugin Manager and Settings inventory. |
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client` with the `connection` and model-catalog injects, `exports`, `files`). |
@@ -482,7 +482,7 @@ byte-identical.
   `@deepseek-ai/dsh-compaction-basic`, so it never reads or writes a pruner row. Making it tunable is a
   separate change with its own contract.
 - **Live verification is headless.** The five-preset run used a real DSH rc.1 process, but not a browser:
-  no real DOM render, nav row, or page-driven save round-trip is claimed here. The restart action's
+  no real DOM render, detail-page entry, or page-driven save round-trip is claimed here. The restart action's
   element tree and channel behaviour are pinned by the hermetic suite, and a real process restart and a
   real `location.reload()` were not exercised.
 - **No `node_modules`.** If `@deepseek-ai/schemastery` cannot be resolved from any of the plugin's

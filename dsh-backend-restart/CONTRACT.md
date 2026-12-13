@@ -6,8 +6,8 @@ Package directory: `dsh-backend-restart/` (installed into the active DSH profile
 
 The Plugin Manager already reports `application: 'restart-required'` for changes that need a new process
 generation (replaced JavaScript, moved packages), and its tool text tells the user to restart DSH by hand.
-This plugin turns that manual step into a **Restart backend** row on the General settings page, rendered as
-the last preference above the version line.
+This plugin turns that manual step into a **Restart backend** action on this plugin's own Plugins detail
+page.
 
 ## Host ↔ Client wire (do not change without updating both halves)
 
@@ -117,6 +117,6 @@ route here keeps the wire contract above on current Hosts without a composition 
 - Plain ESM JavaScript, no build step, no dependencies beyond `node:` builtins and the React the browser
   module table provides.
 - `locale/en.json` and `locale/zh.json` carry plugin **display metadata** only
-  (`meta.title`, `meta.description`) for the Plugin Manager and Settings inventory.
+  (`meta.title`, `meta.description`) for the Plugin Manager.
   Client UI copy is registered from the Client half through `ctx.locale.register(ns, locale, dict)`.
 - Style only with host theme tokens (`--dsw-alias-*`); do not import Harness Client packages.

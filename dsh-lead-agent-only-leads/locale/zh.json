@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "Lead 只负责带领",
-    "description": "选择「Lead 只负责带领」预设下非阻塞 Team Lead 可以使用的工具。"
+    "description": "选择「Lead 只负责带领」预设下非阻塞 Team Lead 可以使用的工具。",
+    "detail": "docs/DETAIL.zh.md"
   }
 }

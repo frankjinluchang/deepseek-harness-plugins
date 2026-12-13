@@ -114,9 +114,29 @@ const PRESET_ID = 'lead-agent-only-leads'
  */
 const DEFAULT_LEAD_TOOLS = Object.freeze([
   'ask_user_question',
-  'todo_write',
+  'timeline_tree',
+  'timeline_tasks',
+  'timeline_pull',
+  'timeline_read',
+  'timeline_reply',
   'exit_plan_mode',
   'present',
+])
+
+/**
+ * The Timeline planning tools, in catalog order. When any of them is visible in
+ * the Lead's scope the optional `todo_write` row steps aside: Timeline IS the
+ * planning tool (and a Timeline Host with `allowTodo: false` would refuse
+ * `todo_write` anyway). When NONE is visible — the Timeline bundle is not
+ * enabled — `todo_write` is restored as the fallback so the Lead never loses a
+ * planning tool. See `applyFallbackPlanning()` in `constrain()`.
+ */
+const TIMELINE_TOOLS = Object.freeze([
+  'timeline_tree',
+  'timeline_tasks',
+  'timeline_pull',
+  'timeline_read',
+  'timeline_reply',
 ])
 
 /**
@@ -145,12 +165,22 @@ const DEFAULT_DENIED_TOOLS = Object.freeze(['wait_agent'])
  * klass/def); `verify.mjs` deep-compares the two so they cannot drift.
  */
 export const LEAD_TOOL_CATALOG = Object.freeze([
-  // whitelist (35)
+  // whitelist (40)
   { name: 'read', klass: 'whitelist', def: false },
   { name: 'read_image', klass: 'whitelist', def: false },
   { name: 'glob', klass: 'whitelist', def: false },
   { name: 'grep', klass: 'whitelist', def: false },
   { name: 'ask_user_question', klass: 'whitelist', def: true },
+  // Optional planning rows: the five Timeline tools default ON and `todo_write`
+  // is their fallback. `resolveToolPolicy` keeps all of them by default;
+  // `applyFallbackPlanning()` in `constrain()` keeps exactly ONE set per scope:
+  // the Timeline tools when any is visible (the Timeline bundle is enabled),
+  // `todo_write` when none is. An explicit toggle on either side wins.
+  { name: 'timeline_tree', klass: 'whitelist', def: true },
+  { name: 'timeline_tasks', klass: 'whitelist', def: true },
+  { name: 'timeline_pull', klass: 'whitelist', def: true },
+  { name: 'timeline_read', klass: 'whitelist', def: true },
+  { name: 'timeline_reply', klass: 'whitelist', def: true },
   { name: 'todo_write', klass: 'whitelist', def: true },
   { name: 'bash', klass: 'whitelist', def: false },
   { name: 'pwsh', klass: 'whitelist', def: false },
@@ -267,6 +297,78 @@ export const name = 'lead-agent-only-leads'
 
 /** Services this plugin needs mounted before it can shrink a Lead. */
 export const inject = ['agents', 'tools', 'systemPrompt']
+
+/**
+ * The logical RPC channel this plugin's settings page reads the LIVE tool
+ * universe from. Absolute, channel-relative endpoint `catalog`, exactly like
+ * the Timeline bundle's `/timeline` channel
+ * (`packages/experimental/timeline/src/protocol.ts:19`).
+ */
+export const LIVE_CATALOG_CHANNEL = '/lead-agent-only-leads'
+/** The one endpoint the channel serves: the live tool universe, as a payload. */
+export const LIVE_CATALOG_ENDPOINT = 'catalog'
+
+/**
+ * Build the live tool universe for the settings page.
+ *
+ * The static `LEAD_TOOL_CATALOG` is the baseline; a bundle mounted after this
+ * plugin (the Timeline bundle's five tools are the case that motivated this)
+ * still has to be TOGGLED, and a toggle can only target a row that exists. The
+ * universe is therefore served live:
+ *
+ * - a name in `LEAD_TOOL_CATALOG` keeps its catalog metadata (`klass`, `def`);
+ * - a name the registry mounts but the catalog does not know becomes a
+ *   `whitelist` row with `def: false` — displayed, toggleable, and OFF by
+ *   default, because a mirror that silently granted new tools would widen the
+ *   Lead's surface on its own;
+ * - only `name` and `description` are carried from the registry: `execute` and
+ *   the other runtime fields must never leave the Host.
+ *
+ * A missing or empty tool root is not an error: the known catalog is still the
+ * universe (every catalog row stays displayed, whether mounted or not — the
+ * same honesty the static page already gives), with `live: false` so the page
+ * can say the mirror did not answer.
+ * @param {object} [options] - the injected reads.
+ * @param {() => ReadonlyArray<{ name: string, description?: string }>} [options.readAll]
+ *   reads the root tool view; `ctx.tools.getAll()` with no scope. A throw (a
+ *   missing root raises `ToolRegistryUnavailableError`) degrades to empty.
+ * @returns {{ revision: string, live: boolean, tools: Array<{ name: string, description: string, klass: string, def: boolean, live: boolean }> }}
+ *   the served payload. `revision` counts the live names, so a changed mount
+ *   set changes it (cache-busting); `live` says whether the read answered.
+ */
+export function buildLiveCatalog({ readAll } = {}) {
+  const catalogByName = new Map(LEAD_TOOL_CATALOG.map(entry => [entry.name, entry]))
+  const liveByName = new Map()
+  try {
+    for (const definition of readAll === undefined ? [] : readAll()) {
+      if (definition === null || typeof definition !== 'object') continue
+      const toolName = definition.name
+      if (typeof toolName !== 'string' || toolName.length === 0) continue
+      if (typeof definition.description !== 'string') continue
+      liveByName.set(toolName, definition.description)
+    }
+  } catch {
+    // The root registry is unavailable (no root loaded yet, or a composition
+    // throw): serve the known catalog with `live: false` instead of failing.
+  }
+  // Baseline order first (the catalog the page is written against), then the
+  // extra live names in registry order.
+  const rows = LEAD_TOOL_CATALOG.map(entry => ({
+    name: entry.name,
+    description: liveByName.get(entry.name) ?? '',
+    klass: entry.klass,
+    def: entry.def,
+    live: liveByName.has(entry.name),
+  }))
+  const known = new Set(LEAD_TOOL_CATALOG.map(entry => entry.name))
+  // Sorted, so a scope whose mount order varies still serves a deterministic
+  // page (the client merge sorts the same way).
+  const extraNames = [...liveByName.keys()].filter(toolName => !known.has(toolName)).sort()
+  for (const toolName of extraNames) {
+    rows.push({ name: toolName, description: liveByName.get(toolName), klass: 'whitelist', def: false, live: true })
+  }
+  return { revision: String(liveByName.size), live: liveByName.size > 0, tools: rows }
+}
 
 /**
  * Join already-formatted names the way the contract reads them: `A`, `A and B`,
@@ -454,15 +556,24 @@ export function volatileValue(value) {
  * `guard` tool is denied iff `tools[name] ?? def` is OFF. `none` entries never
  * contribute to either list.
  *
+ * Catalog-EXTERNAL names: the live-mirror policy. A tool some bundle mounts
+ * that `LEAD_TOOL_CATALOG` does not know is an implicit `whitelist` row with
+ * `def: false` — the same rule `buildLiveCatalog()` serves to the settings
+ * page — so an explicit `tools[name] = true` toggle actually KEEPS it instead
+ * of being dropped as unknown. An unknown tool gets no guard semantics; only
+ * known guard rows are denied. Passing `available` (the scope's tool names)
+ * scopes this to what the scope really mounts; without it the rule cannot fire.
+ *
  * Precedence: an explicitly configured legacy `leadTools`/`denyTools` array wins
  * WHOLESALE for its own list (backward compatibility). Absence of the key — not
  * an empty array — is what selects the catalog, which is exactly why `Config`
  * declares those keys without defaults.
  * @param {object} [config] - the row config.
+ * @param {readonly string[]} [available] - tool names visible in the Lead's scope.
  * @returns {{keep: string[], deny: string[], keepConfigured: boolean, denyConfigured: boolean}}
  *   the effective lists and whether each came from the legacy key.
  */
-export function resolveToolPolicy(config = {}) {
+export function resolveToolPolicy(config = {}, available) {
   const map = toolToggleMap(config)
   const legacyKeepValue = volatileValue(config.leadTools)
   const legacyDenyValue = volatileValue(config.denyTools)
@@ -475,8 +586,24 @@ export function resolveToolPolicy(config = {}) {
   const catalogDeny = LEAD_TOOL_CATALOG
     .filter(entry => entry.klass === 'guard' && !on(entry))
     .map(entry => entry.name)
+  const keep = legacyKeep === undefined ? catalogKeep : nameList(legacyKeep, DEFAULT_LEAD_TOOLS)
+  if (legacyKeep !== undefined || available === undefined) {
+    return {
+      keep,
+      deny: legacyDeny === undefined ? catalogDeny : nameList(legacyDeny, DEFAULT_DENIED_TOOLS),
+      keepConfigured: legacyKeep !== undefined,
+      denyConfigured: legacyDeny !== undefined,
+    }
+  }
+  // Catalog-external, mounted, explicitly toggled ON: implicit whitelist rows.
+  // The keep list stays catalog-ordered; the extra names trail it, sorted, so
+  // the list is deterministic for a scope whose mount order varies.
+  const known = new Set(LEAD_TOOL_CATALOG.map(entry => entry.name))
+  const extra = [...new Set(available)]
+    .filter(toolName => !known.has(toolName) && map[toolName] === true)
+    .sort()
   return {
-    keep: legacyKeep === undefined ? catalogKeep : nameList(legacyKeep, DEFAULT_LEAD_TOOLS),
+    keep: extra.length === 0 ? keep : [...keep, ...extra],
     deny: legacyDeny === undefined ? catalogDeny : nameList(legacyDeny, DEFAULT_DENIED_TOOLS),
     keepConfigured: legacyKeep !== undefined,
     denyConfigured: legacyDeny !== undefined,
@@ -674,6 +801,41 @@ function ensureTeamMode(agent, ctx) {
 }
 
 /**
+ * Resolve the optional planning pair: the five Timeline tools versus the single
+ * `todo_write` fallback. Both default ON in the catalog, so exactly one set is
+ * kept per scope:
+ *
+ * - at least one Timeline tool is visible → the Timeline tools are the
+ *   planning tools and `todo_write` steps aside (a Timeline Host with
+ *   `allowTodo: false` would refuse `todo_write` at execution anyway);
+ * - no Timeline tool is visible (the Timeline bundle is not enabled) →
+ *   `todo_write` is restored, so the Lead never loses a planning tool;
+ * - an explicit toggle wins: a Timeline tool toggled ON stays even when none is
+ *   visible, `todo_write` toggled ON stays alongside the Timeline tools, and a
+ *   tool toggled OFF never comes back.
+ *
+ * Returns a new list; it is a subset of the input.
+ * @param {readonly string[]} keep - the resolved keep list.
+ * @param {readonly string[]} available - tool names visible in the Lead's scope.
+ * @param {Record<string, boolean>} [toggles] - the sparse per-tool override map.
+ * @returns {string[]} the resolved planning keep list.
+ */
+export function resolvePlanningTools(keep, available, toggles = {}) {
+  const visible = new Set(available)
+  const timelineVisible = TIMELINE_TOOLS.some(tool => visible.has(tool))
+  if (timelineVisible) {
+    // Timeline is mounted: drop the `todo_write` fallback unless it was
+    // explicitly toggled ON (an explicit `tools.todo_write = true` wins).
+    return keep.filter(entry => entry !== 'todo_write' || toggles[entry] === true)
+  }
+  // No Timeline tool is visible: put `todo_write` back, unless it was toggled
+  // OFF explicitly (then the user meant to have no planning tool).
+  return keep.includes('todo_write') || toggles['todo_write'] === false
+    ? [...keep]
+    : [...keep, 'todo_write']
+}
+
+/**
  * Register the Lead's prompt contract, restriction, and denial guard for one
  * Agent, and return the disposers that undo exactly that.
  *
@@ -691,22 +853,40 @@ function constrain(agent, config, ctx) {
   const disposers = []
   const scopedTools = agent.ctx.tools
   const prompt = agent.ctx.systemPrompt
-  const policy = resolveToolPolicy(config)
   // What the Lead can reach once the restriction below has run, or `undefined`
   // when the scope could not be read. The contract text is built from THIS, so
   // it never claims a tool is hidden that the Lead actually keeps; `undefined`
   // keeps the catalog wording rather than guessing.
   let reachable
+  // The scope's tool names, or `undefined` when the read failed (a missing root
+  // raises). `constrain()` runs only for a Lead the services could resolve, so
+  // a failure here is exceptional: the policy then resolves catalog-only and
+  // the warn-and-keep path below leaves the Lead untouched — the same behavior
+  // the previous shape had.
+  let available
+  try {
+    available = scopedTools.getAll(agent).map(definition => definition.name)
+  } catch {
+    available = undefined
+  }
+  const policy = resolveToolPolicy(config, available)
 
   try {
-    const available = scopedTools.getAll(agent).map(definition => definition.name)
+    if (available === undefined) throw new Error('the Lead scope could not be read')
     reachable = available
     // The class-`guard` rows (the Team tools and the delegation tool) are
     // ordinary inherited tools in the current Host, so a restriction hides them
     // unless they are named. They are always named — an OFF one is refused by
     // the guard below instead of vanishing from the Lead's list — except under a
     // legacy `leadTools`, which wins wholesale.
-    const kept = selectLeadTools(policy.keep, available)
+    // The optional planning pair, resolved against what this scope mounts: the
+    // Timeline tools when any is visible, `todo_write` when none is. Both rows
+    // default ON in the catalog, so this is what keeps exactly one set; a
+    // legacy `leadTools` is an explicit list and is left exactly as written.
+    const planningKeep = policy.keepConfigured
+      ? policy.keep
+      : resolvePlanningTools(policy.keep, available, toolToggleMap(config))
+    const kept = selectLeadTools(planningKeep, available)
     const guardKeep = policy.keepConfigured ? [] : selectLeadTools(GUARD_TOOL_NAMES, available)
     const allow = [...kept, ...guardKeep]
     const restrictToNothing = () => {
@@ -727,17 +907,17 @@ function constrain(agent, config, ctx) {
         // toggles that name nothing this scope mounts. Skipping the restriction
         // here is the fail-open that once left an all-off Lead holding every
         // tool, so restrict to nothing instead.
-        const absent = policy.keep.filter(entry => !available.includes(entry))
+        const absent = planningKeep.filter(entry => !available.includes(entry))
         restrictToNothing()
         if (absent.length > 0) {
           warn(ctx, `${name}: ${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not mounted in this scope; the Lead keeps none of its preset tools`)
         }
       }
     } else {
-      if (!policy.keepConfigured && kept.length === 0 && policy.keep.length > 0) {
+      if (!policy.keepConfigured && kept.length === 0 && planningKeep.length > 0) {
         // The whitelist toggles named tools this scope does not mount (e.g.
         // `pwsh` on Linux); the Lead still keeps the Team tools, but say so.
-        const absent = policy.keep.filter(entry => !available.includes(entry))
+        const absent = planningKeep.filter(entry => !available.includes(entry))
         warn(ctx, `${name}: ${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not mounted in this scope; the Lead keeps only the Team tools`)
       }
       if (allow.length < available.length) {
@@ -873,6 +1053,38 @@ export function apply(ctx, config = {}) {
       warn(ctx, `${name}: the automatic settings page could not be suppressed: ${error instanceof Error ? error.message : String(error)}`)
       return () => {}
     }
+  }))
+
+  // Serve the LIVE tool universe to the bundle's settings page (client.js) over
+  // the plugin's own logical RPC channel, so a bundle mounted after this one —
+  // the Timeline bundle's five tools — shows up as toggle rows without anyone
+  // hand-editing `LEAD_TOOL_CATALOG`. `connection` is optional here: a
+  // composition without the browser connection (headless) simply has no page
+  // to serve, and the static catalog still drives the enforcement. The owner
+  // check follows the Timeline precedent (`packages/experimental/timeline/src/
+  // storage.ts:81`): the catalog carries no secret, but the settings page it
+  // feeds writes config, and only the local owner should read the Host's mount
+  // set.
+  ctx.inject(['connection'], child => child.effect(() => {
+    const connection = child.get?.('connection') ?? child.connection
+    if (connection === undefined || connection.rpc === undefined || typeof connection.rpc.handle !== 'function') return
+    return connection.rpc.handle(LIVE_CATALOG_CHANNEL, async (endpoint, _payload, _signal, peer) => {
+      if (endpoint !== LIVE_CATALOG_ENDPOINT || peer?.principal?.kind !== 'owner') {
+        return {
+          ok: false,
+          error: { code: 'lead-agent-only-leads/forbidden', message: 'Only the settings catalog endpoint serves this channel.', details: {} },
+        }
+      }
+      try {
+        return { ok: true, value: buildLiveCatalog({ readAll: () => ctx.get('tools').getAll() }) }
+      } catch (error) {
+        // `buildLiveCatalog` already degrades a read failure to the known
+        // catalog; a throw here means something else, and the client falls back
+        // to its static baseline on any failure.
+        warn(ctx, `${name}: the live tool catalog could not be served: ${error instanceof Error ? error.message : String(error)}`)
+        return { ok: false, error: { code: 'lead-agent-only-leads/request-failed', message: error instanceof Error ? error.message : 'The live tool catalog could not be built.', details: {} } }
+      }
+    })
   }))
 
   /**

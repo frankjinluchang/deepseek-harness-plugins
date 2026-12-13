@@ -4,8 +4,7 @@
 
 一个 DSH **Web 界面**插件页面，用来管理 DSH **原生**的会话归档标记：归档所选会话、
 按可配置的阈值批量归档旧会话（默认 30 天）、搜索与筛选与原生侧边栏相同的顶层会话，
-以及恢复已归档的会话。页面在主面板中显示为 **会话归档**，并在侧边栏面板列表中增加
-一个 **归档** 图标。
+以及恢复已归档的会话。页面位于本插件自己的插件详情页上。
 
 该页面**不拥有任何归档存储**。归档是工作区注册表的概念，DSH 已将其持久化在
 `workspace.json` 的 `global.archivedSessionIds` 中，由
@@ -58,7 +57,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiv
 
 ## 使用
 
-点击侧边栏面板列表中的 **归档** 图标。页面包含：
+打开 **插件**，选择 **Session archive** 插件并进入其详情页。页面包含：
 
 | 控件 | 行为 |
 | --- | --- |
@@ -87,8 +86,9 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiv
 | 恢复 | `ctx.get('uiWorkspace').unarchiveSession(sessionId)`。 |
 | 就绪条件 | `sessions.phase === 'ready'` 且 `workspaces.phase === 'ready'` 前操作保持禁用。 |
 
-页面的两个 id 都是 `session-archive`（`main` 键控槽的 key 与 `sidebar.panellist` 的 id），
-字典命名空间为 bundle 行 id `session-archiver`。契约冻结于 [CONTRACT.md](CONTRACT.md)。
+页面是以精确包名 `dsh-session-archiver` 为键的单个 `plugins.bundle.config` 单元，因此只在本插件自己的
+详情页上渲染；字典命名空间为 bundle 行 id `session-archiver`。契约冻结于
+[CONTRACT.md](CONTRACT.md)。
 
 ## 失败行为
 
