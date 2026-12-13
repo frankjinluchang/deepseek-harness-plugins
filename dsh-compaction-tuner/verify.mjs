@@ -733,16 +733,14 @@ await check('the client artifact requests only react from the baseline module ta
 await check('the host half has no default export and exposes the frozen named surface', () => {
   assert.equal('default' in host, false, 'index.js must not have a default export')
   for (const name of [
-    'name', 'inject', 'Config', 'schemaLibrary', 'DEFAULT_TUNE', 'TUNE_KEYS', 'TUNE_OPTIONS', 'TARGET_PRESET_PLUGIN',
-    'COMPACTION_ROW_ID', 'COMPACTION_PLUGIN', 'volatileValue', 'rawTune', 'liveTune', 'projectedTune', 'tuneProblem',
-    'findCompactionRow', 'readTune', 'withTune', 'retune', 'apply',
+    'name', 'inject', 'Config', 'schemaLibrary', 'DEFAULT_TUNE', 'TUNE_KEYS', 'TUNE_OPTIONS', 'APPLY_BACKOFF',
+    'COMPACTION_PLUGIN', 'volatileValue', 'rawTune', 'liveTune', 'projectedTune', 'tuneProblem',
+    'tunedChildConfig', 'applyToEntry', 'apply',
   ]) {
     assert.ok(name in host, `index.js is missing the export "${name}"`)
   }
   assert.equal(host.name, 'compaction-tuner', `index.js exported name drifted to ${String(host.name)}`)
-  assert.deepEqual([...host.inject], ['configEditor', 'loader'], `index.js inject drifted to ${JSON.stringify(host.inject)}`)
-  assert.equal(host.TARGET_PRESET_PLUGIN, '@deepseek-ai/dsh-agent-preset', 'TARGET_PRESET_PLUGIN drifted')
-  assert.equal(host.COMPACTION_ROW_ID, 'compaction-basic', 'COMPACTION_ROW_ID drifted')
+  assert.deepEqual([...host.inject], ['loader'], `index.js inject drifted to ${JSON.stringify(host.inject)}`)
   assert.equal(host.COMPACTION_PLUGIN, '@deepseek-ai/dsh-compaction-basic', 'COMPACTION_PLUGIN drifted')
 })
 
@@ -1238,42 +1236,6 @@ await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config
   )
 })
 
-await check('an empty modelPolicies table is unmanaged in both directions', async () => {
-  const ownTable = [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.4 }]
-  const withTable = {
-    plugins: [{
-      id: host.COMPACTION_ROW_ID,
-      name: host.COMPACTION_PLUGIN,
-      config: {
-        thresholdRatio: 0.8, headroomTokens: 65_536, retainRatio: 0.16, summarizationProvider: '',
-        summarizationModel: '', maxTokens: 65_536, compactionRetries: 1, maxOverflowRetries: 1,
-        auto: true, modelPolicies: ownTable,
-      },
-    }],
-  }
-  // (a) empty tuner table: the preset's own table must survive, and the row must
-  // be reported in `unmanaged` rather than silently looking like a no-op skip.
-  const untouched = createEditor([{ id: 'preset-own', name: host.TARGET_PRESET_PLUGIN, config: withTable }])
-  const first = await host.retune(untouched, {}, () => {})
-  assert.deepEqual(first.changed, [], `an empty tuner table changed a preset: ${JSON.stringify(first.changed)}`)
-  assert.deepEqual(first.unmanaged, ['preset-own'], `the row was not reported as unmanaged: ${JSON.stringify(first.unmanaged)}`)
-  assert.deepEqual(first.skipped, ['preset-own'], 'the row must also be reported as skipped')
-  assert.equal(untouched.edits.length, 0, 'an empty tuner table wrote a preset')
-  // (c) the same pass repeated: the unmanaged key must never become a difference,
-  // or an already-tuned preset would be rewritten on every pass.
-  const second = await host.retune(untouched, {}, () => {})
-  assert.equal(untouched.edits.length, 0, `the unmanaged key caused a rewrite loop: ${untouched.edits.length} edit(s)`)
-  assert.deepEqual(second.unmanaged, ['preset-own'], 'the unmanaged report did not repeat')
-  // (b) non-empty tuner table: it replaces the preset's table.
-  const replaced = createEditor([{ id: 'preset-own', name: host.TARGET_PRESET_PLUGIN, config: JSON.parse(JSON.stringify(withTable)) }])
-  const replacement = [{ provider: 'anthropic', model: 'claude-sonnet-4' }]
-  const third = await host.retune(replaced, { modelPolicies: replacement }, () => {})
-  assert.deepEqual(third.changed, ['preset-own'], 'a non-empty tuner table must replace the preset table')
-  assert.deepEqual(third.unmanaged, [], 'a managed table must not be reported as unmanaged')
-  const child = host.findCompactionRow(replaced.edits[0].next)
-  assert.deepEqual(child.config.modelPolicies, replacement, 'the non-empty table did not replace the preset table')
-})
-
 await check('projectedTune projects the derived maxTokens and exactly one retention form', () => {
   const defaults = host.projectedTune({})
   assert.deepEqual(defaults, {
@@ -1300,450 +1262,223 @@ await check('projectedTune projects the derived maxTokens and exactly one retent
   assert.equal(Object.hasOwn(defaults, 'retainTokens'), false, 'the ratio retention form must not carry retainTokens')
 })
 
-await check('readTune separates "no child" from "child with undeclared keys", and withTune refuses a childless preset', () => {
-  const childWithNoKeys = { plugins: [{ id: host.COMPACTION_ROW_ID, name: host.COMPACTION_PLUGIN, config: {} }] }
-  assert.deepEqual(host.readTune(childWithNoKeys), { ...host.DEFAULT_TUNE }, 'a child declaring no keys must read as DEFAULT_TUNE')
-  assert.equal(host.readTune({ plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona' }] }), undefined, 'a preset with no compaction child must read undefined')
-  assert.throws(() => host.withTune({ plugins: [{ id: 'persona' }] }, host.DEFAULT_TUNE), /no "compaction-basic" child/, 'withTune must throw for a childless preset')
-})
+/* ══ 4. the in-memory host mechanism ══════════════════════════════════════ */
 
-await check('readTune separates "no child" from "child with undeclared keys", and withTune refuses a childless preset', () => {
-  const childWithNoKeys = { plugins: [{ id: host.COMPACTION_ROW_ID, name: host.COMPACTION_PLUGIN, config: {} }] }
-  assert.deepEqual(host.readTune(childWithNoKeys), { ...host.DEFAULT_TUNE }, 'a child declaring no keys must read as DEFAULT_TUNE')
-  assert.equal(host.readTune({ plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona' }] }), undefined, 'a preset with no compaction child must read undefined')
-  assert.throws(() => host.withTune({ plugins: [{ id: 'persona' }] }, host.DEFAULT_TUNE), /no "compaction-basic" child/, 'withTune must throw for a childless preset')
-})
-
-/* ══ 4. the host mechanism, driven through retune() ════════════════════════ */
-
-const LIVE = { thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 3 }
-const EXPR = { __jsExpr: 'ctx.config.budget ?? 4096' }
+let entryUid = 0
 
 /**
- * A preset row config shaped like a shipped one: a persona sibling, a
- * `cordis:group` compaction group carrying the compaction child, and a second
- * group sibling that must survive untouched.
- * @param compactionConfig - the compaction child's own config.
- * @returns a fresh preset config.
+ * Build a loader-entry double shaped like the subset `applyToEntry()` uses.
+ * @param options - `id`, raw `config`, fiber `state` (undefined = no fiber),
+ *   and an optional `validate` called by the fiber's `resolveConfig`.
+ * @returns the entry, its fiber double, and its recorded updates.
  */
-function presetConfig(compactionConfig) {
-  return {
-    id: 'standard',
-    order: 1,
-    description: 'A preset description',
-    plugins: [
-      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'You are a coding agent.', marker: EXPR } },
-      {
-        id: 'compaction',
-        name: 'cordis:group',
-        group: true,
-        isolate: { compaction: true },
-        config: [
-          { id: host.COMPACTION_ROW_ID, name: host.COMPACTION_PLUGIN, config: compactionConfig },
-          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
-          { id: 'tool-result-pruner', name: '@deepseek-ai/dsh-compaction-tool-result-pruner', config: { thresholdChars: 8192 } },
-        ],
+function makeEntry({ id = 'compaction-basic', config = {}, state = 2, validate } = {}) {
+  entryUid += 1
+  const options = { id, name: host.COMPACTION_PLUGIN, config }
+  const entry = {
+    options,
+    parent: { data: [options] },
+    disabled: false,
+    updates: [],
+    fiber: state === undefined ? undefined : {
+      uid: entryUid,
+      state,
+      effectiveConfig: config,
+      resolveConfig(candidate) {
+        if (validate !== undefined) validate(candidate)
+        return candidate
       },
-      { id: 'delegation', name: 'cordis:group', group: true, config: [{ id: 'tool-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control' }] },
-    ],
-  }
-}
-
-/**
- * Build a fake `ctx.configEditor` over fixture rows.
- * @param rows - `{id, name, config, inherited, fail}` fixture rows.
- * @returns the editor double plus its recorded edits.
- */
-function createEditor(rows) {
-  const state = rows.map(row => ({
-    entry: { options: { id: row.id, name: row.name, config: row.config } },
-    inherited: row.inherited,
-    fail: row.fail === true,
-  }))
-  const edits = []
-  return {
-    edits,
-    configuration: () => state.map(item => ({ entry: item.entry, inherited: item.inherited })),
-    async edit(entry, change) {
-      const item = state.find(candidate => candidate.entry === entry)
-      if (item === undefined) throw new Error(`unknown entry ${String(entry?.options?.id)}`)
-      if (item.fail) throw new Error('the entry is owned by a home patch or a --patch overlay')
-      const next = change(entry.options.config, item.inherited)
-      edits.push({ id: entry.options.id, next })
-      item.entry = { ...entry, options: { ...entry.options, config: next } }
-      return next
+    },
+    async update(patch) {
+      entry.fiber.resolveConfig(patch.config)
+      entry.options.config = patch.config
+      entry.fiber.effectiveConfig = patch.config
+      entry.fiber.state = 2
+      entry.updates.push(patch)
     },
   }
+  return entry
 }
 
-/** Fixture rows exercising every branch of retune(). */
-function fixtureRows() {
-  const standard = presetConfig({ thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2, prunerBudget: EXPR })
-  const minimal = presetConfig({})
-  minimal.plugins[1].config[0].id = 'compact'
-  const tuned = presetConfig({ ...LIVE })
-  const inherited = presetConfig({ thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 })
-  return {
-    standard,
-    minimal,
-    tuned,
-    inherited,
-    rows: [
-      { id: 'preset-standard', name: host.TARGET_PRESET_PLUGIN, config: standard },
-      { id: 'preset-minimal', name: host.TARGET_PRESET_PLUGIN, config: minimal },
-      { id: 'preset-cordis', name: host.TARGET_PRESET_PLUGIN, config: tuned },
-      { id: 'preset-bare', name: host.TARGET_PRESET_PLUGIN, config: { id: 'bare', plugins: [{ id: 'persona', name: '@deepseek-ai/dsh-persona' }] } },
-      {
-        id: 'preset-conflicted',
-        name: host.TARGET_PRESET_PLUGIN,
-        config: presetConfig({ thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 }),
-        fail: true,
-      },
-      { id: 'preset-inherited', name: host.TARGET_PRESET_PLUGIN, config: {}, inherited },
-      { id: 'ui-chat', name: '@deepseek-ai/dsh-client-ui-chat', config: { transcriptView: 'verbose' } },
-    ],
-  }
-}
+/** A tune with one non-default value per family, plus an unmanaged default table. */
+const NEW_TUNE = { thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 3 }
 
-const first = fixtureRows()
-const editor = createEditor(first.rows)
-const warnings = []
-const passOne = await host.retune(editor, LIVE, message => warnings.push(message))
-
-await check('one retune pass writes each out-of-tune preset exactly once, in configuration order', () => {
-  assert.deepEqual(passOne.changed, ['preset-standard', 'preset-minimal', 'preset-inherited'], `changed drifted: ${JSON.stringify(passOne.changed)}`)
-  assert.deepEqual(passOne.skipped, ['preset-cordis', 'preset-bare'], `skipped drifted: ${JSON.stringify(passOne.skipped)}`)
-  assert.equal(passOne.refused, undefined, `a valid tune must not be refused, got ${String(passOne.refused)}`)
-  assert.deepEqual(editor.edits.map(edit => edit.id), ['preset-standard', 'preset-minimal', 'preset-inherited'], `the edits drifted: ${JSON.stringify(editor.edits.map(edit => edit.id))}`)
-})
-
-await check('the tune lands inside the compaction-basic child of every written preset', () => {
-  for (const edit of editor.edits) {
-    const child = host.findCompactionRow(edit.next)
-    assert.ok(child !== undefined, `${edit.id}: no compaction-basic child in the written config`)
-    for (const [field, value] of Object.entries(LIVE)) {
-      assert.equal(child.config?.[field], value, `${edit.id}: ${field} is ${String(child.config?.[field])}, expected ${String(value)}`)
-    }
-  }
-})
-
-await check('every sibling row and every {__jsExpr} map survives the write verbatim', () => {
-  const written = editor.edits.find(edit => edit.id === 'preset-standard').next
-  const original = first.standard
-  assert.notEqual(written, original, 'withTune must return a clone, not the original object')
-  assert.deepEqual(written.plugins[0], original.plugins[0], 'the persona sibling row changed')
-  assert.deepEqual(written.plugins[1].config[1], original.plugins[1].config[1], 'the command-compact sibling child changed')
-  assert.deepEqual(written.plugins[1].config[2], original.plugins[1].config[2], 'the tool-result-pruner sibling child changed')
-  assert.deepEqual(written.plugins[2], original.plugins[2], 'the delegation group sibling changed')
-  assert.equal(written.id, original.id, 'the preset id changed')
-  assert.equal(written.order, original.order, 'the preset order changed')
-  assert.deepEqual(written.plugins[1].config[0].config.prunerBudget, EXPR, 'the {__jsExpr} map inside the compaction child was not preserved')
-  assert.deepEqual(written.plugins[0].config.marker, EXPR, 'the {__jsExpr} map in a sibling row was not preserved')
-  assert.equal(original.plugins[1].config[0].config.thresholdRatio, 0.5, 'the fixture config was mutated in place')
-})
-
-await check('a preset whose declared config is empty is tuned from the inherited layer', () => {
-  const written = editor.edits.find(edit => edit.id === 'preset-inherited').next
-  assert.ok(written !== undefined, 'the inherited-config preset was not written')
-  assert.deepEqual(written.plugins[0], first.inherited.plugins[0], 'the inherited sibling rows were not carried into the replacement config')
-  const child = host.findCompactionRow(written)
-  assert.equal(child.config.thresholdRatio, LIVE.thresholdRatio, 'the inherited compaction child was not tuned')
-})
-
-await check('a preset already carrying the live tune is skipped without any write', () => {
-  assert.ok(passOne.skipped.includes('preset-cordis'), 'the already-tuned preset was not skipped')
-  assert.ok(!editor.edits.some(edit => edit.id === 'preset-cordis'), 'the already-tuned preset was rewritten')
-})
-
-await check('a second identical pass performs NO edit at all (compare-and-skip)', async () => {
-  const before = editor.edits.length
-  const second = await host.retune(editor, LIVE, message => warnings.push(message))
-  assert.deepEqual(second.changed, [], `the second pass rewrote ${JSON.stringify(second.changed)}`)
-  assert.equal(editor.edits.length, before, `the second pass added ${editor.edits.length - before} edit(s)`)
-  assert.ok(second.skipped.includes('preset-standard'), 'the now-tuned preset was not reported as skipped')
-})
-
-await check('the live tune is read from a schemastery-validated (volatile-wrapped) config too', async () => {
-  const wrapped = host.Config({ thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 3 })
-  const fixture = fixtureRows()
-  const wrappedEditor = createEditor(fixture.rows)
-  const result = await host.retune(wrappedEditor, wrapped, () => {})
-  assert.deepEqual(result.changed, ['preset-standard', 'preset-minimal', 'preset-inherited'], `a wrapped config did not drive the same writes: ${JSON.stringify(result.changed)}`)
-})
-
-await check('a preset without a compaction-basic child is skipped with NO warning and no edit', async () => {
-  const fixture = fixtureRows()
-  const bareEditor = createEditor(fixture.rows)
-  const bareWarnings = []
-  const result = await host.retune(bareEditor, LIVE, message => bareWarnings.push(message))
-  assert.ok(result.skipped.includes('preset-bare'), `the childless preset was not reported as skipped: ${JSON.stringify(result.skipped)}`)
-  assert.ok(!bareEditor.edits.some(edit => edit.id === 'preset-bare'), 'the childless preset was written')
-  assert.ok(!bareWarnings.some(message => message.includes('preset-bare')), `the childless preset warned: ${JSON.stringify(bareWarnings)}`)
-})
-
-await check('an inconsistent retainRatio >= thresholdRatio writes NOTHING and logs one warning', async () => {
-  const fixture = fixtureRows()
-  const refusedEditor = createEditor(fixture.rows)
-  const refusedWarnings = []
-  const result = await host.retune(refusedEditor, { thresholdRatio: 0.2, retainRatio: 0.3, compactionRetries: 1 }, message => refusedWarnings.push(message))
-  assert.equal(typeof result.refused, 'string', 'an inconsistent pair must be refused')
-  assert.match(result.refused, /smaller than thresholdRatio/, `the refusal text drifted: ${String(result.refused)}`)
-  assert.deepEqual(result.changed, [], 'a refused tune must change nothing')
-  assert.deepEqual(result.skipped, [], 'a refused tune must not report skips')
-  assert.equal(refusedEditor.edits.length, 0, `a refused tune wrote ${refusedEditor.edits.length} edit(s)`)
-  assert.equal(refusedWarnings.length, 1, `a refused tune logged ${refusedWarnings.length} warning(s)`)
-  assert.match(refusedWarnings[0], /no preset was changed/, `the refusal warning drifted: ${refusedWarnings[0]}`)
-})
-
-await check('one rejected edit is logged and does not stop the remaining presets', async () => {
-  const fixture = fixtureRows()
-  const rows = [
-    fixture.rows.find(row => row.id === 'preset-conflicted'),
-    ...fixture.rows.filter(row => row.id !== 'preset-conflicted'),
-  ]
-  const conflictEditor = createEditor(rows)
-  const conflictWarnings = []
-  const result = await host.retune(conflictEditor, LIVE, message => conflictWarnings.push(message))
-  assert.equal(conflictWarnings.length, 1, `expected one warning naming the refused row, got ${JSON.stringify(conflictWarnings)}`)
-  assert.match(conflictWarnings[0], /preset-conflicted/, `the warning does not name the entry id: ${conflictWarnings[0]}`)
-  assert.match(conflictWarnings[0], /home patch|--patch overlay/, `the conflict warning drifted: ${conflictWarnings[0]}`)
-  assert.ok(!conflictEditor.edits.some(edit => edit.id === 'preset-conflicted'), 'the conflicted preset was edited')
-  assert.deepEqual(result.changed, ['preset-standard', 'preset-minimal', 'preset-inherited'], `the rejection stopped the other presets: ${JSON.stringify(result.changed)}`)
-})
-
-await check('withTune deletes the retention counterpart instead of leaving the pair side by side', () => {
-  const ratioTune = host.withTune(presetConfig({ retainTokens: 4096, thresholdRatio: 0.5 }), { thresholdRatio: 0.5 })
-  const ratioChild = host.findCompactionRow(ratioTune).config
-  assert.equal(ratioChild.retainRatio, 0.16, 'the ratio form did not write retainRatio')
-  assert.equal(Object.hasOwn(ratioChild, 'retainTokens'), false, 'withTune left retainTokens next to retainRatio, which compaction-basic rejects at load (config.ts:292-294)')
-  const tokenTune = host.withTune(presetConfig({ retainRatio: 0.15, thresholdRatio: 0.5 }), { thresholdRatio: 0.5, retainTokens: 4096 })
-  const tokenChild = host.findCompactionRow(tokenTune).config
-  assert.equal(tokenChild.retainTokens, 4096, 'the token form did not write retainTokens')
-  assert.equal(Object.hasOwn(tokenChild, 'retainRatio'), false, 'withTune left retainRatio next to retainTokens')
-})
-
-await check('behaviour preservation: a preset that omits every option is NOT rewritten on the code defaults', async () => {
-  // This is the executable form of the behaviour-preservation rule: with the
-  // tuner on its code defaults, a preset whose compaction child declares none of
-  // the eleven keys already runs them, so the pass must skip it with no write.
-  const untouched = presetConfig({})
-  const untouchedEditor = createEditor([{ id: 'preset-untouched', name: host.TARGET_PRESET_PLUGIN, config: untouched }])
-  const result = await host.retune(untouchedEditor, {}, () => {})
-  assert.deepEqual(result.changed, [], `a preset that omits every option was rewritten: ${JSON.stringify(result.changed)}`)
-  assert.deepEqual(result.skipped, ['preset-untouched'], 'the untouched preset must be reported as skipped')
-  assert.equal(untouchedEditor.edits.length, 0, 'writing the code defaults changed a preset that already ran them')
-})
-
-await check('a stored legacy seed is still projected into a preset that omits the seeded keys', async () => {
-  // Regression test for profiles installed before the mount patch stopped
-  // seeding: their stored `0.5 / 0.15 / 2` must keep reaching the presets.
-  const untouched = presetConfig({})
-  const seededEditor = createEditor([{ id: 'preset-untouched', name: host.TARGET_PRESET_PLUGIN, config: untouched }])
-  const result = await host.retune(seededEditor, LEGACY_SEED, () => {})
-  assert.deepEqual(result.changed, ['preset-untouched'], 'the seeded keys must reach a preset that omits them')
-  const child = host.findCompactionRow(seededEditor.edits[0].next).config
-  assert.equal(child.thresholdRatio, 0.5, 'the seeded thresholdRatio was not projected')
-  assert.equal(child.retainRatio, 0.15, 'the seeded retainRatio was not projected')
-  assert.equal(child.compactionRetries, 2, 'the seeded compactionRetries was not projected')
-})
-
-/* ══ 5. apply(): the three triggers and the fiber read ═════════════════════ */
-
-/** Await the debounced pass, which `schedule()` arms through `setTimeout(..., 0)`. */
-const settle = () => new Promise(resolve => { setTimeout(resolve, 10) })
-
-/** Preset rows that all already carry the legacy mount-time tune, so the mount pass is a no-op. */
-function applyRows() {
-  const tune = { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 }
-  const minimal = presetConfig({ ...tune })
-  minimal.plugins[1].config[0].id = 'compact'
-  return [
-    { id: 'preset-standard', name: host.TARGET_PRESET_PLUGIN, config: presetConfig({ ...tune }) },
-    { id: 'preset-minimal', name: host.TARGET_PRESET_PLUGIN, config: minimal },
-  ]
-}
-
-/** Sentinel for a service read that throws instead of resolving. */
-const EDITOR_THROWS = Symbol('editor-throws')
-
-/**
- * Mount the host half on a fake ctx carrying the three trigger seams, the
- * settings-suppression seam, and the candidate editors the walk resolves.
- * @param config - the object `apply` captures (the row's mount config).
- * @param fiber - the row's fiber double, or undefined to exercise the fallback.
- * @param editorSpec - one editor shared by both service reads, or
- *   `{property, lookup}` to give the guarded property read and the guarded
- *   service lookup DIFFERENT candidates (`EDITOR_THROWS` makes that read throw).
- * @returns the editor, the recorded effects and warnings, and the drivers.
- */
-function mountApply(config, fiber, editorSpec = createEditor(applyRows())) {
-  const spec = editorSpec !== null && typeof editorSpec === 'object' && ('property' in editorSpec || 'lookup' in editorSpec)
-    ? editorSpec
-    : { property: editorSpec, lookup: editorSpec }
+/** Start a host double with a mutable live row config and recorded triggers. */
+function mountHost({ entries = [], config = {}, fiber } = {}) {
   const handlers = new Map()
-  const effects = []
-  const configureCalls = []
   const warnings = []
+  const effects = []
   const ctx = {
-    fiber,
-    get configEditor() {
-      if (spec.property === EDITOR_THROWS) throw new Error('configEditor is not injected')
-      return spec.property
-    },
+    fiber: fiber === undefined ? { config: { ...config } } : fiber,
+    loader: { entries: () => entries[Symbol.iterator]() },
     logger: { warn: message => warnings.push(message) },
-    get: name => {
-      if (name !== 'configEditor') return undefined
-      if (spec.lookup === EDITOR_THROWS) throw new Error('configEditor lookup failed')
-      return spec.lookup
-    },
     on(event, handler) {
       const list = handlers.get(event)
       if (list === undefined) handlers.set(event, [handler])
       else list.push(handler)
     },
     effect(callback, label) {
-      effects.push({ label, disposer: callback() })
+      const disposer = callback()
+      effects.push({ label, disposer })
       return () => {}
     },
-    inject(services, callback) {
+    inject(_services, callback) {
       callback({
-        effect: (cb, label) => { effects.push({ label, disposer: cb() }); return () => {} },
-        settings: {
-          configure: (options, fiberRef) => { configureCalls.push({ options, fiberRef }); return () => {} },
+        effect: (inner, label) => {
+          const disposer = inner()
+          effects.push({ label, disposer })
+          return () => {}
         },
+        settings: { configure: () => () => {} },
       })
     },
   }
   host.apply(ctx, config)
   return {
-    editor: spec.property === EDITOR_THROWS ? spec.lookup : spec.property,
-    effects,
-    configureCalls,
+    ctx,
     warnings,
-    emit: (event, ...payload) => { for (const handler of handlers.get(event) ?? []) handler(...payload) },
     events: () => [...handlers.keys()].sort(),
+    emit: (event, ...payload) => { for (const handler of handlers.get(event) ?? []) handler(...payload) },
     dispose: label => {
-      const entry = effects.find(candidate => candidate.label === label)
-      if (entry !== undefined && typeof entry.disposer === 'function') entry.disposer()
+      const record = effects.find(candidate => candidate.label === label)
+      if (record !== undefined && typeof record.disposer === 'function') record.disposer()
     },
   }
 }
 
-/** The tune the settings row mounts with, and the tune a live save commits. */
-const CAPTURED = { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 }
-const SAVED = { thresholdRatio: 0.62, retainRatio: 0.21, compactionRetries: 4 }
+/** Let the debounced pass and any 50 ms pending retry run. */
+const settleHost = (ms = 180) => new Promise(resolve => setTimeout(resolve, ms))
 
-await check('apply wires all three trigger seams and suppresses the generated form with the row fiber', () => {
-  const fiber = { config: { ...CAPTURED } }
-  const ui = mountApply({ ...CAPTURED }, fiber)
-  assert.deepEqual(
-    ui.events(),
-    ['app-boot/config-reload', 'loader/entry-init', 'loader/volatile-update'],
-    `apply subscribed to ${JSON.stringify(ui.events())}, not the three frozen seams`,
-  )
-  assert.equal(ui.configureCalls.length, 1, `settings.configure was called ${ui.configureCalls.length} times`)
-  assert.deepEqual(JSON.parse(JSON.stringify(ui.configureCalls[0].options)), { auto: false }, 'the auto-generated form was not suppressed')
-  assert.equal(ui.configureCalls[0].fiberRef, fiber, 'settings.configure must receive the row fiber')
+await check('apply subscribes to entry-init, the volatile save, and the recompose fallback', () => {
+  const ui = mountHost()
+  assert.deepEqual(ui.events(), ['app-boot/config-reload', 'loader/entry-init', 'loader/volatile-update'], `apply subscribed to ${JSON.stringify(ui.events())}`)
 })
 
-await check('an app-boot/config-reload emit tunes from ctx.fiber.config, not the stale object apply captured', async () => {
-  const fiber = { config: { ...CAPTURED } }
-  const ui = mountApply({ ...CAPTURED }, fiber)
-  await settle()
-  assert.equal(ui.editor.edits.length, 0, `the mount-time pass wrote ${ui.editor.edits.length} edit(s); the rows already carried the captured tune`)
-  // The Settings save lands in the row's own resolved config; the object `apply`
-  // captured is left stale. This is the shipped regression: without the reload
-  // seam nothing schedules, and reading the captured object would skip anyway.
-  fiber.config = { ...SAVED }
-  ui.emit('app-boot/config-reload')
-  await settle()
-  assert.ok(ui.editor.edits.length > 0, 'the config-reload emit scheduled no write: the reload trigger seam is missing')
-  for (const edit of ui.editor.edits) {
-    const child = host.findCompactionRow(edit.next)
-    assert.equal(child.config.thresholdRatio, SAVED.thresholdRatio, `${edit.id}: read thresholdRatio ${String(child.config.thresholdRatio)} from the stale captured object instead of the fiber value ${String(SAVED.thresholdRatio)}`)
-    assert.equal(child.config.retainRatio, SAVED.retainRatio, `${edit.id}: read retainRatio ${String(child.config.retainRatio)} instead of the fiber value`)
-    assert.equal(child.config.compactionRetries, SAVED.compactionRetries, `${edit.id}: read compactionRetries ${String(child.config.compactionRetries)} instead of the fiber value`)
-  }
-})
-
-await check('loader/volatile-update still schedules a pass that reads the fiber values', async () => {
-  const fiber = { config: { ...CAPTURED } }
-  const ui = mountApply({ ...CAPTURED }, fiber)
-  await settle()
-  fiber.config = { ...SAVED }
+await check('an initial entry is applied in memory and an already-tuned entry is skipped', async () => {
+  const entry = makeEntry()
+  const ui = mountHost({ entries: [entry], config: NEW_TUNE })
+  await settleHost()
+  assert.equal(entry.updates.length, 1, `the initial pass performed ${entry.updates.length} update(s), expected 1`)
+  assert.equal(entry.options.config.thresholdRatio, 0.6, 'the initial pass did not install the tune')
+  assert.equal(entry.options.config.retainRatio, 0.2, 'the retention ratio was not installed')
+  assert.equal(Object.hasOwn(entry.options.config, 'retainTokens'), false, 'the projection left retainTokens behind')
+  // A second trigger at the same values must not remount the engine.
   ui.emit('loader/volatile-update')
-  await settle()
-  assert.ok(ui.editor.edits.length > 0, 'the volatile-update emit scheduled no write')
-  const child = host.findCompactionRow(ui.editor.edits[0].next)
-  assert.equal(child.config.thresholdRatio, SAVED.thresholdRatio, `the volatile-update pass read ${String(child.config.thresholdRatio)}, not the fiber value`)
+  await settleHost()
+  assert.equal(entry.updates.length, 1, `the second pass rewrote an already-tuned entry (${entry.updates.length} updates)`)
 })
 
-await check('a repeated reload emit performs no further write (compare-and-skip holds live)', async () => {
-  const fiber = { config: { ...CAPTURED } }
-  const ui = mountApply({ ...CAPTURED }, fiber)
-  await settle()
-  fiber.config = { ...SAVED }
-  ui.emit('app-boot/config-reload')
-  await settle()
-  const afterFirst = ui.editor.edits.length
-  assert.ok(afterFirst > 0, 'the first reload emit wrote nothing')
-  ui.emit('app-boot/config-reload')
-  ui.emit('app-boot/config-reload')
-  await settle()
-  assert.equal(ui.editor.edits.length, afterFirst, `repeated reload emits added ${ui.editor.edits.length - afterFirst} edit(s)`)
+await check('a live save re-applies from the fiber config without any editor', async () => {
+  const entry = makeEntry()
+  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  await settleHost()
+  const before = entry.updates.length
+  ui.ctx.fiber.config = { thresholdRatio: 0.62, retainRatio: 0.21, compactionRetries: 4 }
+  ui.emit('loader/volatile-update')
+  await settleHost()
+  assert.equal(entry.updates.length, before + 1, 'the live save did not update the mounted entry')
+  assert.equal(entry.options.config.thresholdRatio, 0.62, `the live save installed ${String(entry.options.config.thresholdRatio)}`)
+  assert.equal(entry.options.config.retainRatio, 0.21, 'the live save did not install the new retention ratio')
+  assert.equal(entry.options.config.compactionRetries, 4, 'the live save did not install the new retry count')
 })
 
-await check('disposal clears the pending pass before it runs', async () => {
-  const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } })
-  ui.dispose('compaction-tuner: retune pass')
-  await settle()
-  assert.equal(ui.editor.edits.length, 0, `a disposed plugin still ran ${ui.editor.edits.length} pass write(s)`)
+await check('a new preset generation is discovered through loader/entry-init', async () => {
+  const ui = mountHost({ config: NEW_TUNE })
+  const generation = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, compactionRetries: 1 } })
+  ui.emit('loader/entry-init', generation)
+  await settleHost()
+  assert.equal(generation.updates.length, 1, 'a later generation was not tuned')
+  assert.equal(generation.options.config.thresholdRatio, 0.6, 'the later generation kept its old thresholdRatio')
 })
 
-await check('apply falls back to its captured config when ctx.fiber is absent', async () => {
-  const ui = mountApply({ ...SAVED }, undefined)
-  await settle()
-  assert.ok(ui.editor.edits.length > 0, 'apply with no fiber wrote nothing')
-  const child = host.findCompactionRow(ui.editor.edits[0].next)
-  assert.equal(child.config.thresholdRatio, SAVED.thresholdRatio, `the no-fiber fallback read ${String(child.config.thresholdRatio)} instead of the captured value`)
+await check('a removed generation is dropped and never updated again', async () => {
+  const removed = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, compactionRetries: 1 } })
+  const ui = mountHost({ entries: [removed], config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  removed.parent.data.length = 0
+  ui.emit('loader/volatile-update')
+  ui.ctx.fiber.config = NEW_TUNE
+  ui.emit('loader/volatile-update')
+  await settleHost()
+  assert.equal(removed.updates.length, 0, `a removed generation was updated ${removed.updates.length} time(s)`)
 })
 
-await check('apply still tunes in a host that cannot resolve schemastery (Config === undefined)', () => {
-  const pluginUrl = pathToFileURL(join(here, 'index.js')).href
-  // Build the fixture as data so the injected literal can never drift out of
-  // balance the way a hand-written nested JSON string can.
-  const childRows = [{
-    entry: {
-      options: {
-        id: 'preset-standard',
-        name: host.TARGET_PRESET_PLUGIN,
-        config: { plugins: [{ id: host.COMPACTION_ROW_ID, name: host.COMPACTION_PLUGIN, config: { ...CAPTURED } }] },
-      },
-    },
-  }]
-  const script = [
-    `const host = await import(${JSON.stringify(pluginUrl)})`,
-    `const rows = ${JSON.stringify(childRows)}`,
-    `let edits = 0`,
-    `let last = null`,
-    `const editor = { configuration: () => rows, async edit(entry, change) { edits += 1; last = change(entry.options.config, undefined) } }`,
-    `const fiber = { config: ${JSON.stringify(SAVED)} }`,
-    `const ctx = { fiber, configEditor: editor, get: n => (n === 'configEditor' ? editor : undefined), on: () => {}, effect: () => () => {}, inject: (_services, callback) => callback({ effect: () => () => {}, settings: { configure: () => () => {} } }) }`,
-    `host.apply(ctx, ${JSON.stringify(CAPTURED)})`,
-    `await new Promise(resolve => setTimeout(resolve, 30))`,
-    `const child = last === null ? {} : last.plugins[0].config`,
-    `process.stdout.write(JSON.stringify({ config: typeof host.Config, library: typeof host.schemaLibrary, edits, threshold: child.thresholdRatio }))`,
-  ].join('\n')
-  const stdout = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
-    cwd: tmpdir(),
-    env: { ...process.env, DSH_HARNESS_CHECKOUT: '' },
-    encoding: 'utf8',
-  })
-  const result = JSON.parse(stdout)
-  assert.equal(result.config, 'undefined', `Config was ${String(result.config)} in the child process; the no-library path was not exercised`)
-  assert.equal(result.library, 'undefined', `schemaLibrary was ${String(result.library)} in the child process`)
-  assert.equal(result.edits, 1, `apply performed ${result.edits} edit(s) with Config undefined`)
-  assert.equal(result.threshold, SAVED.thresholdRatio, `the no-library pass read ${String(result.threshold)} instead of the fiber value`)
+await check('a tune the schema refuses changes no entry', async () => {
+  const entry = makeEntry()
+  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.2, retainRatio: 0.3, compactionRetries: 1 } })
+  await settleHost()
+  assert.equal(entry.updates.length, 0, 'an invalid tune reached an entry')
+  assert.ok(ui.warnings.some(message => message.includes('smaller than thresholdRatio')), `the refusal was not warned: ${JSON.stringify(ui.warnings)}`)
+})
+
+await check('a target-schema refusal leaves the entry untouched and warns', async () => {
+  const entry = makeEntry({ validate: candidate => { if (candidate.thresholdRatio > 0.75) throw new Error('thresholdRatio out of range') } })
+  const entryWarnings = []
+  const outcome = await host.applyToEntry(entry, { thresholdRatio: 0.9, retainRatio: 0.2 }, message => entryWarnings.push(message))
+  assert.equal(outcome, 'failed', `applyToEntry returned ${outcome}`)
+  assert.equal(entry.updates.length, 0, 'the refused config was installed')
+  assert.ok(entryWarnings.some(message => message.includes('refused the tune')), `the target refusal was not warned: ${JSON.stringify(entryWarnings)}`)
+})
+
+await check('a pending entry is reported pending and retried after the fiber settles', async () => {
+  const entry = makeEntry({ state: 1 })
+  const ui = mountHost({ entries: [entry], config: NEW_TUNE })
+  await settleHost(30)
+  assert.equal(entry.updates.length, 0, 'a LOADING entry was updated')
+  entry.fiber.state = 2
+  await settleHost(120)
+  assert.equal(entry.updates.length, 1, 'the backoff did not retry the settled entry')
+  assert.equal(entry.options.config.thresholdRatio, 0.6, 'the retry did not install the tune')
+})
+
+await check('disabled and removed entries are dropped without an update', async () => {
+  const disabled = makeEntry()
+  disabled.disabled = true
+  const removed = makeEntry()
+  removed.parent.data.length = 0
+  assert.equal(await host.applyToEntry(disabled, NEW_TUNE), 'dropped')
+  assert.equal(await host.applyToEntry(removed, NEW_TUNE), 'dropped')
+  assert.equal(disabled.updates.length + removed.updates.length, 0, 'a dropped entry was updated')
+})
+
+await check('an unmanaged empty modelPolicies table preserves the entry table', async () => {
+  const table = [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.4 }]
+  const entry = makeEntry({ config: { thresholdRatio: 0.8, retainRatio: 0.16, modelPolicies: table } })
+  const outcome = await host.applyToEntry(entry, { thresholdRatio: 0.8, retainRatio: 0.16, modelPolicies: [] })
+  assert.equal(outcome, 'skipped', 'an empty live table was not treated as unmanaged')
+  assert.deepEqual(entry.options.config.modelPolicies, table, 'the entry table was replaced')
+  assert.equal(entry.updates.length, 0, 'the unmanaged table caused an update')
+})
+
+await check('a non-empty modelPolicies table replaces the entry table in memory', async () => {
+  const table = [{ provider: 'anthropic', model: 'claude-sonnet-4' }]
+  const entry = makeEntry({ config: { thresholdRatio: 0.8, retainRatio: 0.16, modelPolicies: [] } })
+  const outcome = await host.applyToEntry(entry, { thresholdRatio: 0.6, retainRatio: 0.2, modelPolicies: table })
+  assert.equal(outcome, 'changed')
+  assert.deepEqual(entry.options.config.modelPolicies, table, 'the managed table was not installed')
+})
+
+await check('the apply pass never resolves a configuration editor or writes a profile', async () => {
+  const entry = makeEntry()
+  const ui = mountHost({ entries: [entry], config: NEW_TUNE })
+  await settleHost()
+  assert.equal('configEditor' in ui.ctx, false, 'apply read a configuration editor')
+  assert.equal(typeof ui.ctx.get, 'undefined', 'apply performed a service lookup')
+  assert.equal(entry.updates.length, 1)
+  assert.deepEqual(Object.keys(entry.updates[0]), ['config'], 'a target was updated through something other than its config')
+})
+
+await check('disposal clears the pending pass', async () => {
+  const entry = makeEntry()
+  const ui = mountHost({ entries: [entry], config: NEW_TUNE })
+  ui.dispose('compaction-tuner: apply pass')
+  await settleHost(80)
+  assert.equal(entry.updates.length, 0, 'a disposed plugin still ran a pass')
+})
+
+await check('APPLY_BACKOFF is the frozen pending-entry schedule', () => {
+  assert.ok('APPLY_BACKOFF' in host, 'index.js does not export APPLY_BACKOFF')
+  assert.deepEqual([...host.APPLY_BACKOFF], [50, 100, 250, 500, 1000], `APPLY_BACKOFF drifted: ${JSON.stringify([...host.APPLY_BACKOFF])}`)
+  assert.equal(Object.isFrozen(host.APPLY_BACKOFF), true, 'APPLY_BACKOFF must be frozen')
 })
 
 /* ══ 6. client half ════════════════════════════════════════════════════════ */
@@ -2245,23 +1980,21 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
   )
 })
 
-await check('a cleared tuner row re-tunes a preset child that still holds the legacy seed', async () => {
-  // The Reset action's whole point: once the tuner row stores nothing, the
-  // retune pass must move a preset child still holding 0.5 / 0.15 / 2 onto the
-  // code defaults. The complementary no-write and legacy-seed checks stay green.
-  const stale = presetConfig({ thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 })
-  const editor = createEditor([{ id: 'preset-stale', name: host.TARGET_PRESET_PLUGIN, config: stale }])
-  const result = await host.retune(editor, {}, () => {})
-  assert.deepEqual(result.changed, ['preset-stale'], `a cleared tuner row did not rewrite the stale preset child: ${JSON.stringify(result)}`)
-  const child = host.findCompactionRow(editor.edits[0].next).config
-  assert.equal(child.thresholdRatio, host.DEFAULT_TUNE.thresholdRatio, 'the retune did not restore the default thresholdRatio')
-  assert.equal(child.headroomTokens, host.DEFAULT_TUNE.headroomTokens, 'the retune did not restore the default headroomTokens')
-  assert.equal(child.retainRatio, host.DEFAULT_TUNE.retainRatio, 'the retune did not restore the default retainRatio')
-  assert.equal(child.maxTokens, host.DEFAULT_TUNE.headroomTokens, 'the retune did not derive maxTokens from the default headroom')
-  assert.equal(child.compactionRetries, host.DEFAULT_TUNE.compactionRetries, 'the retune did not restore the default compactionRetries')
-  assert.equal(child.maxOverflowRetries, host.DEFAULT_TUNE.maxOverflowRetries, 'the retune did not restore the default maxOverflowRetries')
-  assert.equal(child.auto, host.DEFAULT_TUNE.auto, 'the retune did not restore the default auto')
-  assert.equal(Object.hasOwn(child, 'retainTokens'), false, 'the retune left retainTokens beside retainRatio')
+await check('a cleared tuner row re-applies the code defaults in memory', async () => {
+  // Reset unsets the tuner row; the mounted entry still carries the old legacy
+  // seed. The next pass must move it onto DEFAULT_TUNE without a patch write.
+  const entry = makeEntry({ config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  const outcome = await host.applyToEntry(entry, {}, () => {})
+  assert.equal(outcome, 'changed', `a cleared tuner row returned ${outcome}`)
+  const child = entry.options.config
+  assert.equal(child.thresholdRatio, host.DEFAULT_TUNE.thresholdRatio, 'the reset did not restore the default thresholdRatio')
+  assert.equal(child.headroomTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not restore the default headroomTokens')
+  assert.equal(child.retainRatio, host.DEFAULT_TUNE.retainRatio, 'the reset did not restore the default retainRatio')
+  assert.equal(child.maxTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not derive maxTokens from the default headroom')
+  assert.equal(child.compactionRetries, host.DEFAULT_TUNE.compactionRetries, 'the reset did not restore the default compactionRetries')
+  assert.equal(child.maxOverflowRetries, host.DEFAULT_TUNE.maxOverflowRetries, 'the reset did not restore the default maxOverflowRetries')
+  assert.equal(child.auto, host.DEFAULT_TUNE.auto, 'the reset did not restore the default auto')
+  assert.equal(Object.hasOwn(child, 'retainTokens'), false, 'the reset left retainTokens beside retainRatio')
 })
 
 await check('a Host refusal (mutate false) surfaces error.refused, then the recovery snapshot re-seeds the inputs', async () => {
@@ -2336,7 +2069,7 @@ await check('no rendered copy is missing from the dictionary in any state', asyn
   }
 })
 
-/* ══ 7. the empty-pass retry ═══════════════════════════════════════════════ */
+/* ══ 7. shared fake-clock helpers for the client half ══════════════════════ */
 
 /**
  * Install a fake clock so the backoff is asserted rather than slept through,
@@ -2404,248 +2137,6 @@ function installClock() {
 async function drain() {
   for (let round = 0; round < 8; round += 1) await new Promise(resolve => setImmediate(resolve))
 }
-
-/**
- * An editor double whose addressable rows can be withheld and released.
- * @param initialEmpty - whether `configuration()` answers with no rows at first.
- */
-function switchableEditor(initialEmpty) {
-  const inner = createEditor(applyRows())
-  let empty = initialEmpty
-  let calls = 0
-  return {
-    edits: inner.edits,
-    calls: () => calls,
-    setEmpty: value => { empty = value },
-    configuration() {
-      calls += 1
-      return empty ? [] : inner.configuration()
-    },
-    async edit(entry, change) { return inner.edit(entry, change) },
-  }
-}
-
-await check('RETUNE_BACKOFF is the frozen four-step schedule the retry is built from', () => {
-  assert.ok('RETUNE_BACKOFF' in host, 'index.js does not export RETUNE_BACKOFF')
-  assert.deepEqual([...host.RETUNE_BACKOFF], [250, 1000, 3000, 10000], `RETUNE_BACKOFF drifted: ${JSON.stringify([...host.RETUNE_BACKOFF])}`)
-  assert.equal(Object.isFrozen(host.RETUNE_BACKOFF), true, 'RETUNE_BACKOFF must be frozen')
-})
-
-await check('a retry writes once when the preset rows appear on the second look', async () => {
-  const clock = installClock()
-  try {
-    const editor = switchableEditor(true)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, editor)
-    ui.emit('app-boot/config-reload')
-    await clock.runOldest()
-    assert.equal(editor.edits.length, 0, `the empty pass already wrote ${editor.edits.length} edit(s)`)
-    assert.deepEqual(clock.pendingDelays(), [host.RETUNE_BACKOFF[0]], `the retry was armed at ${JSON.stringify(clock.pendingDelays())}, not ${host.RETUNE_BACKOFF[0]}`)
-    editor.setEmpty(false)
-    await clock.runOldest()
-    assert.equal(clock.retryDelays()[0], host.RETUNE_BACKOFF[0], `the first retry delay was ${String(clock.retryDelays()[0])}`)
-    assert.ok(editor.edits.length > 0, 'the retry performed no write after the rows appeared')
-    for (const edit of editor.edits) {
-      const child = host.findCompactionRow(edit.next)
-      assert.equal(child.config.thresholdRatio, SAVED.thresholdRatio, `${edit.id}: the retry wrote ${String(child.config.thresholdRatio)}, not the fiber value`)
-    }
-    assert.deepEqual(clock.pendingDelays(), [], `a timer survived the successful retry: ${JSON.stringify(clock.pendingDelays())}`)
-  } finally { clock.restore() }
-})
-
-await check('with no addressable rows ever, the retry stops after every backoff entry with ONE warning and no write', async () => {
-  const clock = installClock()
-  try {
-    const editor = switchableEditor(true)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, editor)
-    ui.emit('app-boot/config-reload')
-    await clock.runOldest()
-    for (let step = 0; step < host.RETUNE_BACKOFF.length; step += 1) await clock.runOldest()
-    assert.equal(editor.edits.length, 0, `a retry wrote ${editor.edits.length} edit(s) with no rows addressable`)
-    assert.deepEqual(clock.retryDelays(), [...host.RETUNE_BACKOFF], `scheduled retry delays drifted: ${JSON.stringify(clock.retryDelays())}`)
-    assert.deepEqual(clock.pendingDelays(), [], `a retry is still armed after the last attempt: ${JSON.stringify(clock.pendingDelays())}`)
-    const exhausted = ui.warnings.filter(message => message.includes('no agent-preset row was addressable'))
-    assert.equal(exhausted.length, 1, `expected exactly one exhaustion warning, got ${JSON.stringify(ui.warnings)}`)
-    assert.match(exhausted[0], new RegExp(`after ${host.RETUNE_BACKOFF.length} retries`), `the exhaustion warning drifted: ${exhausted[0]}`)
-  } finally { clock.restore() }
-})
-
-await check('the retry counter resets after a pass that does real work', async () => {
-  const clock = installClock()
-  try {
-    const editor = switchableEditor(true)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, editor)
-    await clock.runOldest()
-    assert.deepEqual(clock.retryDelays(), [host.RETUNE_BACKOFF[0]], `the first retry was not step one: ${JSON.stringify(clock.retryDelays())}`)
-    editor.setEmpty(false)
-    await clock.runOldest()
-    assert.ok(editor.edits.length > 0, 'the retry did not write, so nothing reset the counter')
-    editor.setEmpty(true)
-    ui.emit('app-boot/config-reload')
-    await clock.runOldest()
-    assert.deepEqual(
-      clock.retryDelays(),
-      [host.RETUNE_BACKOFF[0], host.RETUNE_BACKOFF[0]],
-      `the sequence did not restart from the top after real work: ${JSON.stringify(clock.retryDelays())}`,
-    )
-  } finally { clock.restore() }
-})
-
-await check('a fresh trigger cancels a pending retry and restarts the sequence', async () => {
-  const clock = installClock()
-  try {
-    const editor = switchableEditor(true)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, editor)
-    await clock.runOldest()
-    const pending = clock.pending()
-    assert.equal(pending.length, 1, `expected one pending retry, got ${JSON.stringify(clock.pendingDelays())}`)
-    ui.emit('app-boot/config-reload')
-    assert.ok(clock.cleared.has(pending[0].id), 'the fresh trigger did not clear the pending retry timer')
-    assert.deepEqual(clock.pendingDelays(), [0], `the fresh trigger armed ${JSON.stringify(clock.pendingDelays())}, not one debounce pass`)
-    await clock.runOldest()
-    assert.deepEqual(
-      clock.retryDelays(),
-      [host.RETUNE_BACKOFF[0], host.RETUNE_BACKOFF[0]],
-      `the restarted sequence did not begin at ${host.RETUNE_BACKOFF[0]}: ${JSON.stringify(clock.retryDelays())}`,
-    )
-  } finally { clock.restore() }
-})
-
-await check('disposal clears the pending debounce timer and any pending retry', async () => {
-  const clock = installClock()
-  try {
-    const retryCase = switchableEditor(true)
-    const uiRetry = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, retryCase)
-    await clock.runOldest()
-    const retryPending = clock.pending()
-    assert.equal(retryPending.length, 1, `no retry was armed to dispose: ${JSON.stringify(clock.pendingDelays())}`)
-    uiRetry.dispose('compaction-tuner: retune pass')
-    assert.ok(clock.cleared.has(retryPending[0].id), 'disposal did not clear the pending retry timer')
-    assert.deepEqual(clock.pendingDelays(), [], `a timer survived disposal: ${JSON.stringify(clock.pendingDelays())}`)
-    const debounceCase = switchableEditor(true)
-    const uiDebounce = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, debounceCase)
-    const debouncePending = clock.pending()
-    assert.equal(debouncePending.length, 1, `no debounce timer was armed to dispose: ${JSON.stringify(clock.pendingDelays())}`)
-    uiDebounce.dispose('compaction-tuner: retune pass')
-    assert.ok(clock.cleared.has(debouncePending[0].id), 'disposal did not clear the pending debounce timer')
-    assert.deepEqual(clock.pendingDelays(), [], 'a timer survived the second disposal')
-  } finally { clock.restore() }
-})
-
-await check('a trigger during an in-flight pass coalesces instead of starting a concurrent pass', async () => {
-  const clock = installClock()
-  try {
-    const inner = createEditor(applyRows())
-    let release
-    const gate = new Promise(resolve => { release = resolve })
-    let calls = 0
-    let slow = false
-    const editor = {
-      edits: inner.edits,
-      calls: () => calls,
-      configuration() { calls += 1; return inner.configuration() },
-      async edit(entry, change) {
-        if (slow) await gate
-        return inner.edit(entry, change)
-      },
-    }
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, editor)
-    slow = true
-    await clock.runOldest()
-    assert.equal(calls, 1, `pass 1 called configuration() ${calls} times`)
-    ui.emit('app-boot/config-reload')
-    assert.equal(calls, 1, `a concurrent pass started: configuration() calls = ${calls}`)
-    assert.deepEqual(clock.pendingDelays(), [], `the in-flight trigger armed a timer: ${JSON.stringify(clock.pendingDelays())}`)
-    release()
-    await drain()
-    assert.equal(calls, 1, `the coalesced rerun ran concurrently: configuration() calls = ${calls}`)
-    assert.deepEqual(clock.pendingDelays(), [0], `the coalesced rerun was not scheduled exactly once: ${JSON.stringify(clock.pendingDelays())}`)
-    await clock.runOldest()
-    assert.equal(calls, 2, `the coalesced pass never ran: configuration() calls = ${calls}`)
-  } finally { clock.restore() }
-})
-
-/* ══ 8. the candidate-editor walk ══════════════════════════════════════════ */
-
-await check('a blind first candidate falls through to a healthy one with one write and no retry', async () => {
-  const clock = installClock()
-  try {
-    const blind = switchableEditor(true)
-    const healthy = switchableEditor(false)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, { property: blind, lookup: healthy })
-    await clock.runOldest()
-    assert.equal(blind.edits.length, 0, `the blind candidate wrote ${blind.edits.length} edit(s)`)
-    assert.ok(healthy.edits.length > 0, 'the walk never reached the healthy candidate')
-    assert.equal(clock.retryDelays().length, 0, `a retry was armed although a candidate found rows: ${JSON.stringify(clock.retryDelays())}`)
-    assert.equal(clock.pendingDelays().length, 0, `a timer was left armed: ${JSON.stringify(clock.pendingDelays())}`)
-    assert.equal(ui.warnings.filter(message => message.includes('no agent-preset row was addressable')).length, 0, `a spurious exhaustion warning was logged: ${JSON.stringify(ui.warnings)}`)
-    for (const edit of healthy.edits) {
-      const child = host.findCompactionRow(edit.next)
-      assert.equal(child.config.thresholdRatio, SAVED.thresholdRatio, `${edit.id}: the healthy candidate wrote ${String(child.config.thresholdRatio)}`)
-    }
-  } finally { clock.restore() }
-})
-
-await check('when every candidate is blind the full backoff runs once with one warning and no write', async () => {
-  const clock = installClock()
-  try {
-    const first = switchableEditor(true)
-    const second = switchableEditor(true)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, { property: first, lookup: second })
-    await clock.runOldest()
-    for (let step = 0; step < host.RETUNE_BACKOFF.length; step += 1) await clock.runOldest()
-    assert.equal(first.edits.length + second.edits.length, 0, 'a blind candidate wrote')
-    assert.deepEqual(clock.retryDelays(), [...host.RETUNE_BACKOFF], `the backoff drifted: ${JSON.stringify(clock.retryDelays())}`)
-    assert.deepEqual(clock.pendingDelays(), [], `a retry is still armed: ${JSON.stringify(clock.pendingDelays())}`)
-    const exhausted = ui.warnings.filter(message => message.includes('no agent-preset row was addressable'))
-    assert.equal(exhausted.length, 1, `expected exactly one exhaustion warning across both candidates, got ${JSON.stringify(ui.warnings)}`)
-  } finally { clock.restore() }
-})
-
-await check('a healthy first candidate stops the walk: the second is never consulted', async () => {
-  const clock = installClock()
-  try {
-    const healthy = switchableEditor(false)
-    const second = switchableEditor(false)
-    mountApply({ ...CAPTURED }, { config: { ...SAVED } }, { property: healthy, lookup: second })
-    await clock.runOldest()
-    assert.ok(healthy.edits.length > 0, 'the first candidate was not written through')
-    assert.equal(second.calls(), 0, `the second candidate was consulted ${second.calls()} time(s)`)
-    assert.equal(second.edits.length, 0, 'the second candidate wrote')
-  } finally { clock.restore() }
-})
-
-await check('when both service reads yield the same object the candidate is consulted once', async () => {
-  const clock = installClock()
-  try {
-    const only = switchableEditor(false)
-    mountApply({ ...CAPTURED }, { config: { ...SAVED } }, { property: only, lookup: only })
-    await clock.runOldest()
-    assert.equal(only.calls(), 1, `the shared candidate was consulted ${only.calls()} time(s), expected once`)
-    assert.ok(only.edits.length > 0, 'the shared candidate was not written through')
-  } finally { clock.restore() }
-})
-
-await check('a candidate whose configuration() throws is skipped and the next one is used', async () => {
-  const clock = installClock()
-  try {
-    let throws = 0
-    const throwing = {
-      edits: [],
-      configuration() {
-        throws += 1
-        throw new Error('editor boom')
-      },
-      async edit() { throw new Error('editor boom') },
-    }
-    const healthy = switchableEditor(false)
-    const ui = mountApply({ ...CAPTURED }, { config: { ...SAVED } }, { property: throwing, lookup: healthy })
-    await clock.runOldest()
-    assert.equal(throws, 1, `the throwing candidate was consulted ${throws} time(s)`)
-    assert.ok(healthy.edits.length > 0, 'the walk did not fall through to the healthy candidate after the throw')
-    assert.equal(ui.warnings.filter(message => message.includes('the retune pass failed')).length, 0, `the throw escaped the walk: ${JSON.stringify(ui.warnings)}`)
-    assert.equal(clock.retryDelays().length, 0, 'a retry was armed although a later candidate found rows')
-  } finally { clock.restore() }
-})
 
 /* ══ 9. the restart notice, action, confirm and recovery ═══════════════════ */
 

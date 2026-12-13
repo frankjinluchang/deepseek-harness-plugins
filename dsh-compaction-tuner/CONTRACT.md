@@ -29,11 +29,11 @@ symbol is authoritative, and `verify.mjs` pins behaviour rather than line number
 | Loader entry id | `compaction-tuner` — the row `id` in the profile's `cordis.patch.yml` |
 | Settings namespace | `compaction-tuner` — the same id, read with `ctx.configForms.get('compaction-tuner')` |
 | Locale namespace | `compaction-tuner` |
-| Host `name` export | `compaction-tuner` (`name` `index.js:315`) |
+| Host `name` export | `compaction-tuner` (`name` `index.js:318`) |
 | Client module id | `dsh-compaction-tuner` — the exact package name (`__ModuleLoader__.load` `client.js:54`) |
 | Client plugin `name` | `dsh-compaction-tuner` (`name` `client.js:1447`) |
 | Host ↔ Client wire | **No RPC channel of its own.** The tuner's values travel over the ui-settings form mirror: `configForms.get('compaction-tuner')` whose `mutate()` calls the Host's `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:134`). The restart action separately calls a sibling-owned channel — see *Restart action (soft dependency)*. |
-| Host `inject` | `['configEditor', 'loader']` (`inject` `index.js:318`) |
+| Host `inject` | `['loader']` (`inject` `index.js:321`) |
 | Client `inject` | `['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1448`) |
 | Restart channel | `/backend-restart`, owned by `dsh-backend-restart`, called through `ctx.get('connection').rpc.call('/backend-restart', endpoint, payload, signal)` |
 | Settings slot | `settings.section`, `id: 'compaction-tuner'`, `order: 40`, `locale: 'compaction-tuner'` (`ctx.slots.register` `client.js:1492`) |
@@ -91,8 +91,7 @@ so a table with no filled override is submitted as `unset`.
 
 `.volatile()` is what makes a save commit into the running fiber without a remount, and what makes
 the loader emit `loader/volatile-update` to the owning fiber
-(`loader/volatile-update` `vendor/loader/src/index.ts:29-34`, `loader/volatile-update` `vendor/loader/src/config/entry.ts:202-210`). That covers **this
-tuner's own namespace**; it does not by itself guarantee that the preset rows follow — see *Live save
+(`loader/volatile-update` `vendor/loader/src/index.ts:29-34`, `loader/volatile-update` `vendor/loader/src/config/entry.ts:202-210`). That event is the trigger for the apply pass; see *Live save
 behaviour*. The volatile-array field rides the same path: `equalExceptVolatile` short-circuits on
 the volatile flag before any type check (`schema?.meta?.volatile` `vendor/loader/src/config/diff.ts:18`), and
 `volatileEntries` finds the wrapper at its own path (`vendor/cosmokit/src/volatile.ts:62-76`).
@@ -125,9 +124,18 @@ The eleven values live in the **tuner row's `config`** — `compaction-tuner` �
 `cordis.patch.yml`. The bundle mount patch seeds nothing, so a fresh install stores no values and the
 tuner runs the upstream code defaults; the first save writes the edited values into the profile's own
 patch file, which is `PROFILE_PATCH_FILENAME = 'cordis.patch.yml'` (`packages/boot/app-boot/src/profile.ts:43`).
+
+No other row is written. The tuner applies the values **in memory** to every mounted
+`@deepseek-ai/dsh-compaction-basic` entry with that entry's `update({ config }, false)`. A preset
+composition's Loader tree is the in-memory `PresetTree` from
+`packages/preset/agent-preset-registry/src/mount.ts`, whose `commit()` is a no-op, so the update cannot
+reach a patch file. The profile patch keeps exactly the lines it had (plus the tuner row's own values);
+there is no per-preset projection to grow it.
+
 A profile that installed an earlier revision still stores the legacy seed `0.5 / 0.15 / 2` in its own
-patch file, and there is **no automatic migration** (see *Install behaviour change* and *Reset to system
-defaults*).
+patch file, and may carry old projected values in its preset rows. The tuner row's values still drive
+the in-memory tune, and the old projected preset values are inert while this plugin is installed; there
+is **no automatic migration** (see *Install behaviour change* and *Reset to system defaults*).
 
 ### Reset to system defaults (explicit, manual)
 
@@ -141,236 +149,118 @@ applies either the deletion or a set of the inherited value
 (`packages/settings/settings/src/index.ts:393-401`). When the resulting config deep-equals that
 inherited layer, the config editor removes the row's `config` from the profile patch — and deletes the
 row itself when only `id`/`name` remain (the `next` it derives at
-`packages/boot/config-editor/src/index.ts:232-249`). The retune pass then resolves the code defaults
-(`liveTune` on an empty row) and rewrites every managed preset child that holds other values, while a
-child that already omits the keys stays skipped. It still writes explicit code-default keys, so the
-profile patch is **not pristine** after a reset. The retune pass **is** scheduled by the save itself
-(`index.js` subscribes to `loader/volatile-update` and `app-boot/config-reload`), so the action is not
-cosmetic; only the live delivery to the preset rows is unreliable in measured runs, and the next
-boot/recompose does it reliably. Nothing runs on load or boot: there is no automatic
-migration and no seed heuristic.
+`packages/boot/config-editor/src/index.ts:232-249`).
 
-The tuner then projects the same values into the preset rows the resolved editor reports, matching
-`entry.options.name === '@deepseek-ai/dsh-agent-preset'`. "Push" means a whole-config replacement:
-
-- A patch **replaces a row's entire `config`** — the patch loop copies each override key onto the row,
-  so a `config` override is not merged (`overrides` `vendor/include/src/patch.ts:137-173`).
-- Preset **children are not addressable**: the include recursion only indexes rows where
-  `options.group && Array.isArray(options.config)` (`vendor/include/src/patch.ts:111-121`), so a nested
-  `compaction-basic` row is never a patch target.
-- `withTune()` therefore returns a deep clone of the preset's config in which the existing
-  `compaction-basic` child's config is replaced by `{...existing, ...projectedTune(values)}`, with both
-  retention keys deleted first so the projection can never leave `retainRatio` and `retainTokens` side
-  by side (`config.ts:292-294`). That counterpart deletion is the **only** key `withTune()` ever
-  removes. Every other child row, every other key of the compaction child, and every
-  `{__jsExpr: "..."}` expression map is preserved verbatim; `deepClone()` passes any value with a
-  non-plain prototype through untouched. On write, the editor turns single-key `{__jsExpr}` maps back
-  into `!!js` tags (`visit(document` `packages/boot/config-editor/src/index.ts:316-321`).
-- `projectedTune(values)` is the exact key set written: the live/default value of each owned key, the
-  retention pair resolved to exactly one form, and `maxTokens` resolved as
-  `liveMaxTokens ?? liveHeadroomTokens` — upstream's derivation order (`config.maxTokens ?? headroomTokens` `config.ts:76`) applied to the
-  **TUNER row's** headroom. The child's resolved cap is therefore preserved **only when the child's own
-  `headroomTokens` equals the tuner's** (always true when the child omitted both); when they differ, the
-  tuner's headroom decides the projected cap and the child's old cap is not preserved (a child with
-  `headroomTokens: 1800` under a tuner headroom of `65536` is projected `maxTokens: 65536`). This is the
-  documented projection rule, not an accident; see *Honest limits*.
-- `modelPolicies` is projected **only when the live table is non-empty** (`managesModelPolicies()`). An
-  empty live table leaves the key out of the projection, so every preset keeps its own per-model table
-  and `withTune()` neither replaces nor deletes it. There is deliberately no way to express "clear every
-  preset's table": `[]` means "no opinion".
-- `withTune()` **throws** when the preset has no compaction child; `retune()` never reaches that throw,
-  because it skips such a row first.
-
-`configEditor.edit()` re-validates the next config on the row's own fiber runtime before it writes
-anything — `resolveConfig` at `packages/boot/config-editor/src/index.ts:233`, atomic write at
-`:346` — so a per-field range/step violation never reaches the profile patch.
+The save's `loader/volatile-update` then schedules an apply pass, which resolves the code defaults
+(`liveTune` on an empty row) and updates every mounted `compaction-basic` entry that still holds other
+values. The profile patch's preset rows are untouched: the behaviour becomes the defaults, the file is
+not edited. There is no automatic migration and no seed heuristic.
 
 ### Install behaviour change (the ten projected keys)
 
-The tuner owns every `compaction-basic` option and projects its stored tune into each preset row at the
-first boot. On a fresh install that stored tune **is** the upstream code defaults, so the install is a
-no-op for a preset that already omits the eleven keys; a preset that declares any **other** value is
-still overwritten, and the result is persisted into the profile's `cordis.patch.yml`; uninstalling does
-not revert it.
+The tuner owns every `compaction-basic` option and applies its stored tune **in memory** to every
+mounted entry. On a fresh install that stored tune **is** the upstream code defaults, so the install is
+a no-op for a preset that already resolves those defaults; a preset that declares any **other** value
+runs the tuner's value while the plugin is installed, and returns to its declared value when the plugin
+is uninstalled. Nothing is persisted into the profile's `cordis.patch.yml`.
 
 | Key | Consequence for a preset that disagrees |
 | --- | --- |
-| `thresholdRatio` | set to the tuner's value (the code default is `0.8` on a fresh install) |
-| `headroomTokens` | set to the tuner's value (`65536` when unset, so `1234 → 65536`) |
-| `retainRatio` | written when the tuner is on the ratio form; a stale `retainTokens` is deleted |
-| `retainTokens` | written when the tuner is on the token form; a stale `retainRatio` is deleted |
-| `summarizationProvider` | set to the tuner's string; `''` clears a preset's local summarizer route (`"local" → ""`) |
-| `summarizationModel` | set to the tuner's string, as the other half of the pair |
-| `maxTokens` | set to the tuner's resolved cap (`maxTokens ?? headroomTokens`) |
-| `compactionRetries` | set to the tuner's value (the code default is `1` on a fresh install) |
-| `maxOverflowRetries` | set to the tuner's value (`1` when unset, so a preset's `0` is re-enabled: `0 → 1`) |
-| `auto` | set to the tuner's value (`true` when unset, so a manual-only preset is re-enabled: `false → true`) |
+| `thresholdRatio` | overridden in memory with the tuner's value (the code default is `0.8` on a fresh install) |
+| `headroomTokens` | overridden with the tuner's value (`65536` when unset, so `1234 → 65536`) |
+| `retainRatio` | applied when the tuner is on the ratio form; a stale `retainTokens` is removed |
+| `retainTokens` | applied when the tuner is on the token form; a stale `retainRatio` is removed |
+| `summarizationProvider` | overridden with the tuner's string; `''` clears a preset's local summarizer route (`"local" → ""`) |
+| `summarizationModel` | overridden with the tuner's string, as the other half of the pair |
+| `maxTokens` | overridden with the tuner's resolved cap (`maxTokens ?? headroomTokens`) |
+| `compactionRetries` | overridden with the tuner's value (the code default is `1` on a fresh install) |
+| `maxOverflowRetries` | overridden with the tuner's value (`1` when unset, so a preset's `0` is re-enabled: `0 → 1`) |
+| `auto` | overridden with the tuner's value (`true` when unset, so a manual-only preset is re-enabled: `false → true`) |
 
-**Legacy seed, no migration.** A profile that installed an earlier revision of this bundle stored
+**Legacy seed, no migration.** A profile that installed an earlier revision stored
 `thresholdRatio: 0.5`, `retainRatio: 0.15`, `compactionRetries: 2` in its own `cordis.patch.yml` (or a
-`--patch` overlay), and already-projected preset children carry those values. Removing the seed from the
-mount patch does **not** rewrite either: the stored row keeps its values, the tuner keeps projecting
-them, and `sameTune()` therefore still treats the preset children as in tune. Such a profile moves onto
-the code defaults only when the user clears it with the explicit **Reset to system defaults** action
-(which unsets all eleven keys; see *Reset to system defaults*); uninstalling does not revert
-the written profile patch either.
+`--patch` overlay), and already-projected preset children carry those values. The tuner row's stored
+values still drive the in-memory tune; the old preset values are inert while installed, and reappear if
+the plugin is uninstalled. The profile moves onto the code defaults only when the user clears the tuner
+row with the explicit **Reset to system defaults** action; the old projected preset rows are not
+rewritten.
 
-`modelPolicies` is the deliberate exception: an empty tuner table leaves each preset's own table
-untouched (the `unmanaged` report), so per-model overrides are replaced only when the user enters a
-non-empty table. There is no expression for "clear every preset's table".
+`modelPolicies` is the deliberate exception: an empty tuner table leaves each entry's own table
+untouched (the `unmanaged` rule), so per-model overrides are replaced only when the user enters a
+non-empty table. There is no expression for "clear every entry's table".
 
 ### Live save behaviour (observed)
 
-An isolated instance with a real `POST /api/settings/mutate` confirms the write itself: `ok:true`,
-`applies:"live"`, the new values persist into the profile's `cordis.patch.yml`, and the tuner's own
-namespace reports them (`autoGenerate:false` also confirms the form suppression). Boot-time propagation
-is reliable: the boot pass wrote the differing preset rows in one pass (~262 ms after app-ready), a
-second boot produced a byte-identical patch, and a `--patch` overlay propagated to five preset rows
-including a third-party bundle's `preset-lead-agent-only-leads`, with removing the overlay restoring the
-exact earlier patch hash.
+A save writes the tuner row and commits its volatile values. The loader emits `loader/volatile-update`
+on the tuner's own fiber (`vendor/loader/src/config/entry.ts` `_commitVolatile`), which schedules an
+apply pass. The pass reads the live row config, and for each mounted entry whose projected config
+differs calls `entry.update({ config }, false)`; `compaction-basic`'s options are ordinary fields, so
+that call disposes and re-creates the plugin instance with the new policy. There is no configuration
+editor in this path and no profile write.
 
-**Propagation from a live save to the preset rows does not work, and neither shipped defence changes
-that.** An earlier loose run measured 2 of 5 identical saves propagating. Later, measured single rounds:
-the retry-only build propagated **0 of 1**, and the candidate-walk build propagated **0 of 1**. No
-pre-fix baseline contrast exists — the A/B stopped on the first arm-A failure, so arm B never ran — and
-no claim is made that either change moved the rate.
+Measured on a real DSH 0.3.0-rc.1 headless boot: five preset `compaction-basic` entries were discovered
+through `loader/entry-init`, each was updated to the tuner's tune (`0.8 → 0.3`, `0.16 → 0.1`, the tuner's
+`modelPolicies` table), a second pass skipped all of them, and the profile patch hash and line count were
+unchanged. The old "live save does not propagate" failure was a property of the profile-editor path;
+the in-memory path does not use it.
 
-In the failing round the plugin took its own timestamps (`Date.now()`, plus a `SAVE_SEEN` line emitted
-from the `app-boot/config-reload` listener itself) and recorded **16 empty passes in the 30 s after the
-save, each returning the production `{"changed":[],"skipped":[]}`**. Every empty result was followed
-within **0–1 ms** by a probe that reported the editor view at **214 rows containing 5 rows named
-exactly `@deepseek-ai/dsh-agent-preset`** — the exact predicate the retune loop filters on, with
-`undef=0` and no duplicate ids. The failure is therefore **downstream of editor selection and of the
-retry**: the loop's own view and the surrounding probe disagree about rows that are demonstrably
-present. The plugin **cannot address this from its side**, and the cause is unidentified.
+A save that changes nothing does not call `Entry.update()` (`sameTune` compare-and-skip), so an
+unchanged Host performs no remount. A tune change does remount each target engine; an in-flight
+compaction on the old instance is not migrated, and the next request uses the new policy.
 
-Operational guidance: the save persists and applies to the tuner's own namespace, and preset
-propagation is reliably effective at the **next boot** only — so edit the values, then restart the
-backend (the page's **Restart backend** action, or your own restart).
-`applies:"live"` describes the settings write, not the presets.
+## Host apply rules (`applyToEntry()` / `apply()`)
 
-Two gaps are recorded rather than papered over: **arm B (the pre-fix baseline) was never measured**, and
-in that round **four passes returned a non-empty result while nothing reached the patch, with no
-breakdown captured** (unknown whether they were `skipped`-only or refusals).
-
-## Host tuning rules (`retune()`)
-
-`retune(editor, config, warn)` returns
-`{ changed: string[], skipped: string[], unmanaged: string[], refused?: string }` and drives only an
-object shaped like a `ctx.configEditor` (`configuration()` + `edit(entry, change)`), so the mechanism is
-testable without a Host. `unmanaged` names the rows whose own `modelPolicies` table was deliberately
-left alone because the live table is empty: it is a **subset of `skipped`** (or of `changed`, when
-another key differed) and exists so a live-propagation log can tell "left alone by the empty-table rule"
-apart from "already in tune".
+`applyToEntry(entry, values, warn)` returns
+`'ignored' | 'dropped' | 'pending' | 'skipped' | 'changed' | 'failed'` and drives only a loader entry
+shaped like `{ options, fiber, parent.data, disabled, update }`, so the mechanism is testable without a
+Host. `apply(ctx, config)` discovers targets and schedules passes.
 
 1. **Read live, then validate first.** The tune is read from the (possibly volatile-wrapped) row config
-   at pass time (`liveTune()`), and `tuneProblem()` is run on the **raw** row config — not on the
-   derived tune — because `liveTune()` fills the code default for an absent `retainRatio` and the XOR
-   rule has to see that the key was not actually set. If `tuneProblem()` reports anything, the pass
-   **writes nothing at all**, logs the reason, and returns `refused`. There is never a partial profile.
-   The rules it enforces: every per-field bound, each an integer within the SAFE range
-   (`SAFE_INTEGER_MAX` `index.js:486`, enforced by `isNonNegativeInteger` `index.js:497`) rather than merely
-   `Number.isInteger`; `retainRatio` XOR
-   `retainTokens`; `retainRatio` below `thresholdRatio`; the summarization pair; resolved
-   `maxTokens = maxTokens ?? headroomTokens` a positive safe integer; and the `modelPolicies` table rules
-   (array, non-empty unique provider/model, no unknown keys, per-entry policy fields, and each entry's
-   RESOLVED cap positive — mirroring `resolveConfig()`'s per-entry resolution (`policy.maxTokens` `config.ts:83-90`).
-2. **Compare-and-skip.** For each preset row: the effective config is `entry.options.config` when it
-   has keys, otherwise the `inherited` layer the editor supplied. A row whose effective
-   `compaction-basic` child, run through `projectedTune()`, already equals the live tune is **skipped
-   with no `edit()` call**, which is what keeps an unchanged profile from being rewritten on every
-   pass. A child whose stale `retainTokens` the projection would have to delete counts as out of tune.
-   An **unmanaged** `modelPolicies` is always equal (the projection omits the key), so a preset whose
-   only difference is its own per-model table is skipped *and* reported in `unmanaged` — the rule that
-   keeps the empty-table case from becoming a rewrite loop.
-3. **Out of scope, no insert.** A preset row with no `compaction-basic` child at all is also skipped
-   (counted in `skipped`, no write, no warning). The tuner pushes into an existing child and never
-   inserts rows into a preset.
-4. **Isolation.** A rejected `edit()` — for example an id declared by a home patch or a `--patch`
-   overlay, or a config a later layer still wins (`effective` `packages/boot/config-editor/src/index.ts:342-344`)
-   — is caught, logged as a warning naming the entry id, and does **not** stop the remaining rows. A
-   home patch that only overrides a bundle row's config is the write target on DSH `0.3.0`+, so
-   that edit succeeds into the home patch instead of being rejected.
-5. **Match by plugin name, never by preset id.** No shipped preset id is hardcoded, so any preset row
-   in the profile is tuned, including presets a later bundle adds.
+   at pass time (`ctx.fiber?.config ?? config`), and `tuneProblem()` is run on the **raw** row config —
+   not on the derived tune — because `liveTune()` fills the code default for an absent `retainRatio` and
+   the XOR rule has to see that the key was not actually set. If `tuneProblem()` reports anything, the
+   pass **updates nothing at all**, logs the reason, and returns; there is never a partial apply. The
+   rules it enforces: every per-field bound, each an integer within the SAFE range
+   (`SAFE_INTEGER_MAX` `index.js:509`, enforced by `isNonNegativeInteger` `index.js:520`) rather than
+   merely `Number.isInteger`; `retainRatio` XOR `retainTokens`; `retainRatio` below `thresholdRatio`;
+   the summarization pair; resolved `maxTokens = maxTokens ?? headroomTokens` a positive safe integer;
+   and the `modelPolicies` table rules (array, non-empty unique provider/model, no unknown keys,
+   per-entry policy fields, and each entry's RESOLVED cap positive — mirroring `resolveConfig()`'s
+   per-entry resolution (`policy.maxTokens` `config.ts:83-90`).
+2. **Compare-and-skip.** An entry whose raw config, run through `projectedTune()`, already equals the
+   live tune is **skipped with no `update()` call**. A stale `retainTokens` the projection would have
+   to delete counts as out of tune. An **unmanaged** `modelPolicies` is always equal (the projection
+   omits the key), so an entry whose only difference is its own per-model table is skipped.
+3. **Target schema before update.** The merged raw config is checked with the target entry's own
+   `fiber.resolveConfig()` before `entry.update()`. A per-field violation is logged, the entry is left
+   unchanged, and the remaining entries are still tuned. This is the only per-target schema gate; the
+   tuner's own `Config` covers the tuner row.
+4. **Liveness and generations.** A disabled entry, or one removed from its parent group
+   (`entry.parent.data` no longer lists its options), is dropped. A new generation's entries arrive
+   through `loader/entry-init` and are tuned; a retired generation's entries are dropped.
+5. **Pending entries.** A target whose fiber is PENDING/LOADING (or absent) returns `'pending'`. The
+   pass arms the bounded `APPLY_BACKOFF` schedule (`[50, 100, 250, 500, 1000]` ms) and retries; after
+   the last delay it warns once and waits for the next trigger. A FAILED target is warned and left for
+   the next trigger; a DISPOSED target is dropped.
+6. **No persistence.** The only mutation is `entry.update({ config }, false)`. `PresetTree.commit()` is
+   a no-op, no `configEditor` service is injected or called, and no patch file is written.
 
-### Behaviour preservation (why writing the defaults is a no-op for an untouched preset)
-
-For a preset that declares **none** of the eleven keys, `projectedTune(child)` resolves every key the
-same way `projectedTune(tunerRow)` does when the tuner carries only code defaults, so the pass skips
-it with no write. That is the executable rule the offline suite pins. The exceptions are honest and
-narrow:
-
-- `maxTokens` is derived as `tunerMaxTokens ?? tunerHeadroomTokens`. Its resolved cap is preserved
-  **only when the child's own `headroomTokens` equals the tuner's**; otherwise the tuner's headroom
-  decides it, and the child's old cap is replaced (documented, not accidental).
-- `retainTokens` is only ever projected when the tuner's own `retainTokens` is set; otherwise its
-  absence is projected, which is upstream's "retention falls back to `retainRatio`".
-- `modelPolicies` is not projected while the live table is empty, so a preset's own table is preserved.
-- The mount patch seeds nothing, so a preset that omits every key is genuinely skipped with no write —
-  the rule the offline suite pins. A **legacy** profile that still stores the old seed is the one
-  exception: its row keeps `0.5 / 0.15 / 2` and the tuner keeps projecting those stored values, with no
-  automatic migration. README *Install behaviour change* names every projected key and its consequence.
-
-### Candidate-editor walk (shipped defence, not a fix)
-
-`configEditorsOf()` (`index.js:961`) collects every configuration-editor object the context can
-resolve — the guarded `ctx.configEditor` property read first, then the guarded
-`ctx.get('configEditor')` lookup — deduplicated by identity. A pass tries each candidate once, in
-order, and stops at the first `retune()` result that found anything
-(`result.refused` `index.js:1124`: the `result.changed`/`result.skipped`/`result.refused` predicate); a candidate
-whose call throws counts as "found nothing" and the next is tried.
-
-This exists because one context was observed handing out **different** editor objects from the property
-read and the service lookup inside the same tick (three reads yielded three distinct objects), so a pass
-that consults only the first could see zero addressable preset rows while the settings write path, using
-another object, saw them all. It is a **defence, not a fix**: the candidate-walk build propagated 0 of 1
-measured rounds, exactly like the retry-only build (see *Live save behaviour*).
-
-### Empty-pass retry (shipped defence, not a fix)
-
-When **every** candidate returns `changed=[]` with `skipped=[]` and no refusal, no candidate exposed an
-addressable agent-preset row — that is not "nothing to do". The pass then arms the next delay from the
-bounded, exported `RETUNE_BACKOFF` (`index.js:295`, defined as `[250, 1000, 3000, 10000]` ms):
-
-- one retry per entry, in order (`retry()`, `index.js:1071`);
-- after the last attempt is exhausted, exactly one warning (`retry()` `index.js:1071-1078`);
-- the sequence resets as soon as any candidate pass sees an addressable row (any `changed` or `skipped`
-  entry) or a definitive refusal, and on any fresh trigger (`schedule()`, `index.js:1052`);
-- both the debounce timer and the retry timer are cleared on disposal (`clearRetry()` `index.js:1153-1161`).
-
-It is a defence, **not a fix**: it was armed throughout the measured failure and the failure persisted
-regardless (see *Live save behaviour*).
-
-### What triggers a pass (`apply()`, `index.js:1010`)
+### What triggers a pass (`apply()`)
 
 - `loader/volatile-update`, which the loader dispatches to the **owning fiber only**, i.e. this
   plugin's own volatile commits. A save on the Settings page is what this carries.
-- `app-boot/config-reload`, the profile-reconcile completion signal (declared at
-  `packages/boot/app-boot/src/index.ts:58`, emitted by `ctx.emit` at `:424`), so a live save is followed even when
-  the volatile-diff branch never reports it; the settings service consumes the same event
-  (`ctx.on` `packages/settings/settings/src/index.ts:234`).
-- `loader/entry-init` for a row whose `name` is `@deepseek-ai/dsh-agent-preset`, so a preset that
-  activates later is tuned too (`loader/entry-init` `vendor/loader/src/config/entry.ts:60`).
-- One initial pass at mount.
-
-The pass reads its values from the fiber's own resolved config (`ctx.fiber?.config ?? config`,
-`values` `index.js:1112`) rather than the object captured at `apply()` time, because a volatile commit may land in
-a different object than the one `apply()` received.
+- `app-boot/config-reload`, the profile-reconcile completion signal, as a recompose fallback.
+- `loader/entry-init` for every newly constructed entry: a `compaction-basic` entry is tracked (after a
+  microtask, so its options are populated), which is the discovery path for preset compositions.
+- One initial walk of `ctx.loader.entries()` for entries already mounted in the profile tree.
 
 Passes are debounced through a single `setTimeout(..., 0)`; one pass runs at a time and a trigger that
-arrives mid-pass coalesces into exactly one more pass afterwards. If no candidate editor resolves at
-all, the pass logs once and returns without arming a retry (`pass()` `index.js:1097-1103`). These seams make a live
-save reach a pass, but they do not make propagation to the preset rows work — see *Live save
-behaviour*.
-
-**Limitation:** because `loader/volatile-update` is fiber-filtered, editing a **preset** row directly
-on its own Settings page does **not** trigger a retune. That row is retuned only when it remounts
-(`loader/entry-init`) or when the tuner's own values change again.
+arrives mid-pass coalesces into exactly one more pass afterwards. A fresh trigger resets the
+`APPLY_BACKOFF` sequence. Disposal clears the debounce and backoff timers and empties the target set.
 
 `apply()` also suppresses the auto-generated generic config form for this same row
 (`ctx.settings.configure({ auto: false }, ctx.fiber)`, guarded so a policy conflict cannot fail the
-boot — `settings.configure` `index.js:1019`), because the bundle ships its own page.
+boot), because the bundle ships its own page.
 
 ## Client contract
 
@@ -443,7 +333,7 @@ The page (`TunerSection`):
   all eleven `FIELDS` in order. The i18n'd `note.resetDefaults` beside the action states that it writes
   nothing until Save, that presets follow on the next pass, and that there is no automatic migration and
   no undo from the page.
-- `mutate` resolving `true` shows no separate confirmation line: the restart-required notice below the
+- `mutate` resolving `true` shows no separate confirmation line: the live-apply notice below the
   Save button IS the post-save message. Resolving `false` (or rejecting) shows the localized refused copy
   in a `role="alert"`, and the draft is re-seeded from whatever the Host reports next — the controller
   performs its own recovery read (`mutate` `packages/client/ui-settings/src/client/config-form.ts:129-148`).
@@ -458,13 +348,13 @@ The page (`TunerSection`):
 
 ### Restart contract (Client)
 
-- **Bold notice in every state.** The restart-required fact renders as a real `<strong>`
+- **Bold notice in every state.** The live-apply fact renders as a real `<strong>`
   (`strongNote` `client.js:1182`, class `dct-restart-note`) inside `restartBlock`, returned in the
   `confirming`, `timeout`, and default (ready/manual/restarting) states alike (`restartBlock` `client.js:1210`),
   part of the `loading` return (`loading` `client.js:1230`), and — in the main render — the last child of
   `dct-page` (`dct-page` `client.js:1410`), directly below the Save button; a successful save adds no
   separate confirmation line, so this notice is the post-save message. The English copy is `restart.note` —
-  "Saving stores the values, but they reach the agent presets only after the DSH backend restarts." (`restart.note` `client.js:225`); the Chinese copy is `restart.note` `client.js:326`.
+  "Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values." (`restart.note` `client.js:225`); the Chinese copy is `restart.note` `client.js:326`.
 - **Availability probe.** On mount an effect owns an `AbortController` (`client.js:918`) and calls
   `probeRestartable()` (`client.js:798`): `status` on `/backend-restart`, retried up to
   `STATUS_ATTEMPTS` (`client.js:173`, `= 3`) times at `STATUS_RETRY_MS` (`client.js:174`, `= 1000` ms) on a
@@ -508,27 +398,40 @@ copy with the action disabled. The manifest declares the connection client in `d
 
 ## Honest limits
 
+- **In-memory only while the plugin is installed.** The tune is not written into preset rows; those
+  rows keep their declared values, and uninstalling the plugin returns them on the next boot. A profile
+  that stored projected preset values under an earlier revision still has them in its patch; they are
+  inert while this plugin is installed and reappear after uninstall.
+- **A tune change remounts each `compaction-basic` instance.** Its policy fields are ordinary fields,
+  so `Entry.update()` disposes and re-creates the engine with the new config. An in-flight compaction
+  on the old instance is not migrated; the next request uses the new policy. A save that changes
+  nothing takes the compare-and-skip path and does not remount.
+- **Discovery depends on `loader/entry-init`.** Preset compositions live in an in-memory `PresetTree`
+  that a plugin cannot enumerate from the profile Loader, so the event is the discovery seam. A preset
+  tree mounted before this plugin activates, with no later mount or tune change, would not be seen; the
+  normal boot attaches before the preset trees mount.
 - **The cross-field rules are not in the schema.** `retainRatio < thresholdRatio`, `retainRatio` XOR
   `retainTokens`, the summarization pair, the derived `maxTokens` bound and the `modelPolicies` table
   rules cannot be expressed in schemastery without breaking the settings form, because `volatileForm()`
   only descends a plain object root (`packages/settings/settings/src/schema.ts:37-47`). They are
-  enforced by the page before it writes and by `tuneProblem()` before the tuner pushes. A direct
-  `settings.mutate` that bypasses the page can therefore persist an inconsistent tuple in the tuner's
-  own row — the Host schema validates each field in isolation. The tuner then refuses to push it into
-  any preset and logs the reason (`refused`).
-- **The retention form is a single switch, not two knobs.** Projecting `retainTokens` deletes
-  `retainRatio` from the child (and the reverse), because upstream rejects the two together
-  (`config.ts:292-294`). A preset that declares its own `retainTokens` therefore moves to the ratio form
-  unless the tuner's `retainTokens` is set.
+  enforced by the page before it writes and by `tuneProblem()` before the tuner applies. A direct
+  `settings.mutate` that bypasses the page can persist an inconsistent tuple in the tuner's own row;
+  the tuner then refuses to apply it to any entry and logs the reason.
+- **A target-schema refusal is per entry.** The projected config is checked with the target entry's own
+  `fiber.resolveConfig()` before `Entry.update()`; a config that entry refuses is logged and the other
+  entries still receive the tune. The next tune change retries the refused entry.
+- **The retention form is a single switch, not two knobs.** Applying `retainTokens` deletes
+  `retainRatio` from the entry (and the reverse), because upstream rejects the two together
+  (`config.ts:292-294`). An entry that declares its own `retainTokens` therefore moves to the ratio
+  form unless the tuner's `retainTokens` is set.
 - **The retention capacity rule cannot be checked before a turn.** "Resolved `retainTokens` must stay
   below the target `thresholdTokens`" (`config.ts:198-204`) needs the routed model's context window.
 - **`modelPolicies` is unmanaged while empty and a whole-table override when not.** An empty live table
-  leaves every preset's own per-model table untouched (reported in `unmanaged`); a non-empty table
-  replaces it. There is deliberately no "clear every preset's table" expression. The page checks the
-  picker's box values (including each entry's resolved cap), and `tuneProblem()` re-checks it Host-side before any
-  write, mirroring `resolveConfig()`'s per-entry cap resolution (`policy.maxTokens` `config.ts:83-90`), so an accepted
-  table cannot abort compaction-basic load at the next boot (`constructor` `index.ts:163-167`) — a property that no
-  longer depends on `projectedTune()` happening to emit a top-level `maxTokens`.
+  leaves every entry's own per-model table untouched; a non-empty table replaces it. There is
+  deliberately no "clear every entry's table" expression. The page checks the picker's box values
+  (including each entry's resolved cap), and `tuneProblem()` re-checks it Host-side before any apply,
+  mirroring `resolveConfig()`'s per-entry cap resolution (`policy.maxTokens` `config.ts:83-90`), so an
+  accepted table cannot abort `compaction-basic`'s load at runtime.
 - **The integer range is narrower than upstream's.** Every integer field, and the DERIVED `maxTokens`
   value, is checked with `Number.isSafeInteger` Host-side and page-side, so `9007199254740993` and `1e21`
   are refused instead of being silently rounded, and the page requires decimal text (`0x10` is not read
@@ -544,57 +447,30 @@ copy with the action disabled. The manifest declares the connection client in `d
   `@deepseek-ai/dsh-compaction-tool-result-pruner` (`thresholdChars`, `headChars`, `tailChars`, defaults
   `8192` / `4096` / `1024`, with `headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`)
   is a different plugin with its own `Config`; shipped presets already set those values
-  (`tailChars` `standard.patch.yml:82-85`), and it is a second row family. This contract never matches, reads or
-  writes a pruner row — `withTune()` targets only the `compaction-basic` child
-  (`COMPACTION_ROW_ID` / `COMPACTION_PLUGIN`). Making it tunable is a separate change with its own
-  contract, not an omission here.
-- **The reset is explicit, irreversible from the page, and leaves the preset files materialized.** The
-  **Reset to system defaults** action is the only migration path: no heuristic runs, nothing happens on
-  load or boot, and the click writes nothing until Save. Once saved, the tuner row's `config` is deleted,
-  but the retune pass still writes explicit code-default keys into every preset child it manages, so the
-  profile patch is not pristine. The page offers no undo, and the profile patch
+  (`tailChars` `standard.patch.yml:82-85`), and it is a second row family. This contract never matches,
+  reads or writes a pruner row — it matches only `@deepseek-ai/dsh-compaction-basic`. Making it tunable
+  is a separate change with its own contract, not an omission here.
+- **The reset is explicit and does not need a restart.** The **Reset to system defaults** action is the
+  only migration path: no heuristic runs, nothing happens on load or boot, and the click writes nothing
+  until Save. Once saved, the tuner row's `config` is deleted and the save's own
+  `loader/volatile-update` applies the code defaults to the mounted entries in the next pass; the
+  profile patch's preset rows are untouched. The page offers no undo, and the profile patch
   (`~/.dsh/profiles/<profile>/cordis.patch.yml`) is outside version control with no automatic backup:
-  copy it before pressing Reset. Adoption is a restart/recompose — HMR watches only the profile patch,
-  the home patch and the profile `package.json` (`packages/boot/hmr/src/index.ts:384-385,406-407`), and live
-  propagation of a save to the preset rows does not work in measured runs.
-- **Reload semantics.** New sessions get the new tune once the preset rows carry it; a session already
-  running keeps the retired revision, because `compaction-basic` resolves its policy once at mount and
-  has no runtime override. Because live propagation does not work, edit the values and restart the
-  backend (the page's **Restart backend** action, or your own restart): a saved value is reliably in
-  force at the next boot.
+  copy it before pressing Reset.
+- **Reload semantics.** A tune change applies to the mounted entries on the next pass; a session already
+  running keeps the engine instance it started with until that instance is remounted, and the next
+  request after the remount uses the new policy. New sessions and new preset generations are tuned when
+  their `compaction-basic` entries are constructed.
 - **The restart path has not been exercised end to end.** The element tree, the channel calls, the
   recovery sequencing and the abort contract are pinned by the hermetic stub suite, but no real browser
   render, no real process restart and no real `location.reload()` have been exercised on a live profile.
-- **The live-save failure is long-lived, not transient, and is downstream of editor selection.** In the
-  measured failing round 16 empty passes in 30 s returned that empty result, while a probe 0–1 ms away
-  reported 214 editor rows containing the 5 preset rows the loop filters for. The loop's view and the
-  probe disagree about rows that are demonstrably present; the plugin cannot address that from its side
-  and the cause is unidentified. Nothing in this interface promises that a live save reaches the preset
-  rows.
-- **Neither shipped defence is a fix.** The candidate-editor walk (`configEditorsOf()`) and the
-  empty-pass retry (`RETUNE_BACKOFF`) are armed and run, but the retry-only build propagated 0 of 1
-  measured rounds and the candidate-walk build 0 of 1; the pre-fix baseline arm was never measured, so
-  no rate change is claimed in either direction.
-- **Two measurement gaps.** Arm B (the pre-fix baseline) was never measured because the A/B stopped on
-  the first arm-A failure; and in the measured round four passes returned a non-empty result while
-  nothing reached the patch, with no breakdown captured of whether they were `skipped`-only or
-  refusals.
-- **No live override of a mounted `compaction-basic`.** The plugin can only re-project the preset
-  declarations; it cannot change the policy of a preset already running.
+  Tune changes do not need the restart action.
+- **Live verification is headless.** A real DSH 0.3.0-rc.1 headless boot discovered and updated all five
+  preset entries in memory, skipped them on a second pass, and left the profile patch byte-identical.
+  The browser/GUI path and a page-driven live save remain stub-verified only.
 - **No `node_modules`.** If `@deepseek-ai/schemastery` resolves from none of the three anchors,
   `Config` is `undefined`: the loader skips validation, there is no settings namespace, the page renders
-  the unavailable note, and `apply()` still pushes raw values.
-- **Confirmed at runtime.** Isolated instances confirmed the settings write (`ok:true`,
-  `applies:"live"`, values persisted into the profile patch and reported by the tuner's own namespace),
-  reliable idempotent boot-time propagation, and name-based coverage of a third-party preset brought in
-  by a `--patch` overlay. The multi-option projection itself is offline-verified only.
-- **Still unconfirmed.** A reliable live-save path (no cause identified); arm B (never measured); the
-  breakdown of the four non-empty passes; the browser/GUI path (real DOM render, nav row, page-driven
-  save round-trip, including the new per-model picker, its catalog read and the checkbox); a real
-  process restart and a real
-  `location.reload()` on a live profile; HMR for a `link:`ed client bundle;
-  question 2's live-session case; and question 5. The hermetic `verify.mjs` suite is stub-driven and
-  starts no Host, so it says nothing about the live path or a real browser; see `README.md` → Verify.
+  the unavailable note, and `apply()` still applies raw values.
 
 ## Build rules
 

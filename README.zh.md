@@ -7,7 +7,7 @@
 | 插件包 | 作用 | 出现位置 | 文档 |
 | --- | --- | --- | --- |
 | `dsh-backend-restart` | 增加一个 **重启后端**操作：通过 `/backend-restart` RPC 通道请求 Host 替换自身，并在后继进程应答后重新加载页面。 | 设置 → **通用**，位于版本行上方的一行 | [English](dsh-backend-restart/README.md) · [中文](dsh-backend-restart/README.zh.md) |
-| `dsh-compaction-tuner` | 一个页面，掌管完整的十一键 `compaction-basic` 策略，并把调优推入当前 profile 里的每个 agent 预设。 | 设置 → **压缩调优**（导航的最后一行） | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
+| `dsh-compaction-tuner` | 一个页面，掌管完整的十一键 `compaction-basic` 策略，并在内存中把调优应用到当前 profile 里每个已挂载的 agent 预设。 | 设置 → **压缩调优**（导航的最后一行） | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
 | `dsh-lead-agent-only-leads` | 增加 **Lead 只负责带领**预设——一个把每项工作都委派出去、从不等待 teammate 的 Team Lead——外加执行工具限制的 host 插件。 | 会话预设选择器；工具开关在设置 → **Lead 只负责带领** | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
 | `dsh-llm-api-call-tuning` | 一个设置页，统一管理每个已激活模型提供方路由的模型请求重试策略——重试模式、最大重试次数、退避延迟、抖动与可重试错误码——以及按路由生效的提供方超时（流空闲、SDK 请求、文件 API）与所有提供方、联网搜索和 HTTP MCP 服务器共用的两个进程级 HTTP 抓取超时。 | 设置 → **LLM API 调用调优**（导航的最后一行） | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
 | `dsh-use-repo-tmp` | 仅提示词层面的引导，把草稿文件送到 `<workspace>/tmp` 而不是 `/tmp`，由一段静态系统提示词片段加一行运行时上下文实现。 | 无 UI | [English](dsh-use-repo-tmp/README.md) · [中文](dsh-use-repo-tmp/README.zh.md) |
@@ -68,7 +68,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 ## 说明
 
-- `dsh-compaction-tuner` 会在首次启动时把调优写入 profile 的预设行；卸载它并不会回退这一改动。详见其 [README](dsh-compaction-tuner/README.md) 中的 *安装行为变更*（Install behaviour change）。
+- `dsh-compaction-tuner` 会在内存中把调优应用到每个已挂载的 agent 预设；它不写入预设行，因此卸载后下一次启动即恢复各预设声明的值。详见其 [README](dsh-compaction-tuner/README.md) 中的 *安装行为变更*（Install behaviour change）。
 - `dsh-lead-agent-only-leads` 增加的预设在识别时读取会话**当前**运行的预设，而不是它的创建头：一个切换到或恢复到 **Lead 只负责带领** 的会话会直接受到约束，无需重启。安装该插件包本身仍需要重启一次 Host 以加载其补丁。
 
 ## 校验
@@ -79,7 +79,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 
 node dsh-backend-restart/verify.mjs          # 17 checks passed
-node dsh-compaction-tuner/verify.mjs         # 99 passed, 0 failed, 0 skipped (99 checks)
+node dsh-compaction-tuner/verify.mjs         # 78 passed, 0 failed, 0 skipped (78 checks)
 node dsh-lead-agent-only-leads/verify.mjs    # 60/60 checks passed
 node dsh-llm-api-call-tuning/verify.mjs      # 168 passed, 0 failed, 0 skipped (168 checks)
 node dsh-use-repo-tmp/verify.mjs             # 14 checks passed

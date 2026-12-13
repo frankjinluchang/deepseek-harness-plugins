@@ -4,8 +4,8 @@
  * pressure headroom, the two mutually exclusive retention forms, the
  * summarization target pair, the summary token cap, both retry counts, the
  * exact-target `modelPolicies` table, and the `auto` switch — in ONE atomic
- * write, plus a bold restart-required notice and a restart action for the step
- * that makes the saved values reach the agent presets, and a secondary
+ * write, plus a bold live-apply notice and an optional restart action; a save
+ * applies the tune to every mounted preset without a restart, and a secondary
  * **Reset to system defaults** action that stages the all-unset draft without
  * writing anything.
  *
@@ -46,8 +46,8 @@
  * `ctx.get('connection').rpc.call(...)`. Every path that cannot reach that
  * channel — not installed, refused, or transport-dead — degrades to localized
  * "restart it yourself" copy with the action disabled, while the bold
- * restart-required note stays visible: it is a fact about this plugin, and the
- * manual restart always exists.
+ * live-apply note stays visible: it is a fact about this plugin, and the
+ * optional restart action remains available.
  *
  * @module dsh-compaction-tuner/client
  */
@@ -222,9 +222,9 @@ window.__ModuleLoader__.load({
       'field.auto.description': 'Enable the automatic step-boundary pressure and overflow-recovery listeners.',
       'field.auto.unit': 'true or false',
       'field.auto.default': 'code default true',
-      'restart.note': 'Saving stores the values, but they reach the agent presets only after the DSH backend restarts.',
+      'restart.note': 'Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values.',
       'restart.action': 'Restart backend',
-      'restart.manual': 'This deployment cannot restart itself from here. Restart DSH yourself to apply the saved values.',
+      'restart.manual': 'This deployment cannot restart itself from here. Restart DSH yourself if you need a backend restart.',
       'restart.confirmLabel': 'Confirm backend restart',
       'restart.confirm': 'Restarting interrupts running turns, terminals, and open connections, and the page reloads once the backend is back. Restart now?',
       'restart.cancel': 'Cancel',
@@ -323,9 +323,9 @@ window.__ModuleLoader__.load({
       'field.auto.description': '\u542f\u7528\u6b65\u8fb9\u754c\u538b\u529b\u4e0e\u6ea2\u51fa\u6062\u590d\u7684\u81ea\u52a8\u76d1\u542c\u3002',
       'field.auto.unit': 'true \u6216 false',
       'field.auto.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c true',
-      'restart.note': '\u4fdd\u5b58\u53ea\u4f1a\u5b58\u4e0b\u8fd9\u4e9b\u503c\uff0c\u5b83\u4eec\u53ea\u6709\u5728 DSH \u540e\u7aef\u91cd\u542f\u540e\u624d\u4f1a\u5e94\u7528\u5230\u5404 Agent \u9884\u8bbe\u3002',
+      'restart.note': '\u4fdd\u5b58\u4f1a\u7acb\u5373\u5c06\u8c03\u4f18\u5e94\u7528\u5230\u6bcf\u4e2a\u5df2\u6302\u8f7d\u7684\u9884\u8bbe\u3002\u8fd9\u4e9b\u503c\u4e0d\u9700\u8981\u91cd\u542f\u540e\u7aef\u3002',
       'restart.action': '\u91cd\u542f\u540e\u7aef',
-      'restart.manual': '\u5f53\u524d\u90e8\u7f72\u65e0\u6cd5\u4ece\u6b64\u5904\u91cd\u542f\u81ea\u8eab\u3002\u8bf7\u81ea\u884c\u91cd\u542f DSH \u4ee5\u5e94\u7528\u5df2\u4fdd\u5b58\u7684\u503c\u3002',
+      'restart.manual': '\u5f53\u524d\u90e8\u7f72\u65e0\u6cd5\u4ece\u6b64\u5904\u91cd\u542f\u81ea\u8eab\u3002\u5982\u679c\u4f60\u9700\u8981\u91cd\u542f\u540e\u7aef\uff0c\u8bf7\u81ea\u884c\u91cd\u542f DSH\u3002',
       'restart.confirmLabel': '\u786e\u8ba4\u91cd\u542f\u540e\u7aef',
       'restart.confirm': '\u91cd\u542f\u4f1a\u4e2d\u65ad\u6b63\u5728\u8fd0\u884c\u7684\u5bf9\u8bdd\u3001\u7ec8\u7aef\u548c\u8fde\u63a5\uff0c\u540e\u7aef\u6062\u590d\u540e\u9875\u9762\u4f1a\u81ea\u52a8\u91cd\u65b0\u52a0\u8f7d\u3002\u73b0\u5728\u91cd\u542f\u5417\uff1f',
       'restart.cancel': '\u53d6\u6d88',
@@ -874,7 +874,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The "Compaction tuner" settings page: the bold restart-required notice
+     * The "Compaction tuner" settings page: the bold live-apply notice
      * and restart action, then one control per owned `compaction-basic` option
      * over the tuner's Host namespace, saved by one atomic mutation.
      * @param props - slot props.
