@@ -1,0 +1,10 @@
+# Bundle patch for dsh-session-archiver: one top-level insert.
+#
+# The row owns no Host state. Archive is a workspace-registry concept
+# (`workspace.json` -> `global.archivedSessionIds`), so this bundle adds the
+# Web-GUI page only: the client half calls the stock `uiWorkspace` service,
+# which writes the same native flag the stock session list writes. Uninstalling
+# the bundle removes the page and leaves every archived session archived.
+- insert:
+    - id: session-archiver
+      name: 'dsh-session-archiver'
