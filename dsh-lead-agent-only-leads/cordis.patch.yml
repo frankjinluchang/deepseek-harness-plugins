@@ -16,7 +16,7 @@
         id: lead-agent-only-leads
         name: Lead agent only leads
         description: Team Lead that delegates every job and never waits on a teammate
-        order: 5
+        order: 6
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'

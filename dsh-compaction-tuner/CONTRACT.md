@@ -137,11 +137,11 @@ itself; Save then emits the same one atomic mutate with an **`unset` op for all 
 That is required because the page otherwise always sets the eight materialized code defaults, which is
 what keeps a legacy row alive. `settings.mutate` resolves each unset against the `inherited` layer and
 applies either the deletion or a set of the inherited value
-(`packages/settings/settings/src/index.ts:372-373`); the write then calls `configEditor.edit`
-(`packages/settings/settings/src/index.ts:390-398`). When the resulting config deep-equals that
+(`packages/settings/settings/src/index.ts:375-376`); the write then calls `configEditor.edit`
+(`packages/settings/settings/src/index.ts:393-401`). When the resulting config deep-equals that
 inherited layer, the config editor removes the row's `config` from the profile patch — and deletes the
 row itself when only `id`/`name` remain (the `next` it derives at
-`packages/boot/config-editor/src/index.ts:98-99,119-125`). The retune pass then resolves the code defaults
+`packages/boot/config-editor/src/index.ts:232-249`). The retune pass then resolves the code defaults
 (`liveTune` on an empty row) and rewrites every managed preset child that holds other values, while a
 child that already omits the keys stays skipped. It still writes explicit code-default keys, so the
 profile patch is **not pristine** after a reset. The retune pass **is** scheduled by the save itself
@@ -165,7 +165,7 @@ The tuner then projects the same values into the preset rows the resolved editor
   removes. Every other child row, every other key of the compaction child, and every
   `{__jsExpr: "..."}` expression map is preserved verbatim; `deepClone()` passes any value with a
   non-plain prototype through untouched. On write, the editor turns single-key `{__jsExpr}` maps back
-  into `!!js` tags (`visit(document` `packages/boot/config-editor/src/index.ts:262-268`).
+  into `!!js` tags (`visit(document` `packages/boot/config-editor/src/index.ts:316-321`).
 - `projectedTune(values)` is the exact key set written: the live/default value of each owned key, the
   retention pair resolved to exactly one form, and `maxTokens` resolved as
   `liveMaxTokens ?? liveHeadroomTokens` — upstream's derivation order (`config.maxTokens ?? headroomTokens` `config.ts:76`) applied to the
@@ -182,8 +182,8 @@ The tuner then projects the same values into the preset rows the resolved editor
   because it skips such a row first.
 
 `configEditor.edit()` re-validates the next config on the row's own fiber runtime before it writes
-anything — `resolveConfig` at `packages/boot/config-editor/src/index.ts:190-191`, atomic write at
-`:277` — so a per-field range/step violation never reaches the profile patch.
+anything — `resolveConfig` at `packages/boot/config-editor/src/index.ts:233`, atomic write at
+`:346` — so a per-field range/step violation never reaches the profile patch.
 
 ### Install behaviour change (the ten projected keys)
 
@@ -286,9 +286,11 @@ apart from "already in tune".
 3. **Out of scope, no insert.** A preset row with no `compaction-basic` child at all is also skipped
    (counted in `skipped`, no write, no warning). The tuner pushes into an existing child and never
    inserts rows into a preset.
-4. **Isolation.** A rejected `edit()` — for example an id owned by a home patch or a `--patch` overlay
-   (`effective` `packages/boot/config-editor/src/index.ts:273-275`) — is caught, logged as a warning naming the
-   entry id, and does **not** stop the remaining rows.
+4. **Isolation.** A rejected `edit()` — for example an id declared by a home patch or a `--patch`
+   overlay, or a config a later layer still wins (`effective` `packages/boot/config-editor/src/index.ts:342-344`)
+   — is caught, logged as a warning naming the entry id, and does **not** stop the remaining rows. A
+   home patch that only overrides a bundle row's config is the write target on DSH `0.3.0-alpha.1`+, so
+   that edit succeeds into the home patch instead of being rejected.
 5. **Match by plugin name, never by preset id.** No shipped preset id is hardcoded, so any preset row
    in the profile is tuned, including presets a later bundle adds.
 

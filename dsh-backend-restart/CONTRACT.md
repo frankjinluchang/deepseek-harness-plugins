@@ -102,7 +102,7 @@ the rework). The plugin's own inject list stays `['connection', 'webServer']`, s
 activates on either Host generation.
 
 The route is deliberately **not** registered through `ctx.connection.rpc.handle()`, which is a
-different Cordis 4.2.0-alpha.3 reach-through failure that no caller-side scope can repair. The defect is in the
+different Cordis 4.2.0-alpha.4 reach-through failure that no caller-side scope can repair. The defect is in the
 Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
 `:189-210`, throw at `:207`): `this.ctx` inside that service method resolves as the Connection provider's
 def-site context, whose inject list is `['connection.authentication']`, not the caller's

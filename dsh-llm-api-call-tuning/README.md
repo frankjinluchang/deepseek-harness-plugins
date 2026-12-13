@@ -172,8 +172,8 @@ global card's Save always rewrites its six default leaves, so it normalizes the 
 **Never add `CONTEXT_WINDOW_EXCEEDED` or `IMAGE_OFFLOAD_REQUIRED`.** In `normal` mode a listed code is
 retried **before** the executor delegates to `next()`, so the failure never reaches the handlers that
 actually fix those cases — `compaction-basic`
-(`packages/compaction/compaction-basic/src/index.ts:228,232`) and `compaction-image-offload`
-(`packages/compaction/compaction-image-offload/src/index.ts:27,28`). Retrying them would burn attempts
+(`packages/compaction/compaction-basic/src/index.ts:240-244`) and `compaction-image-offload`
+(`packages/compaction/compaction-image-offload/src/index.ts:28`). Retrying them would burn attempts
 instead of compacting or offloading; they are deliberately not offered.
 
 ### Saving the global card
@@ -243,12 +243,15 @@ revision; that same read is the revision fence, so the page never sends an uncon
 that fails the gate stays disabled (and is **skipped** by "Apply defaults to all" instead of written).
 
 If the Host refuses the write, `mutate` resolves `false` — that is **every** Host refusal, including
-one caused by a home patch or `--patch` overlay owning the row, because the settings form API does not
-surface the reason. The page shows the **generic refusal copy** and re-seeds every field from whatever
-the Host reports next; if the refusal was a superseded revision and the recovery read moved it, the
-write is retried **once** at the fresh revision. The page keeps a separate "managed elsewhere" copy for
-a **direct `RemoteError` carrying `settings/rejected`**, but that classification is defensive only and
-is not reachable through the settings form API: a home-patch-owned row shows the generic copy.
+one caused by a `--patch` overlay, or by a home patch that declares the row, because the settings form
+API does not surface the reason. The page shows the **generic refusal copy** and re-seeds every field
+from whatever the Host reports next; if the refusal was a superseded revision and the recovery read
+moved it, the write is retried **once** at the fresh revision. The page keeps a separate "managed
+elsewhere" copy for a **direct `RemoteError` carrying `settings/rejected`**, but that classification is
+defensive only and is not reachable through the settings form API: an overlay-owned row shows the
+generic copy. A home patch that only *overrides* a provider row's config is not an owner: on DSH
+`0.3.0-alpha.1` and later the config editor writes the edit into that home patch, so the page saves
+normally instead of refusing.
 
 **Apply defaults to all active providers** copies the validated global retry defaults into every
 editable route (active, with a settings namespace and a live form), one provider at a time, each at its
@@ -331,13 +334,14 @@ future DSH release may supersede it.
 
 - The save travels the shared settings form API — the same `settings.mutate` path the Models page uses —
   and the settings service persists it into the active profile's `cordis.patch.yml` (the profile's own
-  patch next to its `package.json`). The plugin stores nothing itself.
+  patch next to its `package.json`). A row whose config a home patch overrides is written into the home
+  patch instead (DSH `0.3.0-alpha.1`+). The plugin stores nothing itself.
 - A retry-policy change is meant for the **next model request**, with **no backend restart**: every
   route's policy is captured at **registration** (`packages/llm/llm/src/index.ts:419-441`), and each
   provider re-registers its routes when the loader reports a changed volatile value (after a settings
   save). `llm-deepseek`/`llm-deepseek-account` do that in `llm-deepseek/src/host.ts:84-93`;
   `llm-pi-ai` includes `retryPolicy` in its registration facts and re-registers on
-  `loader/volatile-update` (`llm-pi-ai/src/index.ts:126-137,354-360`).
+  `loader/volatile-update` (`llm-pi-ai/src/index.ts:151-160,374-396`).
 - A request already in flight keeps the policy it started with.
 - A route-card timeout change is persisted in the provider's namespace and is picked up by the next
   request/route registration, with no backend restart; a route that is dormant or whose namespace is not
@@ -411,11 +415,13 @@ side effects if the model re-issues the same tool calls, and the bar shows the p
   declare a settings namespace, and hold a live config form. A declared-but-dormant `llm-pi-ai` route, a
   route with no settings namespace, and a route whose namespace this deployment does not serve are not
   listed and cannot be picked: their deviation cannot be proven without a live form.
-- **"The host refused the write" on a home-patch/`--patch` row.** A home patch or a `--patch` overlay
-  owns that provider row, so the config editor refuses the write and the page shows the **generic**
-  refusal copy (the settings form API does not surface the reason). Edit the overlay (or the profile
-  patch) instead; this page deliberately has no force path. The separate "managed elsewhere" copy
-  exists only for a direct `RemoteError` carrying `settings/rejected` and is not reachable here.
+- **"The host refused the write" on an overlay-owned row.** A `--patch` overlay, or a home patch that
+  declares that provider row, owns it, so the config editor refuses the write and the page shows the
+  **generic** refusal copy (the settings form API does not surface the reason). Edit the overlay (or
+  the profile patch) instead; this page deliberately has no force path. A home patch that only
+  overrides a bundle row's config is not an owner: since DSH `0.3.0-alpha.1` the editor writes that
+  edit into the home patch, so the row saves normally. The separate "managed elsewhere" copy exists
+  only for a direct `RemoteError` carrying `settings/rejected` and is not reachable here.
 - **"The host refused the write" on a normal row.** The value was not accepted as written (for example
   the revision was superseded). The fields re-seed from the Host's current values; review and save
   again.
@@ -457,7 +463,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
 network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
-vendored Cordis 4.2.0-alpha.3, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+vendored Cordis 4.2.0-alpha.4, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one section, id `llm-api-call-tuning`, order 45), the en/zh

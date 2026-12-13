@@ -654,8 +654,8 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-compaction-tuner', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.2.3-alpha.4', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.2.3-alpha.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.version, '0.3.0-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.3.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)

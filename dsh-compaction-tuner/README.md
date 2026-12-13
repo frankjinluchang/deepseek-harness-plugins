@@ -291,10 +291,10 @@ rule as Save: not ready or not writable, or a write in flight). Choosing it:
    **all eleven** managed keys. That is the part that matters: the page otherwise always sets the eight
    materialized code defaults, and those explicit values are exactly what keeps an old row alive. The
    settings layer resolves each `unset` against the `inherited` layer and applies either the deletion
-   or a set of the inherited value (`packages/settings/settings/src/index.ts:372-373`); when the
+   or a set of the inherited value (`packages/settings/settings/src/index.ts:375-376`); when the
    resulting config deep-equals that inherited layer, the config editor removes the row's `config` from
    the profile patch — and deletes the row itself when only `id`/`name` remain (the `next` it derives at
-   `packages/boot/config-editor/src/index.ts:98-99,119-125`). With this bundle's seedless mount patch
+   `packages/boot/config-editor/src/index.ts:232-249`). With this bundle's seedless mount patch
    the inherited config is `{}`, so a reset leaves no explicit override at all;
 3. the retune pass then resolves the code defaults (`liveTune` on an empty row) and rewrites every
    preset child it manages that still holds other values — this is what moves the stale
@@ -550,10 +550,12 @@ exercised on a live profile.
   use the new values.
 - **A directly edited preset row is not retuned while it stays mounted**, because the trigger event is
   fiber-filtered to the tuner's own row.
-- **An overlay can block one preset.** If a home patch or `--patch` overlay owns a preset row's id, the
-  editor refuses that row's write; the tuner logs it and still tunes the remaining rows. (An overlay
-  that merely supplies the tune for other rows does not block them: one boot pass propagated it to five
-  preset rows.)
+- **A row an overlay declares can block one preset.** If a home patch or `--patch` overlay declares a
+  preset row's id (or a later layer still wins that row's config), the editor refuses that row's write;
+  the tuner logs it and still tunes the remaining rows. A home patch that merely *overrides* a bundle
+  row's config is the write target on DSH `0.3.0-alpha.1`+, so the tuner writes the tune into that home
+  patch instead of refusing. (An overlay that merely supplies the tune for other rows does not block
+  them: one boot pass propagated it to five preset rows.)
 - **The sibling pruner is a recommended FOLLOW-UP, not an oversight.** The `compaction-basic` surface is
   complete (all eleven keys, per-model scope included). `@deepseek-ai/dsh-compaction-tool-result-pruner`
   is a *different plugin* with its own `Config` and its own three options (`thresholdChars`, `headChars`,

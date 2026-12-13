@@ -11,7 +11,7 @@ bounded retry count, the failure codes eligible for a retry, and a bounded expon
 symmetric jitter. Those values are **provider-owned**: `llm-deepseek` and `llm-deepseek-account` read
 `retryPolicy` at their own settings root (`llm-deepseek/src/config.ts:119`, `llm-deepseek-account/src/config.ts:21-31`
 spreads the shared `deepSeekConfigFields`), and `llm-pi-ai` reads
-`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:379`). DSH ships
+`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:407`). DSH ships
 **no** global settings namespace, CLI flag, environment variable, or GUI-core control for them, so a
 deployment that wants one policy for every route has to hand-edit each provider row.
 
@@ -303,7 +303,7 @@ native setting.
 
 The provider directory comes from the Client Remote namespace `llm`: `listProviders()` (live routes)
 joined with `listConfigurableProviders()` (declared configurable routes), exactly like the Models page
-(`ui-settings-models/src/client/store.ts:45-76`). Each editable row carries a provider-owned settings
+(`ui-settings-models/src/client/store.ts:266-271`). Each editable row carries a provider-owned settings
 address:
 
 | Provider route | `settingsNs` (owner row id) | `settingsPath` | Retry policy address |
@@ -573,21 +573,22 @@ retry ops only.
 
 `ConfigFormController.mutate()` converts **every** failed `settings/mutate` reply into `false`
 (`packages/client/ui-settings/src/client/config-form.ts:135-137`): the gateway client returns
-`{ ok: false, error }` envelopes for Host refusals (`packages/api/gateway/src/client/index.ts:462-473`),
+`{ ok: false, error }` envelopes for Host refusals (`packages/api/gateway/src/client/index.ts:463`),
 the controller performs its own recovery read and resolves `false`. The refusal reason is therefore
 **not observable** through the page's write API.
 
-Consequently **every Host refusal — including one caused by a home patch or `--patch` overlay owning
-the row (`packages/api/settings-controller/src/index.ts:257-267`; marker
-`packages/boot/config-editor/src/index.ts:138`) — shows the generic refusal copy (`error.refused`)**,
+Consequently **every Host refusal — including one caused by a `--patch` overlay, or by a home patch
+that declares the row (`packages/api/settings-controller/src/index.ts:261-272`; marker
+`packages/boot/config-editor/src/index.ts:385`) — shows the generic refusal copy (`error.refused`)**,
 and the fields re-seed from the Host's recovery read. The page does **not** claim to distinguish a
-managed row through this path.
+managed row through this path. A home patch that only overrides a bundle row's config is not a refusal:
+the editor writes the edit into that patch instead.
 
 `refusalKind()` still classifies a **rejection** as "managed elsewhere" (`error.managed`) when it
 carries code `settings/rejected` or the config editor's override marker. That branch is **defensive
 only and unreachable through `ConfigForm`**: the controller never rejects for a Host refusal; the only
 realistic rejection is a local "no active Connection" assembly fault
-(`packages/api/gateway/src/client/index.ts:457`), which is a transport failure, not a managed row.
+(`packages/api/gateway/src/client/index.ts:458`), which is a transport failure, not a managed row.
 The branch is retained so a direct `RemoteError` caller/harness gets the right copy, and `verify.mjs`
 exercises it as a unit test of the classification path, explicitly marked defensive.
 
@@ -595,14 +596,15 @@ exercises it as a unit test of the classification path, explicitly marked defens
 
 - A save writes through the shared settings form (`configForms.get(ns).mutate`), i.e. the same
   `settings.mutate` path as the Models page; the settings service persists the change into the active
-  profile's `cordis.patch.yml` (the profile's own patch, next to its `package.json`). The plugin ships
-  no storage of its own.
+  profile's `cordis.patch.yml` (the profile's own patch, next to its `package.json`), or into the home
+  patch when that patch overrides the row's config (DSH `0.3.0-alpha.1`+). The plugin ships no storage
+  of its own.
 - Retry-policy changes are expected to take effect on the **next model request**, with **no backend
   restart**: every consumer captures a route's policy at **registration** (`packages/llm/llm/src/index.ts:419-441`,
   `prepareRoutes`), and each provider re-registers its routes when the loader reports a changed
   volatile value. `llm-deepseek`/`llm-deepseek-account` do that in `llm-deepseek/src/host.ts:84-93`;
   `llm-pi-ai` does it by including `retryPolicy` in its `registrationFacts()` and re-registering on
-  `loader/volatile-update` (`llm-pi-ai/src/index.ts:126-137,354-360`). That event is emitted after a
+  `loader/volatile-update` (`llm-pi-ai/src/index.ts:151-160,374-396`). That event is emitted after a
   volatile config commit (`vendor/loader/src/config/entry.ts:202-210`). `verify.mjs` pins the write
   path and the page contract, not a live save; the live latency is a deployment property.
 - **A request already in flight keeps the policy it started with.** There is no mid-request update.
@@ -713,7 +715,7 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
-   On Cordis 4.2.0-alpha.3 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   On Cordis 4.2.0-alpha.4 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
    **calling** plugin's context, so it is invoked through a nested scope that injected
    `connection.authentication`; on the released `rc.5` tag that sub-service does not exist and the
    direct call is the fallback (the plugin stays active on either Host generation).
@@ -771,11 +773,14 @@ nothing when no decision is pending.
   later ones are untouched; a provider whose form is not `ready`/writable/fenced is **skipped** instead
   of written, and the section-level summary reports each route's outcome (`saved` / `refused` /
   `managed`, plus `skipped`). There is no rollback.
-- **A home-patch or `--patch` override refuses writes.** When the config editor refuses a row because a
-  home patch or command-line overlay owns it, the page cannot write it. Through `ConfigForm` that
-  refusal resolves `false` and the page shows the **generic refusal copy**, not "managed elsewhere" (the
-  managed classification is defensive-only; see *Refusal copy*). There is no force path and no way to
-  see the overlay's value beyond the effective value the Host reports.
+- **An overlay-owned row refuses writes.** When the config editor refuses a row because a `--patch`
+  overlay, or a home patch that declares it, owns it, the page cannot write it. Through `ConfigForm`
+  that refusal resolves `false` and the page shows the **generic refusal copy**, not "managed
+  elsewhere" (the managed classification is defensive-only; see *Refusal copy*). There is no force
+  path and no way to see the overlay's value beyond the effective value the Host reports. A home
+  patch that only overrides a bundle row's config is not an owner: since DSH `0.3.0-alpha.1` the
+  config editor writes the edit into the home patch (`packages/boot/config-editor/src/index.ts:117-129`),
+  so the row is editable and the page saves normally.
 - **In-flight requests keep the old policy**, as above.
 - **A manual-retry prompt holds the turn open.** While the bar is up the turn is still `running`, so the
   composer is disabled and nothing else in that session can start. The prompt lasts at most 90 s, and
@@ -836,8 +841,8 @@ nothing when no decision is pending.
   mode a listed code is retried by the retry executor **before** it delegates to `next()`
   (`packages/llm/llm-retry/src/index.ts:213`), so retrying those failures would never reach the handlers
   that actually fix them — `compaction-basic`
-  (`packages/compaction/compaction-basic/src/index.ts:228,232`) and `compaction-image-offload`
-  (`packages/compaction/compaction-image-offload/src/index.ts:27,28`). Adding them would burn retry
+  (`packages/compaction/compaction-basic/src/index.ts:240-244`) and `compaction-image-offload`
+  (`packages/compaction/compaction-image-offload/src/index.ts:28`). Adding them would burn retry
   attempts instead of compacting or offloading the content. Do not add them.
 - **Duplicate codes are not a `Config` error.** Only `validateTune()` refuses them; a direct Host write
   can persist them in this plugin's own defaults row, and the page will refuse to submit that draft.

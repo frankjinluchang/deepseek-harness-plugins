@@ -56,13 +56,14 @@ The preset comes from the **authoritative live projection**,
 the registry initializes from the creation header and advances on every
 `agent-preset/selected` event
 (`packages/preset/agent-preset-registry/src/session.ts:38-46`, read through
-`.../src/index.ts:88`). A session's header `agentPreset` is a **creation fact**,
-as the kernel says in its own words: "The header is only a creation fact; the
-presets plugin reconstructs a session's composition from the projection"
-(`packages/bundle/headless/src/index.ts:197-220`). It is stamped at creation and
-never re-stamped — not on resume, not when a blank session is re-presetted — so
-it must never decide the current preset. The plugin does not read it for
-classification at all.
+`packages/preset/agent-preset-registry/src/index.ts:115`). A session's header
+`agentPreset` is a **creation fact**, as the registry says in its own words:
+"The creation header names the preset a session STARTED with, and it is
+deep-frozen because that is a creation fact"
+(`packages/preset/agent-preset-registry/src/session.ts:1-15`). It is stamped at
+creation and never re-stamped — not on resume, not when a blank session is
+re-presetted — so it must never decide the current preset. The plugin does not
+read it for classification at all.
 
 Two weaker **live** sources answer only when the projection yields no preset
 (unreadable, or read as `null`): the `agent-preset/selected` payload the registry
@@ -79,7 +80,7 @@ keeps its full surface either way.
 Service resolution is deliberately lazy. The preset registry is its own plugin
 row whose `Service.init` is async, so at this plugin's `apply()` the handle is
 legitimately absent — `ctx.get()` is strict and only returns a service whose
-provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:269-278`). The plugin
+provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:273-284`). The plugin
 therefore resolves the services at classification time, re-runs reconciliation
 when they become available (`ctx.inject(['agentPresets'], ...)` and, because a
 profile may have no Team bundle, `ctx.inject(['agentTeams'], ...)`), and
@@ -136,7 +137,7 @@ preset.
 | Row id | Plugin | Purpose |
 | --- | --- | --- |
 | `lead-agent-only-leads` | `dsh-lead-agent-only-leads` | Applies the contract to each Lead of the preset. |
-| `preset-lead-agent-only-leads` | `@deepseek-ai/dsh-agent-preset` | Declares the `lead-agent-only-leads` preset (`Lead agent only leads`, order 5). |
+| `preset-lead-agent-only-leads` | `@deepseek-ai/dsh-agent-preset` | Declares the `lead-agent-only-leads` preset (`Lead agent only leads`, order 6, after every built-in). |
 
 ## The Lead's surface
 

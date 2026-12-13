@@ -90,7 +90,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 **上游并不限于五个。** 重试 schema 是 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`（`packages/llm/llm/src/retry-policy.ts:96-97`）：常量分支把内建错误码发布给表单，字符串分支仍接受任意非空的自定义错误码，`.min(1)` 拒绝空数组；解析器另外拒绝空字符串与重复项（`retry-policy.ts:177-185`）——任何一层都不校验成员资格。执行器按精确字符串比较错误码（`packages/llm/llm-retry/src/index.ts:213`）。六个错误码的默认值是本插件自己的策略，不是上游限制；十一个错误码是本页面提供的列表，手工存储的列表外错误码只会在错误码列表真正被重写时才从草稿中丢弃（路由卡片只写改动过的叶子；全局卡片的保存总是重写它的六个默认叶子，因此会把本插件自己的预设规范化）。
 
-**绝不要加入 `CONTEXT_WINDOW_EXCEEDED` 或 `IMAGE_OFFLOAD_REQUIRED`。** `normal` 模式下，命中列表的错误码会在执行器委托给 `next()` **之前**就被重试，因此该失败永远不会到达真正修复它们的处理器——`compaction-basic`（`packages/compaction/compaction-basic/src/index.ts:228,232`）与 `compaction-image-offload`（`packages/compaction/compaction-image-offload/src/index.ts:27,28`）。重试它们只会浪费重试次数，而不是压缩或卸载内容；因此页面刻意不提供它们。
+**绝不要加入 `CONTEXT_WINDOW_EXCEEDED` 或 `IMAGE_OFFLOAD_REQUIRED`。** `normal` 模式下，命中列表的错误码会在执行器委托给 `next()` **之前**就被重试，因此该失败永远不会到达真正修复它们的处理器——`compaction-basic`（`packages/compaction/compaction-basic/src/index.ts:240-244`）与 `compaction-image-offload`（`packages/compaction/compaction-image-offload/src/index.ts:28`）。重试它们只会浪费重试次数，而不是压缩或卸载内容；因此页面刻意不提供它们。
 
 ### 保存全局卡片
 
@@ -110,7 +110,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 只有路由表单报告 `ready`、不是只读、且带有数字 revision 时才会尝试写入；同一次读取也用作 revision 围栏，因此页面绝不会发送无条件写入。未通过门控的路由保持禁用，并且**应用默认值到全部**会把它**跳过**而不是写入。
 
-如果 Host 拒绝写入，`mutate` 会解析为 `false`——**所有** Host 拒绝都是如此，包括由 home patch 或 `--patch` 覆盖层拥有该行的情况，因为设置表单 API 不暴露具体原因。页面显示**通用拒绝文案**，并用 Host 随后报告的值重新填充所有字段；如果拒绝源于被取代的 revision 且恢复读取已推进 revision，页面会在新 revision 上**重试一次**。页面仍保留独立的“由其他位置管理”文案，用于直接携带 `settings/rejected` 的 `RemoteError`；该分类仅属防御性分支，通过设置表单 API 不可达：由 home patch 拥有的行显示通用文案。
+如果 Host 拒绝写入，`mutate` 会解析为 `false`——**所有** Host 拒绝都是如此，包括由 `--patch` 覆盖层、或由声明该行的 home patch 拥有该行的情况，因为设置表单 API 不暴露具体原因。页面显示**通用拒绝文案**，并用 Host 随后报告的值重新填充所有字段；如果拒绝源于被取代的 revision 且恢复读取已推进 revision，页面会在新 revision 上**重试一次**。页面仍保留独立的“由其他位置管理”文案，用于直接携带 `settings/rejected` 的 `RemoteError`；该分类仅属防御性分支，通过设置表单 API 不可达：由覆盖层拥有的行显示通用文案。仅**覆盖**某个提供方行配置的 home patch 并不是拥有者：在 DSH `0.3.0-alpha.1` 及以后，配置编辑器会把这次编辑写入该 home patch，因此页面正常保存而不会拒绝。
 
 **应用默认值到全部启用的提供方**会把已校验的全局重试默认值逐个写入每个可编辑路由（已激活、带有设置命名空间且有生效表单），每次使用该表单**新读取**的 revision。每次写入前都会重新检查该行：表单仍在加载、只读或缺少数字 revision 的行会被**跳过**（区域级汇总仍会把它报告为 `skipped`）。它**不是事务**：拒绝的提供方保留原策略，已写入的提供方保持写入，逐行结果会说明哪个是哪种情况。它绝不会把超时叶子或两个抓取计时器写入提供方：它们分别是按路由与进程级的设置，不属于重试预设。
 
@@ -146,8 +146,8 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 ### 生效与持久化语义
 
-- 保存走共享设置表单 API——与模型页面相同的 `settings.mutate` 路径——设置服务会把变更持久化到活动 profile 的 `cordis.patch.yml`（profile 自己的 patch，与它的 `package.json` 相邻）。插件自身不存储任何内容。
-- 重试策略的变更预期在**下一次模型请求**生效，**无需重启后端**：每条路由的策略在**注册时**捕获（`packages/llm/llm/src/index.ts:419-441`），各提供方在 loader 报告 volatile 值变化（即设置保存之后）时重新注册路由。`llm-deepseek`/`llm-deepseek-account` 在 `llm-deepseek/src/host.ts:84-93` 完成；`llm-pi-ai` 把 `retryPolicy` 纳入注册事实，并在 `loader/volatile-update` 时重新注册（`llm-pi-ai/src/index.ts:126-137,354-360`）。
+- 保存走共享设置表单 API——与模型页面相同的 `settings.mutate` 路径——设置服务会把变更持久化到活动 profile 的 `cordis.patch.yml`（profile 自己的 patch，与它的 `package.json` 相邻）；如果某个 home patch 覆盖了该行的配置，则写入该 home patch（DSH `0.3.0-alpha.1` 及以后）。插件自身不存储任何内容。
+- 重试策略的变更预期在**下一次模型请求**生效，**无需重启后端**：每条路由的策略在**注册时**捕获（`packages/llm/llm/src/index.ts:419-441`），各提供方在 loader 报告 volatile 值变化（即设置保存之后）时重新注册路由。`llm-deepseek`/`llm-deepseek-account` 在 `llm-deepseek/src/host.ts:84-93` 完成；`llm-pi-ai` 把 `retryPolicy` 纳入注册事实，并在 `loader/volatile-update` 时重新注册（`llm-pi-ai/src/index.ts:151-160,374-396`）。
 - 已经在进行中的请求保持其开始时的策略。
 - 路由卡片上的超时修改持久化在提供方自己的命名空间中，并在下一次请求/路由注册时生效，无需重启后端；休眠路由或命名空间不可用的路由不会在此列出，因此无法被写入。
 - 抓取计时器的修改会在**下一次 HTTP 调度**时生效（包装会在每次请求时重新读取实时值），**无需重启后端**。这些值和其他 Host 设置一样持久化在本插件的设置命名空间中；清空（或重置）后恢复系统默认状态。
@@ -173,7 +173,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 - **导航行缺失。** bundle 未加载到活动 profile，或安装后尚未刷新页面。确认安装命令正常结束，做一次完整页面刷新；如果仍缺失，重启后端以重新读取 profile patch。该行应位于设置导航末尾（order 45）。
 - **某张路由卡片缺失。** 页面只列出**偏离**的路由：如果某路由的生效重试策略在每个叶子上都等于全局重试值，且没有存储任何超时叶子，它就不会显示。若想为其设置覆盖，请用路由选择器添加它；选中后在你编辑字段之前不会写入任何内容。与全局值相同的已存重试覆盖同样会被隐藏。
 - **某路由不在选择器中。** 选择器只提供本部署中已激活、声明了设置命名空间且有生效配置表单的路由。已声明但未激活的 `llm-pi-ai` 路由、没有设置命名空间的路由，以及本部署不提供其命名空间的路由都不会列出，也无法选择：没有生效表单就无法证明其偏离。
-- **由 home patch/`--patch` 拥有的行显示“宿主拒绝了本次写入”。** home patch 或 `--patch` 覆盖层拥有该提供方行，配置编辑器拒绝写入，页面显示**通用**拒绝文案（设置表单 API 不暴露原因）。请改为编辑覆盖层（或 profile patch）；本页面刻意不提供强制写入。独立的“由其他位置管理”文案只用于直接携带 `settings/rejected` 的 `RemoteError`，在此不可达。
+- **由覆盖层拥有的行显示“宿主拒绝了本次写入”。** `--patch` 覆盖层、或声明该提供方行的 home patch 拥有它，配置编辑器拒绝写入，页面显示**通用**拒绝文案（设置表单 API 不暴露原因）。请改为编辑覆盖层（或 profile patch）；本页面刻意不提供强制写入。仅覆盖 bundle 行配置的 home patch 不是拥有者：自 DSH `0.3.0-alpha.1` 起编辑器会把编辑写入该 home patch，因此该行可以正常保存。独立的“由其他位置管理”文案只用于直接携带 `settings/rejected` 的 `RemoteError`，在此不可达。
 - **普通行显示“宿主拒绝了本次写入”。** 写入值未被接受（例如 revision 已被取代）。字段会用 Host 当前值重新填充；请检查后再次保存。
 - **保存全局卡片后没有变化。** 这是设计如此：重试值是预设。请用某张路由卡片的**使用默认值**或**应用默认值到全部启用的提供方**把它们写入提供方。
 - **显示值与输入不一致。** 页面始终显示 Host 报告的生效值。路由卡片处于 `always` 模式时错误码清单隐藏，最大重试次数输入框仍然可见但被忽略且不参与校验，保存会清除已存的重试上限与错误码列表；全局卡片仍会保存全部六个重试值，因为它们是面向所有路由的预设。
@@ -190,7 +190,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/verify.mjs
 ```
 
-在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.2.0-alpha.3 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（135 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十一个可重试错误码与六个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection.authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
+在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.2.0-alpha.4 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个 section、id `llm-api-call-tuning`、order 45）、en/zh 文案一致性（135 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十一个可重试错误码与六个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection.authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器先等待 `next()`、台面的观察窗口/超时/上限与 nonce/stale 处理、认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
 
 一次绿色运行会对全部检查报告 `0 failed, 0 skipped` 并以 `0` 退出。这是离线契约检查，不是真实 GUI 测试：它不启动 Host 或浏览器，也不会执行真实设置保存、真实导航行、下一请求延迟、一次真实 HTTP 请求在已安装调度器下真正超时的验证，或真实提供方路由因超时中止慢速首个 token 的验证。这些仍属于部署检查；套件证明的是线格式契约与调度器形状，而不是真实计时。
 
@@ -212,7 +212,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 完整列表见 [CONTRACT.md](CONTRACT.md)；用户最可能遇到的包括：
 
 - **没有跨提供方事务。** 应用到全部时逐个提供方写入；失败时此前的写入仍然保留。
-- **home patch / `--patch` 拥有的行无法编辑**，会显示通用拒绝文案（“由其他位置管理”分类仅是防御性分支，通过设置表单 API 不可达）。
+- **由覆盖层拥有的行无法编辑**，会显示通用拒绝文案（“由其他位置管理”分类仅是防御性分支，通过设置表单 API 不可达）；仅覆盖 bundle 行配置的 home patch 例外，编辑会写入该 home patch。
 - **进行中的请求保持旧策略。**
 - **手动重试会保持回合打开。** 重试条显示期间回合保持运行、输入框被禁用，最多 90 秒；**取消**是逃生通道。
 - **手动重试需要浏览器观察者。** 只有页面向 Host 轮询过（最近 20 秒内）的会话才会提供重试条；无头/CLI 运行、已关闭的标签页与断开的浏览器保留正常错误行为。

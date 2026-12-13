@@ -25,7 +25,7 @@
  *   finds the wrapper at its own path (`vendor/cosmokit/src/volatile.ts:62-76`).
  * - The push goes through `ctx.configEditor`: `edit(entry, change)` validates the
  *   next config on the row's own fiber runtime before it persists anything
- *   (`packages/boot/config-editor/src/index.ts:102-104,140`), so a per-field
+ *   (`packages/boot/config-editor/src/index.ts:136-141,218-235`), so a per-field
  *   range/step violation is refused by the row's own schema and never reaches the
  *   profile patch.
  * - The cross-field rules (`retainRatio < thresholdRatio`, `retainRatio` XOR
@@ -39,8 +39,8 @@
  * - A preset row that already carries the live values is skipped without a write
  *   (`sameTune` compare-and-skip), so an unchanged profile is not rewritten on
  *   every pass, and a row whose edit is rejected (a home patch or `--patch`
- *   overlay owning that id, `config-editor/src/index.ts:137-141`) is reported and
- *   left alone while the remaining rows are still tuned.
+ *   overlay declaring that id, or a later layer still winning the config,
+ *   `config-editor/src/index.ts:225-228`) is reported and the remaining rows are still tuned.
  *
  * The module has no default export: the loader reads `name`, `inject`, `Config`,
  * and `apply` as named bindings.
@@ -870,8 +870,8 @@ export function withTune(config, values) {
  * 2. a row whose effective config already carries the live values, and a row
  *    with no `compaction-basic` child at all, are skipped with no write, which
  *    is what keeps an unchanged profile untouched;
- * 3. a rejected `edit()` (for example an id owned by a home patch or a
- *    `--patch` overlay, `config-editor/src/index.ts:137-141`) is logged with the
+ * 3. a rejected `edit()` (for example an id declared by a home patch or a
+ *    `--patch` overlay, `config-editor/src/index.ts:225-228`) is logged with the
  *    entry id and does not stop the remaining rows.
  * @param {object} editor - the configuration editor (`ctx.configEditor`).
  * @param {object} [config] - this plugin's own possibly-wrapped row config.

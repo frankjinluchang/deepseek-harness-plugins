@@ -262,9 +262,9 @@ const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
 
 // --- manifest ---------------------------------------------------------------
 
-check('the manifest pins the 0.2.3-alpha.4 version and engines', () => {
-  assert.equal(manifest.version, '0.2.3-alpha.4', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.2.3-alpha.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+check('the manifest pins the 0.3.0-alpha.1 version and engines', () => {
+  assert.equal(manifest.version, '0.3.0-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.3.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
 })
 
 // --- pure helpers -----------------------------------------------------------
@@ -1158,7 +1158,7 @@ check('Patch declares both rows and no leftover of the standard preset', () => {
     "name: '@deepseek-ai/dsh-agent-preset'",
     'id: lead-agent-only-leads',
     'name: Lead agent only leads',
-    'order: 5',
+    'order: 6',
   ]) {
     assert.equal(text.includes(needle), true, `patch must contain ${JSON.stringify(needle)}`)
   }
@@ -1204,7 +1204,7 @@ if (yaml === undefined) {
     const config = rows[1].config
     assert.equal(config.id, 'lead-agent-only-leads')
     assert.equal(config.name, 'Lead agent only leads')
-    assert.equal(config.order, 5)
+    assert.equal(config.order, 6)
     assert.equal(Array.isArray(config.plugins), true)
     assert.equal(config.plugins.every(row => row.group === true ? Array.isArray(row.config) : row.name !== undefined), true)
     assert.equal(config.plugins.find(row => row.id === 'tool-bash').disabled.js, "process.platform === 'win32'", 'the platform guard survives as a JS expression')
