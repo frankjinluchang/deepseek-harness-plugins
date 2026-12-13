@@ -395,6 +395,19 @@ function sessionRow(id, title, cwd, updatedAt) {
   }
 }
 
+/**
+ * One delegated `SessionSummary` row. The stock conversation list keys this
+ * distinction off `origin`; `parentId` rides along but never classifies on its
+ * own (an ordinary fork may carry a parent id).
+ */
+function delegatedRow(id, title, cwd, updatedAt, origin, parentId) {
+  return {
+    ...sessionRow(id, title, cwd, updatedAt),
+    origin,
+    ...(parentId === undefined ? {} : { parentId }),
+  }
+}
+
 /** A ready `SessionListState` from rows, preserving the given order. */
 function sessionsSnapshot(rows, phase = 'ready') {
   const byId = {}
@@ -499,6 +512,8 @@ function mount(options = {}) {
     searchBox: () => findAll(instance.tree, node => node.type === 'input' && node.props?.type === 'search')[0],
     /** The age-threshold box. */
     ageBox: () => findAll(instance.tree, node => node.type === 'input' && node.props?.type === 'number')[0],
+    /** The "Include subagent sessions" toggle. */
+    subagentToggle: () => findAll(instance.tree, node => node.type === 'input' && node.props?.['data-toggle'] === 'include-subagents')[0],
     /** The checkbox of one row. */
     checkbox: id => {
       const row = findAll(instance.tree, node => node.type === 'li' && node.props?.['data-session-id'] === id)[0]
@@ -786,6 +801,72 @@ await check('the default view lists active sessions newest-first and hides archi
   assert.equal(ui.count('selected'), '0')
 })
 
+await check('the default data set matches the stock conversation list and hides subagent/side rows', () => {
+  const rows = [
+    sessionRow('s-root', 'Root conversation', '/repo/root', NOW - DAY_MS),
+    delegatedRow('s-sub', 'Delegated child', '/repo/sub', NOW - 2 * DAY_MS, 'subagent', 's-root'),
+    delegatedRow('s-side', 'Side chat', '/repo/side', NOW - 3 * DAY_MS, 'side', 's-root'),
+    // An ordinary fork keeps its source id but no delegated origin, so the
+    // stock list still shows it as its own top-level row.
+    { ...sessionRow('s-fork', 'Ordinary fork', '/repo/fork', NOW - 4 * DAY_MS), parentId: 's-root' },
+  ]
+  const ui = mount({ sessions: sessionsSnapshot(rows) })
+  assert.deepEqual(ui.rows().map(row => row.props['data-session-id']), ['s-root', 's-fork'],
+    'delegated subagent/side rows leaked into the default list')
+  assert.equal(ui.count('total'), '2', 'the total must count the stock conversation set')
+  assert.equal(ui.count('matching'), '2')
+  assert.equal(ui.count('archived'), '0')
+  assert.equal(ui.subagentToggle().props.checked, false, 'the toggle must default off')
+  assert.ok(ui.text().includes(ui.t('subagents.hidden', { n: 2 })), 'the hidden subagent count is missing')
+})
+
+await check('Include subagent sessions reveals delegated rows and the same rows drive the counts', () => {
+  const rows = [
+    sessionRow('s-root', 'Root conversation', '/repo/root', NOW - DAY_MS),
+    delegatedRow('s-sub', 'Delegated child', '/repo/sub', NOW - 2 * DAY_MS, 'subagent', 's-root'),
+    delegatedRow('s-side', 'Side chat', '/repo/side', NOW - 3 * DAY_MS, 'side', 's-root'),
+  ]
+  const ui = mount({ sessions: sessionsSnapshot(rows) })
+  ui.subagentToggle().props.onChange({ target: { checked: true } })
+  assert.deepEqual(ui.rows().map(row => row.props['data-session-id']), ['s-root', 's-sub', 's-side'])
+  assert.equal(ui.count('total'), '3', 'the total must follow the toggle')
+  assert.equal(ui.count('matching'), '3')
+  assert.ok(ui.text().includes(ui.t('subagents.shown', { n: 2 })), 'the included subagent count is missing')
+  ui.subagentToggle().props.onChange({ target: { checked: false } })
+  assert.deepEqual(ui.rows().map(row => row.props['data-session-id']), ['s-root'])
+  assert.equal(ui.count('total'), '1')
+})
+
+await check('an archived delegated session stays out of the Archived tab until the toggle is on', () => {
+  const rows = [
+    sessionRow('s-active', 'Active conversation', '/repo/active', NOW - DAY_MS),
+    sessionRow('s-arch', 'Archived conversation', '/repo/arch', NOW - 2 * DAY_MS),
+    delegatedRow('s-sub-arch', 'Archived child', '/repo/sub', NOW - 3 * DAY_MS, 'subagent', 's-active'),
+  ]
+  const ui = mount({ sessions: sessionsSnapshot(rows), workspaces: workspacesSnapshot(['s-arch', 's-sub-arch']) })
+  findAll(ui.tree(), node => node.type === 'button' && node.props?.['data-filter'] === 'archived')[0].props.onClick()
+  assert.deepEqual(ui.rows().map(row => row.props['data-session-id']), ['s-arch'])
+  assert.equal(ui.count('archived'), '1', 'the archived count must exclude the hidden delegated row')
+  ui.subagentToggle().props.onChange({ target: { checked: true } })
+  assert.deepEqual(ui.rows().map(row => row.props['data-session-id']), ['s-arch', 's-sub-arch'])
+  assert.equal(ui.count('archived'), '2')
+})
+
+await check('turning the subagent toggle off drops a delegated selection instead of acting invisibly', () => {
+  const rows = [
+    sessionRow('s-root', 'Root conversation', '/repo/root', NOW - DAY_MS),
+    delegatedRow('s-sub', 'Delegated child', '/repo/sub', NOW - 2 * DAY_MS, 'subagent', 's-root'),
+  ]
+  const ui = mount({ sessions: sessionsSnapshot(rows) })
+  ui.subagentToggle().props.onChange({ target: { checked: true } })
+  ui.checkbox('s-sub').props.onChange()
+  assert.equal(ui.count('selected'), '1', 'the visible delegated row must be selectable')
+  assert.equal(ui.button('bulk-archive').props.disabled, false)
+  ui.subagentToggle().props.onChange({ target: { checked: false } })
+  assert.equal(ui.count('selected'), '0', 'a hidden delegated id must not stay actionable')
+  assert.equal(ui.button('bulk-archive').props.disabled, true)
+})
+
 await check('the Archived and All tabs switch the visible set', () => {
   const ui = mount()
   const tab = value => findAll(ui.tree(), node => node.type === 'button' && node.props?.['data-filter'] === value)[0]
@@ -859,6 +940,17 @@ await check('"Select old sessions" selects only visible unarchived sessions past
   const archivedOld = mount({ workspaces: workspacesSnapshot(['s-old']) })
   archivedOld.button('select-old').props.onClick()
   assert.equal(archivedOld.count('selected'), '0')
+  // Delegated rows are outside the default data set, so the age rule skips
+  // them even when they are old and unarchived.
+  const withDelegated = mount({
+    sessions: sessionsSnapshot([
+      ...baseSessions(),
+      delegatedRow('s-sub-old', 'Old child', '/repo/sub', NOW - 60 * DAY_MS, 'subagent', 's-new'),
+    ]),
+  })
+  withDelegated.button('select-old').props.onClick()
+  assert.equal(withDelegated.count('selected'), '1', 'the age rule must not select a hidden delegated row')
+  assert.equal(withDelegated.checkbox('s-sub-old'), undefined)
 })
 
 await check('a smaller persisted threshold widens the old-session selection', () => {
@@ -936,6 +1028,10 @@ await check('empty and loading states render localized copy', () => {
   const noArchived = mount({ workspaces: workspacesSnapshot([]) })
   findAll(noArchived.tree(), node => node.type === 'button' && node.props?.['data-filter'] === 'archived')[0].props.onClick()
   assert.ok(noArchived.text().includes(noArchived.t('empty.archived')))
+  const delegatedOnly = mount({
+    sessions: sessionsSnapshot([delegatedRow('s-sub', 'Only child', '/repo/sub', NOW - DAY_MS, 'subagent', 's-parent')]),
+  })
+  assert.ok(delegatedOnly.text().includes(delegatedOnly.t('empty.subagents')), 'a delegated-only catalog needs the include hint')
 })
 
 await check('the row action is labeled Archive for active rows and Restore for archived rows', () => {
@@ -1003,10 +1099,12 @@ await check('the action surface locks while a batch is in flight', async () => {
   findAll(ui.tree(), node => node.type === 'button' && node.props?.['data-action'] === 'archive')[0].props.onClick()
   assert.equal(findAll(ui.tree(), node => node.type === 'button' && node.props?.['data-action'] === 'archive')[0].props.disabled, true, 'the row action must lock while busy')
   assert.equal(ui.checkbox('s-mid').props.disabled, true, 'row checkboxes must lock while busy')
+  assert.equal(ui.subagentToggle().props.disabled, true, 'the data-set toggle must lock while busy')
   assert.ok(ui.text().includes(ui.t('bulk.archiving')), 'the busy copy must be visible')
   gate.resolve()
   await ui.settle()
   assert.equal(findAll(ui.tree(), node => node.type === 'button' && node.props?.['data-action'] === 'archive')[0].props.disabled, false, 'the action surface must unlock after the batch')
+  assert.equal(ui.subagentToggle().props.disabled, false)
 })
 
 /** A WorkspaceArchiveError-shaped refusal for the given code. */
@@ -1125,7 +1223,7 @@ await check('the page never offers deletion, a plugin store, or a cross-page dep
 
 await check('the README states the native semantics and the install command', () => {
   const readme = read('README.md')
-  for (const needle of ['dsh plugin --profile web add link:"$PWD/dsh-session-archiver"', 'archivedSessionIds', 'workspace/session-active', 'stopActivity', 'restore', 'no session deletion']) {
+  for (const needle of ['dsh plugin --profile web add link:"$PWD/dsh-session-archiver"', 'archivedSessionIds', 'workspace/session-active', 'stopActivity', 'restore', 'no session deletion', 'Include subagent sessions', 'origin']) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
 })
@@ -1137,6 +1235,7 @@ await check('CONTRACT.md freezes the identities, data rows, and error semantics'
     'useSessions', 'useWorkspaces', 'uiWorkspace',
     'archiveSession', 'unarchiveSession', 'workspace/session-active', 'stopActivity',
     'archivedSessionIds', 'updatedAt', 'sidebar.panellist',
+    'origin', 'Include subagent sessions', 'top-level conversations',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }

@@ -3,8 +3,9 @@
 [English](README.md) | 中文
 
 一个 DSH **Web 界面**插件页面，用来管理 DSH **原生**的会话归档标记：归档所选会话、
-按可配置的阈值批量归档旧会话（默认 30 天）、搜索与筛选会话列表，以及恢复已归档的会话。
-页面在主面板中显示为 **会话归档**，并在侧边栏面板列表中增加一个 **归档** 图标。
+按可配置的阈值批量归档旧会话（默认 30 天）、搜索与筛选与原生侧边栏相同的顶层会话，
+以及恢复已归档的会话。页面在主面板中显示为 **会话归档**，并在侧边栏面板列表中增加
+一个 **归档** 图标。
 
 该页面**不拥有任何归档存储**。归档是工作区注册表的概念，DSH 已将其持久化在
 `workspace.json` 的 `global.archivedSessionIds` 中，由
@@ -29,6 +30,10 @@
 - **不存在会话删除。** DSH 没有会话删除能力，本页面绝不提供。
 - **原生体验保持不变。** 原生会话列表保留自己的“仅归档”筛选、行内归档/恢复操作与撤销提示；
   此页面只增加批量选择、文本筛选与按时间选择。
+- **与侧边栏列出相同的会话。** 子代理（subagent）与侧边（side）会话不是顶层会话：
+  原生列表会把子会话归入其父会话的子代理目录，而不是单独列成行。页面默认隐藏它们
+  （并显示隐藏了多少条）；打开 **包含子代理会话** 后也可以归档或恢复它们。
+  普通分叉（fork）不属于委派会话，仍会照常列出。
 
 ## 安装
 
@@ -57,24 +62,26 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiv
 
 | 控件 | 行为 |
 | --- | --- |
-| **未归档 / 已归档 / 全部** 标签页 | 按 `archivedSessionIds` 成员关系筛选会话列表。 |
+| **未归档 / 已归档 / 全部** 标签页 | 按 `archivedSessionIds` 成员关系筛选当前数据集。 |
+| **包含子代理会话** | 默认关闭，与原生会话列表一致。开启后把委派的子代理/侧边会话加入页面的数据集，计数、搜索、按时间选择与批量操作都会包含它们。 |
 | **搜索** | 对会话标题与工作目录做不区分大小写的子串匹配。 |
 | **早于（天）** | 时间阈值，持久化在 localStorage（`dsh-session-archiver:age-days`），默认 30，最小 1。 |
-| **选择旧会话** | 选择所有未归档且 `updatedAt` 早于阈值的会话（与当前标签页、搜索无关），随后把视图重置为 **未归档** 以显示已选中的行；已归档会话永远不会被按时间选中。 |
+| **选择旧会话** | 选择当前数据集中所有未归档且 `updatedAt` 早于阈值的会话（与当前标签页、搜索无关），随后把视图重置为 **未归档** 以显示已选中的行；已归档会话永远不会被按时间选中。 |
 | 行复选框 | 多选；切换标签页时选择保留，每次操作后自动清理。 |
 | **归档所选 / 恢复所选** | 对所选 id 逐个顺序执行原生命令，并汇总 `{succeeded, failed}`。 |
 | 行内 **归档 / 恢复** | 对单行的同一原生命令。 |
 | **停止活动并归档** | 仅在 `workspace/session-active` 拒绝后出现；打开确认对话框后以 `{ stopActivity: true }` 重试。 |
 
-实时计数显示会话总数、当前筛选/搜索匹配数、已归档数与已选择数。列表每次渲染 100 行，
-并提供 **再显示**；原生会话列表可能有数千条记录，页面不会一次性挂载全部行。
+实时计数显示数据集总数（默认是顶层会话，开启子代理开关后是全部会话）、当前筛选/搜索
+匹配数、已归档数与已选择数。列表每次渲染 100 行，并提供 **再显示**；原生会话列表可能
+有数千条记录，页面不会一次性挂载全部行。
 页面持续读取快照：Host 回写注册表后，行会在标签页之间移动；批量操作进行中会禁用所有操作。
 
 ## 数据与操作
 
 | 事实 | 来源 |
 | --- | --- |
-| 会话行 | `sessions` 快照：`{ ids, byId, phase, projectionsBySession }`；行字段为 `id`、`title?`、`displayTitle`、`cwd?`、`updatedAt`（epoch 毫秒 = `max(createdAt, lastPromptAt)`，为 0 时显示“无活动”）。 |
+| 会话行 | `sessions` 快照：`{ ids, byId, phase, projectionsBySession }`；行字段为 `id`、`title?`、`displayTitle`、`cwd?`、`updatedAt`（epoch 毫秒 = `max(createdAt, lastPromptAt)`，为 0 时显示“无活动”）、`origin?`（委派分类）与 `parentId?`。 |
 | 归档成员关系 | `workspaces` 快照：`archivedSessionIds`（另有 `pinnedSessionIds`）。 |
 | 归档 | `ctx.get('uiWorkspace').archiveSession(sessionId, { stopActivity? })`。 |
 | 恢复 | `ctx.get('uiWorkspace').unarchiveSession(sessionId)`。 |
@@ -108,3 +115,6 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node verify.mjs
   `workspace/sessions-active` 属于 Workspace 级命令，本页面不调用。
 - 按时间选择由浏览器基于 `updatedAt` 计算，不校正浏览器与 Host 的时钟偏差。
 - 按原生标记的设计，恢复不会撤销已停止的活动。
+- 委派分类依赖客户端 `SessionSummary.origin` 字段。本 DSH checkout 已投影该字段
+  （`packages/api/session-controller/src/client/sessions/service.ts`），因此不需要新增
+  Host 数据；若旧客户端省略该字段，开关将没有可包含的会话。

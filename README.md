@@ -105,7 +105,7 @@ node dsh-backend-restart/verify.mjs          # 17 checks passed
 node dsh-compaction-tuner/verify.mjs         # 78 passed, 0 failed, 0 skipped (78 checks)
 node dsh-lead-agent-only-leads/verify.mjs    # 60/60 checks passed
 node dsh-llm-api-call-tuning/verify.mjs      # 168 passed, 0 failed, 0 skipped (168 checks)
-node dsh-session-archiver/verify.mjs         # 50 checks passed
+node dsh-session-archiver/verify.mjs         # 54 checks passed
 node dsh-use-repo-tmp/verify.mjs             # 14 checks passed
 ```
 

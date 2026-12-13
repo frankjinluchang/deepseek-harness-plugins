@@ -4,9 +4,9 @@ English | [中文](README.zh.md)
 
 A DSH **Web-GUI** page that manages DSH's **native** session archive flag. It archives
 selected sessions, bulk-archives every session older than a configurable age (30 days by
-default), searches and filters the catalog, and restores archived sessions. It renders in
-the main panel as **Session archive** and adds one **Archives** icon to the sidebar panel
-list.
+default), searches and filters the same top-level conversations the stock sidebar lists,
+and restores archived sessions. It renders in the main panel as **Session archive** and
+adds one **Archives** icon to the sidebar panel list.
 
 The page owns **no archive store**. The archive set is a workspace-registry concept that
 DSH already persists globally in `workspace.json` as `global.archivedSessionIds`, written
@@ -37,6 +37,11 @@ no Host route, and no plugin-owned file.
 - **The stock UX stays.** The shipped session list keeps its own "Archived only" filter,
   per-row archive/restore actions, and Undo toast. This page only adds batch selection,
   a text filter, and age-based selection.
+- **Same conversations as the sidebar.** Delegated **subagent** and **side** sessions are
+  not top-level conversations: the stock list shows a child under its parent's subagent
+  catalog instead of as a row. The page hides them by default (and says how many it hid);
+  enable **Include subagent sessions** to archive or restore them too. Ordinary forks are
+  not delegated and stay listed.
 
 ## Install
 
@@ -67,18 +72,20 @@ Open the **Archives** icon in the sidebar panel list. The page has:
 
 | Control | Behaviour |
 | --- | --- |
-| Tabs **Active / Archived / All** | Filter the catalog by membership in `archivedSessionIds`. |
+| Tabs **Active / Archived / All** | Filter the current data set by membership in `archivedSessionIds`. |
+| **Include subagent sessions** | Off by default, matching the stock conversation list. On: adds delegated subagent/side sessions to the page's data set, so counts, search, age selection, and bulk actions include them. |
 | **Search** | Case-insensitive substring over the session title and working directory. |
 | **Older than (days)** | Age threshold, persisted in localStorage (`dsh-session-archiver:age-days`), default 30, minimum 1. |
-| **Select old sessions** | Selects every unarchived session whose `updatedAt` is older than the threshold, independent of the current tab or search, then resets the view to **Active** so the accepted rows are visible. Archived sessions are never selected by age. |
+| **Select old sessions** | Selects every unarchived conversation in the current data set whose `updatedAt` is older than the threshold, independent of the current tab or search, then resets the view to **Active** so the accepted rows are visible. Archived sessions are never selected by age. |
 | Row checkboxes | Multi-select; the selection survives a tab switch and is pruned after each action. |
 | **Archive selected / Restore selected** | Runs the native command once per selected id, sequentially, and reports `{succeeded, failed}`. |
 | Row **Archive / Restore** | The same native commands for one row. |
 | **Stop activity and archive** | Appears only after a `workspace/session-active` refusal; opens a confirmation dialog and retries with `{ stopActivity: true }`. |
 
-Live counts show the catalog total, the current filter+search match count, the archived
-count, and the selection count. The list renders 100 rows at a time with **Show more**;
-the stock catalog can hold thousands of sessions, so the page never mounts the whole list.
+Live counts show the data-set total (top-level conversations unless the subagent toggle is
+on), the current filter+search match count, the archived count, and the selection count.
+The list renders 100 rows at a time with **Show more**; the stock catalog can hold
+thousands of sessions, so the page never mounts the whole list.
 The page re-reads the snapshots continuously: rows move between tabs as the Host echoes
 the registry writes, and the busy state disables every action while a batch is in flight.
 
@@ -86,7 +93,7 @@ the registry writes, and the busy state disables every action while a batch is i
 
 | Fact | Source |
 | --- | --- |
-| Session rows | `sessions` snapshot: `{ ids, byId, phase, projectionsBySession }`; rows carry `id`, `title?`, `displayTitle`, `cwd?`, `updatedAt` (epoch ms = `max(createdAt, lastPromptAt)`, 0 renders as "No activity"). |
+| Session rows | `sessions` snapshot: `{ ids, byId, phase, projectionsBySession }`; rows carry `id`, `title?`, `displayTitle`, `cwd?`, `updatedAt` (epoch ms = `max(createdAt, lastPromptAt)`, 0 renders as "No activity"), `origin?` (delegation classification), and `parentId?`. |
 | Archive membership | `workspaces` snapshot: `archivedSessionIds` (also `pinnedSessionIds`). |
 | Archive | `ctx.get('uiWorkspace').archiveSession(sessionId, { stopActivity? })`. |
 | Restore | `ctx.get('uiWorkspace').unarchiveSession(sessionId)`. |
@@ -128,3 +135,6 @@ behaviour, the i18n dictionaries, the manifest, and the host/client identity pai
 - Age-based selection is evaluated in the browser against `updatedAt`; clock skew between
   browser and Host is not corrected.
 - Restoring does not undo stopped activity, by design of the native flag.
+- Delegation classification depends on the client `SessionSummary.origin` field. This DSH
+  checkout projects it (`packages/api/session-controller/src/client/sessions/service.ts`),
+  so no Host data is added; an older client that omitted it would leave the toggle empty.

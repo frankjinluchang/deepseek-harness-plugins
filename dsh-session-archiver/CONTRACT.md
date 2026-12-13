@@ -51,9 +51,9 @@ Data arrives as framework standard props, never as imports (`client.js` imports 
 
 | Prop | Type | Rows/fields used |
 | --- | --- | --- |
-| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `ids: SessionId[]`, `byId: Record<SessionId, SessionSummary>`, `phase: 'pending' \| 'ready'`. Per row: `id`, `title?`, `displayTitle`, `cwd?`, `updatedAt` (epoch ms, 0 rendered as no activity). |
+| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `ids: SessionId[]`, `byId: Record<SessionId, SessionSummary>`, `phase: 'pending' \| 'ready'`. Per row: `id`, `title?`, `displayTitle`, `cwd?`, `updatedAt` (epoch ms, 0 rendered as no activity), `origin?`, `parentId?` (delegation classification, see §2.1). |
 | `useWorkspaces` | `SnapshotSelectorHook<WorkspaceSnapshot>` | `archivedSessionIds: SessionId[]`, `pinnedSessionIds: SessionId[]`, `phase: 'pending' \| 'ready'`, `state: 'idle' \| 'loading' \| 'error'`. |
-| `t` | framework `PropsLocale<'session-archiver'>` seat | the page dictionary (57 keys, en/zh parity). |
+| `t` | framework `PropsLocale<'session-archiver'>` seat | the page dictionary (61 keys, en/zh parity). |
 
 Manifest `dsh.client.inject` (informational) names the packages whose client halves provide
 those services:
@@ -78,12 +78,52 @@ Native facts the page relies on (verified in the DSH checkout):
 - `packages/api/session-controller/src/client/sessions/service.ts` — `SessionListState` and
   `SessionSummary` (the row fields above); `client/contract/sessions.ts` is the `ctx.sessions`
   face that exposes `list: ObservableSnapshot<SessionListState>`.
-- `packages/api/session-controller/src/list.ts` — `updatedAt = max(createdAt, lastPromptAt)`.
+- `packages/api/session-controller/src/list.ts` — `updatedAt = max(createdAt, lastPromptAt)`;
+  the Host list projects `parentSession`/`origin` into `parentSessionId`/`origin`.
+- `packages/api/session-controller/src/client/sessions/service.ts` — the client
+  `SessionSummary` keeps those fields as `parentId`/`origin`, so delegation is a
+  client-side fact and the page needs no Host route.
 - `packages/client/ui-workspace/src/client/navigation.ts` — the `uiWorkspace` service; its
   `archiveSession(id, { stopActivity? })` also clears the main selection when the archived
   Session is the current one, which is why this page uses the service instead of the bare
   Workspace Controller. Stock notices and the Undo toast belong to ui-workspace's own
   actions, not to this service, so this page leaves them untouched.
+
+### 2.1 Conversation data set
+
+The page lists the same **top-level conversations** as the stock sidebar. The stock
+Workspace browser's `sessionVisible()` hides `origin === 'subagent'` and
+`origin === 'side'` rows (`packages/client/ui-workspace/src/client/tree.ts:249-262`):
+a subagent child is shown under its parent's subagent catalog, and a side conversation
+opens from its source Session's Sidebar, so neither is a sidebar row.
+
+The page reproduces exactly that classification from the `sessions` snapshot:
+
+```
+delegated = row.origin === 'subagent' || row.origin === 'side'
+```
+
+Delegation is classified by `origin`, **never** by `parentId` alone. An ordinary fork may
+retain its source id but has no delegated origin, and the stock list keeps it as its own
+top-level row (`packages/api/session-controller/src/client/sessions/lineage.ts:60-70`).
+The client summary carries both fields (`origin`, `parentId`), so no Host addition is
+needed.
+
+**Include subagent sessions** is off by default and adds the delegated rows to the page's
+data set. The toggle governs the entire page, not just the visible tab:
+
+- **Total** counts the current data set (top-level rows, or all rows when the toggle is
+  on); **Matching** narrows it by tab + search; **Archived** counts archived members of
+  the same data set; **Selected** counts selected members of it.
+- Search, pagination, **Select old sessions**, and bulk actions all read that same data
+  set. A hidden delegated id cannot stay selected or be acted on: turning the toggle off
+  prunes it.
+- The hint beside the toggle names how many delegated rows the data set hides (or
+  includes), so the user can tell why the figure differs from the raw session catalog.
+
+Provisional blank Sessions and historical ordinary forks are top-level rows and stay in
+the data set; the stock list additionally shows only the current blank Session. That
+difference affects only empty placeholder records, not archived conversations.
 
 ## 3. Action API
 
@@ -94,10 +134,11 @@ Native facts the page relies on (verified in the DSH checkout):
 | Row Restore / Restore selected | `ctx.get('uiWorkspace').unarchiveSession(sessionId)` | Never resumes stopped activity. |
 | Bulk operations | one sequential call per selected id | Aggregate `{ succeeded, failed }`; accepted ids are pruned from the selection, refused ids stay selected. |
 
-The age rule behind **Select old sessions** is catalog-wide: it filters the whole session
-list by `updatedAt < now - N days` and unarchived membership, never by the active tab or
-search phrase. The action then resets the tab to Active and clears the search so every
-selected row is visible.
+The age rule behind **Select old sessions** is data-set-wide: it filters every row the
+subagent toggle admits (top-level conversations by default) by `updatedAt < now - N days`
+and unarchived membership, never by the active tab, search phrase, or rendered window. The
+action then resets the tab to Active and clears the search so every selected row is
+visible.
 
 Both commands resolve after the durable registry write; state changes arrive through the
 snapshots above. The page performs no refresh call and no local state write.
@@ -139,6 +180,9 @@ duck-types the shape (`error.rpcError.code`, else a bare `error.code`).
 - the client artifact requires only `react` and imports no Harness package;
 - exactly two registrations (`main` + `sidebar.panellist`) sharing `session-archive`;
 - filter/search/age selection, pagination, empty/loading states, counts, title fallback;
+- the default data set hides `origin: 'subagent'` / `'side'` rows exactly like the stock
+  conversation list, the **Include subagent sessions** toggle adds them to every count and
+  the archived tab, and hidden delegated selections are pruned;
 - per-row and bulk `archiveSession` / `unarchiveSession` calls, the busy lock, the
   `workspace/session-active` refusal, and the confirmed `{ stopActivity: true }` retry;
 - the absence of deletion, a settings section, and plugin-owned archive state.

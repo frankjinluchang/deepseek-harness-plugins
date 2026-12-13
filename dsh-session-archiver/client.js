@@ -24,6 +24,16 @@
  * `archiveSession(id, { stopActivity: true })`. Restoring never resumes stopped
  * activity, and DSH has no session deletion, so the page never offers one.
  *
+ * WHAT rows it lists
+ * The page lists the same conversations as the stock sidebar: Sessions whose
+ * `origin` is neither `subagent` nor `side` (`packages/client/ui-workspace/src/
+ * client/tree.ts:255`). The `sessions` catalog also carries delegated child
+ * Sessions, which the stock list attaches under their parent instead of
+ * showing as rows, so they are hidden here by default; "Include subagent
+ * sessions" reveals them for archive management. Ordinary forks stay listed:
+ * they may carry a `parentId` but no delegated `origin`
+ * (`packages/api/session-controller/src/client/sessions/lineage.ts:64`).
+ *
  * Plain browser bundle (no build step): it self-registers with the page's
  * module loader and requests React, the only module-table entry it needs. Data
  * arrives through the framework's global `useSessions` / `useWorkspaces`
@@ -65,6 +75,12 @@ window.__ModuleLoader__.load({
     const DAY_MS = 24 * 60 * 60 * 1000;
     /** Filter tabs in display order. */
     const FILTERS = ['active', 'archived', 'all'];
+    /**
+     * Session origins the stock conversation list never renders as rows: a
+     * subagent child appears under its parent's catalog and a side
+     * conversation opens from its source Session's Sidebar.
+     */
+    const DELEGATED_ORIGINS = new Set(['subagent', 'side']);
 
     /** English dictionary; the locale files carry the matching page keys. */
     const en = {
@@ -77,6 +93,9 @@ window.__ModuleLoader__.load({
       'filter.active': 'Active',
       'filter.archived': 'Archived',
       'filter.all': 'All',
+      'subagents.label': 'Include subagent sessions',
+      'subagents.hidden': 'Hiding {n} subagent/side sessions from this page to match the stock conversation list.',
+      'subagents.shown': 'Including {n} subagent/side sessions.',
       'search.label': 'Search',
       'search.placeholder': 'Title or working directory',
       'age.label': 'Older than (days)',
@@ -100,6 +119,7 @@ window.__ModuleLoader__.load({
       'row.select': 'Select {title}',
       'list.aria': 'Sessions',
       'empty.catalog': 'This profile has no sessions yet.',
+      'empty.subagents': 'Only subagent and side sessions are listed for this profile. Include them to archive or restore them.',
       'empty.archived': 'No archived sessions match the current filters.',
       'empty.filters': 'No sessions match the current filters.',
       'phase.loading': 'Loading sessions…',
@@ -138,6 +158,9 @@ window.__ModuleLoader__.load({
       'filter.active': '未归档',
       'filter.archived': '已归档',
       'filter.all': '全部',
+      'subagents.label': '包含子代理会话',
+      'subagents.hidden': '已从本页隐藏 {n} 个子代理/侧边会话，与原生会话列表一致。',
+      'subagents.shown': '正在包含 {n} 个子代理/侧边会话。',
       'search.label': '搜索',
       'search.placeholder': '标题或工作目录',
       'age.label': '早于（天）',
@@ -161,6 +184,7 @@ window.__ModuleLoader__.load({
       'row.select': '选择 {title}',
       'list.aria': '会话列表',
       'empty.catalog': '此配置还没有任何会话。',
+      'empty.subagents': '此配置只有子代理和侧边会话。包含它们后即可归档或恢复。',
       'empty.archived': '没有符合当前筛选条件的已归档会话。',
       'empty.filters': '没有符合当前筛选条件的会话。',
       'phase.loading': '正在加载会话…',
@@ -207,6 +231,9 @@ window.__ModuleLoader__.load({
 .dsa-field-label { color: var(--dsw-alias-label-secondary, #5c6270); font-size: 12px; }
 .dsa-input { box-sizing: border-box; min-width: 180px; border: 1px solid var(--dsw-alias-border-l2, #e5e6eb); border-radius: 6px; background: var(--dsw-alias-bg-layer-1, #ffffff); color: inherit; font: inherit; padding: 6px 8px; }
 .dsa-field-age .dsa-input { min-width: 0; width: 84px; }
+.dsa-field-toggle { gap: 2px; }
+.dsa-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.dsa-toggle input { margin: 0; }
 .dsa-actions, .dsa-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dsa-button { border: 1px solid transparent; border-radius: 6px; background: var(--dsw-alias-button-primary-fill, #4d6bfe); color: var(--dsw-alias-label-primary-foreground, #ffffff); cursor: pointer; font: inherit; padding: 5px 12px; }
 .dsa-button:disabled { opacity: 0.45; cursor: default; }
@@ -300,6 +327,18 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether the stock conversation list hides this Session. Delegation is
+     * classified by `origin`, never by `parentId`: an ordinary fork may retain
+     * its source id but is still a top-level row
+     * (`packages/api/session-controller/src/client/sessions/lineage.ts:64`).
+     * @param {object | undefined} row - a `SessionSummary`.
+     * @returns {boolean} true for subagent and side Sessions.
+     */
+    function delegatedOf(row) {
+      return row !== undefined && row !== null && DELEGATED_ORIGINS.has(row.origin);
+    }
+
+    /**
      * `updatedAt` is `max(createdAt, lastPromptAt)` in epoch milliseconds
      * (`packages/api/session-controller/src/list.ts:339-341`). A malformed row
      * reads as "no activity" rather than sorting as 1970.
@@ -383,6 +422,8 @@ window.__ModuleLoader__.load({
      * @property {string} cwd - working directory, or ''.
      * @property {number} updatedAt - last activity in epoch ms, or 0.
      * @property {boolean} archived - membership in the registry archive set.
+     * @property {boolean} delegated - a subagent or side Session the stock
+     *   conversation list keeps out of its top-level rows.
      */
 
     /**
@@ -407,6 +448,7 @@ window.__ModuleLoader__.load({
           cwd: cwdOf(row),
           updatedAt: activityOf(row),
           archived: archived.has(id),
+          delegated: delegatedOf(row),
         });
       }
       rows.sort((left, right) => right.updatedAt - left.updatedAt
@@ -438,8 +480,18 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(null);
       const [refusal, setRefusal] = useState(null);
       const [stopPrompt, setStopPrompt] = useState(null);
+      /**
+       * Off by default so the page lists the same top-level conversations as
+       * the stock sidebar. Turning it on adds delegated subagent/side rows to
+       * the page's data set; counts, search, age selection, and bulk actions
+       * all follow that set.
+       */
+      const [includeSubagents, setIncludeSubagents] = useState(false);
 
-      const rows = projectRows(sessions, workspaces.archivedSessionIds, t('row.untitled'));
+      const catalog = projectRows(sessions, workspaces.archivedSessionIds, t('row.untitled'));
+      const delegatedCount = catalog.filter(row => row.delegated).length;
+      const rows = includeSubagents ? catalog : catalog.filter(row => !row.delegated);
+      const rowIds = new Set(rows.map(row => row.id));
       const archivedSet = new Set(Array.isArray(workspaces.archivedSessionIds) ? workspaces.archivedSessionIds : []);
       const needle = query.trim().toLowerCase();
       const matches = row => needle === ''
@@ -448,7 +500,9 @@ window.__ModuleLoader__.load({
       const passesFilter = row => filter === 'all' || (filter === 'archived') === row.archived;
       const visible = rows.filter(row => passesFilter(row) && matches(row));
       const rendered = visible.slice(0, limit);
-      const selected = selection.filter(id => sessions.byId?.[id] !== undefined);
+      // A selection outside the current data set is never actionable: hiding
+      // delegated rows must not let a bulk action archive what is not shown.
+      const selected = selection.filter(id => rowIds.has(id));
       const selectedSet = new Set(selected);
       const selectedArchivable = selected.filter(id => !archivedSet.has(id));
       const selectedArchived = selected.filter(id => archivedSet.has(id));
@@ -456,9 +510,10 @@ window.__ModuleLoader__.load({
       const ready = sessions.phase === 'ready' && workspaces.phase === 'ready';
       const busyNow = busy !== null;
       const ageDays = parseAgeDays(ageText);
-      // The age rule is catalog-wide, not view-scoped: "old sessions" must not
-      // depend on whichever tab or search phrase happens to be on screen. The
-      // action resets the view below so the selected rows are visible.
+      // The age rule is data-set-wide, not view-scoped: "old sessions" must not
+      // depend on the tab, search phrase, or "Show more" window on screen. It
+      // does follow the subagent toggle, because hidden rows are not archiveable
+      // from this page. The action resets the view below so accepted rows show.
       const oldIds = ageDays === null || !ready
         ? []
         : rows.filter(row => !row.archived && row.updatedAt > 0 && row.updatedAt < Date.now() - ageDays * DAY_MS).map(row => row.id);
@@ -474,10 +529,26 @@ window.__ModuleLoader__.load({
         if (busyNow || oldIds.length === 0) return;
         setSelection(previous => unionIds(previous, oldIds));
         setNotice({ key: 'notice.selectedOld', params: { n: oldIds.length } });
-        // The rule is catalog-wide, so bring the accepted rows into view.
+        // The rule is data-set-wide, so bring the accepted rows into view.
         setFilter('active');
         setQuery('');
         setLimit(PAGE_SIZE);
+      };
+
+      /**
+       * Toggle the delegated rows the stock conversation list never shows.
+       * Turning the toggle off prunes any selected delegated id so the
+       * selection can never act on a hidden row.
+       * @param {object} event - the checkbox change event.
+       * @returns {void}
+       */
+      const toggleSubagents = event => {
+        const next = event.target.checked === true;
+        setIncludeSubagents(next);
+        setLimit(PAGE_SIZE);
+        if (next) return;
+        const ordinary = new Set(catalog.filter(row => !row.delegated).map(row => row.id));
+        setSelection(previous => previous.filter(id => ordinary.has(id)));
       };
 
       /**
@@ -560,7 +631,11 @@ window.__ModuleLoader__.load({
         if (failed.length > 0) setRefusal({ ids: [], key: 'error.restoreFailed', params: { failed: failed.length } });
       };
 
-      /** Count copy, rendered as one row of labeled figures. */
+      /**
+       * Count copy, rendered as one row of labeled figures. Every figure is
+       * scoped to the current data set: "Total" counts the rows the subagent
+       * toggle admits, and "Matching"/"Archived" narrow that same set.
+       */
       const countsNode = h('p', { className: 'dsa-counts' },
         h('span', null, t('counts.total'), ' ', h('b', { 'data-count': 'total' }, String(rows.length))),
         h('span', null, t('counts.matching'), ' ', h('b', { 'data-count': 'matching' }, String(visible.length))),
@@ -568,9 +643,10 @@ window.__ModuleLoader__.load({
         h('span', null, t('counts.selected'), ' ', h('b', { 'data-count': 'selected' }, String(selected.length))),
       );
 
-      const emptyKey = rows.length === 0
+      const emptyKey = catalog.length === 0
         ? 'empty.catalog'
-        : filter === 'archived' ? 'empty.archived' : 'empty.filters';
+        : rows.length === 0 ? 'empty.subagents'
+          : filter === 'archived' ? 'empty.archived' : 'empty.filters';
 
       return h('div', { className: 'dsa-page' },
         h('style', null, STYLE_TEXT),
@@ -594,7 +670,23 @@ window.__ModuleLoader__.load({
                 setFilter(value);
                 setLimit(PAGE_SIZE);
               },
-            }, t(`filter.${value}`))),
+              }, t(`filter.${value}`))),
+          ),
+          h('label', { className: 'dsa-field dsa-field-toggle' },
+            h('span', { className: 'dsa-toggle' },
+              h('input', {
+                type: 'checkbox',
+                checked: includeSubagents,
+                disabled: busyNow,
+                'data-toggle': 'include-subagents',
+                onChange: toggleSubagents,
+              }),
+              h('span', { className: 'dsa-field-label' }, t('subagents.label')),
+            ),
+            delegatedCount === 0
+              ? null
+              : h('span', { className: 'dsa-hint', 'data-count': 'subagents' },
+                t(includeSubagents ? 'subagents.shown' : 'subagents.hidden', { n: delegatedCount })),
           ),
           h('label', { className: 'dsa-field' },
             h('span', { className: 'dsa-field-label' }, t('search.label')),
