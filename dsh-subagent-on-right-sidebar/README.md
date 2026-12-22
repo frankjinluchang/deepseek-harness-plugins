@@ -4,9 +4,14 @@ English | [中文](README.zh.md)
 
 A DSH **Web-GUI** bundle that adds a session-scoped **Sub-agent progress** tab to
 the right Sidebar and a **default-off, Web-UI-wide sub-agent chat lock**. The
-lock replaces only the composer in every sub-agent chat window (the main view, a
-right-Sidebar child-chat tab, and an agent-team Session); it does not hide
-message history, and local rows can open child conversations to read history
+lock disables only the native composer (chatbox) in every sub-agent chat window
+(the main view, a right-Sidebar child-chat tab, and an agent-team Session)
+through DSH's native composer-block registry. Where the native composer is
+shown, it leaves the native `InputBar`, its dock, its footer, and message
+history mounted; the footer is the same native footer the main agent gets
+(native activity/usage, `ContextMeter`, and an installed `dsh-cost-meter`).
+One-shot/unknown child chats keep DSH's shipped read-only composer, so their
+footer remains unavailable. Local rows can open child conversations to read history
 when the sub-agent chat view is available. The tab
 recursively lists the current Session's sub-agents from the snapshots DSH
 already holds and keeps running, finished, and inactive descendants visible after
@@ -19,10 +24,11 @@ sync the user's choice, and suppresses the generic auto-generated settings form.
 Its Client half renders the keyed `plugins.bundle.config` settings cell, reads the Client's existing
 `sessions` snapshot (`projectionsBySession[parent].values.subagentCatalog` and
 `subagentTiming`, `byId[id].projectionValues.tokenUsage`) and the live Session
-status through `useSessionStatus`, and maintains the composer lock. Uninstalling
-the bundle removes the tab type, the settings cell, and the lock, and leaves
-every Session and sub-agent untouched. The lock is a **UI-level lock only**, not
-a security boundary: see [Limitations](#limitations).
+status through `useSessionStatus`, and owns the native composer blocks for
+sub-agent Sessions. Uninstalling the bundle removes the tab type, the settings
+cell, and its composer blocks, and leaves every Session and sub-agent untouched.
+The lock is a **UI-level lock only**, not a security boundary: see
+[Limitations](#limitations).
 
 The shipped upper-right sub-agents list is not changed: this bundle does not
 intercept its row clicks or register a Session-panel activity.
@@ -37,10 +43,10 @@ intercept its row clicks or register a Session-panel activity.
 - **Chat setting:** open the Plugins page, choose **Sub-agent progress and
   chat**, then use the **Sub-agent chat** section's **Allow sub-agent chat**
   switch. It is off by default and applies to every sub-agent chat window in this
-  Web UI; it does not change what can be read. The setting is row-scoped to
-  `subagent-on-right-sidebar`, saved by the settings service through
-  `form.set('allowSubagentChat', next)`, and applied live without a reload or a
-  remount.
+  Web UI; it disables only the native composer, not message history or the
+  native footer. The setting is row-scoped to `subagent-on-right-sidebar`, saved
+  by the settings service through `form.set('allowSubagentChat', next)`, and
+  applied live without a reload or a remount.
 
 ## What it shows
 
@@ -76,46 +82,64 @@ intercept its row clicks or register a Session-panel activity.
 
 ## Sub-agent chat lock (default off)
 
-`allowSubagentChat` defaults to `false`. While it is not `true`, every sub-agent
-chat window in this Web UI is locked at the composer; it does not hide message
-history. The progress list and the composer behave as follows.
+`allowSubagentChat` defaults to `false`. While it is not `true`, the plugin
+blocks the native composer for every Session that the shared Session list
+identifies as a sub-agent by calling `ctx.conversation.blocks.set(sessionId,
+{ reason })`. It registers no `conversation.composer` entry, replaces no
+composer, and injects no custom footer. The native `InputBar`, its dock, its
+footer, and message history stay mounted, exactly as DSH composes them
+(one-shot/unknown children keep their shipped read-only composer; see below).
 
-- **Progress rows stay visible and message history is not hidden.** Every
-  progress row still shows its state, elapsed time, token total, and grouping.
-  When the sub-agent chat view is available, local rows remain buttons and open
-  the child conversation in the right Sidebar. When local rows exist, the panel
-  shows a localized notice explaining that chat is off and that, when the
-  sub-agent chat view is available, a local row can open the conversation to
-  read history. Only the composer is locked.
-- **Every sub-agent composer is replaced.** While the lock is active, the bundle
-  contributes one entry to the supported `conversation.composer` chain at
-  priority `10`. The selector claims an addressed sub-agent Session
-  (`owner.session.subagent != null`) with no pending interaction, whichever
-  conversation surface renders it: the main view showing a child Session, a
-  right-Sidebar `subagentchat` tab, or an agent-team Session. It declines
-  main-agent Sessions, side chats, unaddressed or missing Sessions, and any
-  pending interaction. The replacement is a small localized read-only notice,
-  not a reduced composer: send, queue/steer, model/permission controls, and
-  mouse stop/retry controls are all absent. The existing **Esc-Esc** stop
-  shortcut still works while a sub-agent is running.
-- **Only the composer slot is touched.** The bundle registers no history,
-  content, or message slot; the sole `conversation.*` slot it contributes is
-  `conversation.composer`. Conversation history and message rendering remain
-  DSH's.
-- **Higher-precedence entries still win.** The bundle never claims a pending
-  approval or question, so those composers still appear and remain answerable.
-  DSH's shipped read-only entry for one-shot/unknown children (priority `-10`)
-  and the approval/question entries (priorities `1` and `0`) keep their place
-  ahead of this entry; a one-shot/unknown child therefore keeps the shipped
-  read-only composer instead of this notice. No Stop control is added.
-- **Turning the setting on** removes the chain entry and restores the normal
-  composer in every sub-agent chat window. When the sub-agent chat view is
-  available, progress rows can open child chats whether chat is on or off; this
-  toggle never disables viewing.
-- **Turning it off again** installs the composer notice again. Both directions
-  are live: the Client subscribes to the row's volatile config reference, and
-  the composer chain entry is registered and disposed from that subscription. No
-  page reload is needed.
+- **Only the chatbox is disabled.** The block makes the native composer's
+  editor inert and locks its native submit/input controls while keeping the
+  native `InputBar` shell, its dock, and its footer. The footer is DSH's own:
+  session activity/usage, `ContextMeter`, and a cost readout when the separate
+  `dsh-cost-meter` bundle is installed and active. Message history above the
+  composer is never hidden or rewritten. The localized block reason appears as
+  the disabled composer's native placeholder when the draft is empty; the
+  bundle adds no replacement composer, in-chat banner, or footer widget.
+- **Identity and scope.** The block set follows `ctx.sessions.list` and reads
+  `byId` (including catalog-only and retained sub-agent rows, not just `ids`). A
+  Session is treated as a sub-agent when its durable list `origin` is
+  `subagent` or its `projectionValues.subagent` identity is non-null; side chats
+  (`origin: 'side'`) are excluded, as are main-agent Sessions. Agent-team
+  teammate Sessions are sub-agents and are included; one-shot/unknown child
+  Sessions are included too (their shipped read-only composer still overlays the
+  native bar, see below). The block is not panel-only: the main view, a
+  right-Sidebar `subagentchat` tab, and an agent-team Session all render the
+  same native `InputBar` and receive the block. The effect re-evaluates on
+  config changes, Session-list additions/removals, and locale changes.
+- **Ownership and foreign blocks.** `ctx.conversation.blocks` stores one block
+  per Session (`{ reason }`) with no owner token. The plugin tracks the exact
+  block objects it sets and follows each target Session's block store. It does
+  not overwrite a foreign block; when that foreign block clears while chat is
+  still off, the plugin applies its own block. Chat-on, a Session leaving the
+  list or ceasing to be a sub-agent, and plugin unload clear only blocks whose
+  current object is still the one this plugin set. Foreign blocks and shared
+  store registrations are left alone; the plugin never calls `forget`.
+- **Opening from this panel.** While chat is off, a local row's open action
+  pre-blocks the decoded child Session before the sidebar tab mounts, then opens
+  the chat as usual. A Session already known to be a main or side chat
+  declines, and a pre-existing foreign block is kept. A child that came from the
+  shared list was already blocked; this hook is a best-effort bridge for the
+  first frame. Opening is never gated by the chat setting.
+- **Native controls that remain.** Because the native `InputBar` is still
+  mounted, its model picker remains interactive and Stop remains usable while a
+  sub-agent is running; the queue/steer controls above the card may remain
+  usable. Approvals and questions still appear through their own shipped
+  conversation entries, and the existing Esc-Esc stop shortcut is unchanged.
+  Making those native controls fully inert, or changing the composer's
+  composition, needs upstream DSH support.
+- **One-shot/unknown children.** DSH's shipped read-only composer at priority
+  `-10` still claims one-shot/unknown child Sessions and overlays the native
+  fallback, so those chats remain read-only as before but their footer remains
+  unavailable. This plugin cannot restore that footer without an upstream
+  `ui-subagent` change.
+- **Turning the setting on** clears the plugin's blocks live and restores the
+  normal native composer in every sub-agent chat window; progress rows can
+  still open child chats when the shipped sub-agent chat view is available.
+  Turning it off reinstalls the blocks live. Both directions come from the
+  volatile config subscription; no reload or panel remount is needed.
 - **Save and availability feedback.** The setting cell writes through the
   settings form and reports `Saving…`, `Saved. The change applies live.`, or a
   localized failure alert when the write is refused or fails. While the form is
@@ -124,21 +148,22 @@ history. The progress list and the composer behave as follows.
   note; while a save is in progress, the switch is disabled and `Saving…` is
   shown.
 
-### How to turn chat back on
+### How to allow chat again
 
 Open **Plugins → Sub-agent progress and chat → Sub-agent chat**, switch **Allow
 sub-agent chat** on, and wait for **Saved. The change applies live.** The normal
-composer returns in every sub-agent chat window immediately. When the shipped
-`subagentchat` tab type is available, the **Sub-agent progress** tab's local
-rows are buttons and open child history whether chat is on or off.
-To lock chat again, switch it off; the read-only composer notice returns live.
+native composer returns in every sub-agent chat window immediately. When the
+shipped `subagentchat` tab type is available, the **Sub-agent progress** tab's
+local rows are buttons and open child history whether chat is on or off. To
+disable chat again, switch it off; the native composer becomes inert live and
+shows the localized reason.
 
 ### Scope of the lock
 
-This is a **UI-level lock only**. It replaces only the composer region in this
-Web UI's sub-agent chat windows, whichever surface shows them; it does not hide
-message history or disable an available row-open action. It does **not** enforce
-anything in the Host, the Session
+This is a **UI-level lock only**. It sets native composer blocks for sub-agent
+Sessions in this Web UI and does not unmount or replace the native composer, its
+dock, its footer, or message history; it also does not disable an available
+row-open action. It does **not** enforce anything in the Host, the Session
 manager, or the API; other clients and direct API calls can still message
 sub-agents, and model/tool delegation is unchanged. Approvals and questions
 remain answerable. Treat it as a convenience guard against accidental typing,
@@ -160,8 +185,8 @@ when the sub-agent chat view is available, whether chat is on or off.
   `{ kind: 'subagentchat', preferNewPane: false }`. DSH's right-Sidebar service
   semantics are: an already-open tab for the same `(kind, contentId)` is
   focused, with no duplicate; otherwise a new tab is appended to the existing
-  active docked right-Sidebar pane. The progress tab stays open, and no new
-  pane/column is requested. The bundle does not pass `replaceTab`, `paneId`,
+  active docked right-Sidebar pane. The progress tab stays open, and no new pane
+  or column is requested. The bundle does not pass `replaceTab`, `paneId`,
   `destination`, or `revealIfOpened: false`.
 - Availability is checked before a row becomes a button, through
   `ctx.sidebarRightTabs.claim(address, 'subagentchat')`. When the shipped
@@ -200,20 +225,24 @@ The suite is hermetic: it parses the manifest, the bundle patch (with the
 checkout's js-yaml), the locale files, the Host/Client identity pair, the
 schemastery Config, and the contract; it mounts the real `client.js` in a VM
 with a fake `window.__ModuleLoader__`, a React stub, fake Session/status
-snapshots, a live config reference, and a settings-form double. It drives the
-recursive active/finished/inactive data, elapsed computation, the one-second
-timer and its cleanup, the exact child-chat address and tab-opening options
-(`preferNewPane: false`, no new pane), row opening while chat is off plus the
-unavailable-sub-agent-chat-view notice guard, the live notice/panel toggle, the
-Host Config's volatile default and guarded
-settings-page suppression, the settings cell's page gating and
-accepted/refused/failed saves, the composer chain's registration-only-while-off
-lifecycle, selector claims and declines (main, side, pending interaction,
-missing/unaddressed/mismatched Session, and main-view/sidebar/team sub-agent
-surfaces), its priority and read-only replacement, the check that only
-`conversation.composer` is touched and no history/content/message slot is
-overridden, and registration/unload cleanup. A live Host, profile installation,
-and browser rendering are the installer's checks, not this file's.
+snapshots, a fake native composer-block registry with per-Session stores and
+subscriptions, a live Session-list store, locale subscription, config reference,
+and a settings-form double. It drives the recursive active/finished/inactive
+data, elapsed computation, the one-second timer and its cleanup, the exact
+child-chat address and tab-opening options (`preferNewPane: false`, no new
+pane), row opening while chat is off plus the unavailable-sub-agent-chat-view
+notice guard, the best-effort pre-open child block (including a foreign block
+and a chat-on decline), the live notice/panel toggle, the Host Config's volatile default
+and guarded settings-page suppression, the settings cell's page gating and
+accepted/refused/failed saves, and the native composer blocks: identity from
+list origin and descriptor projection (including team members, one-shot
+children, main/side Sessions, and null identities), chat-on clearing, foreign
+blocks preserved across overwrite, Session removal and unload, Session-list
+additions/removals/identity changes, live config and locale updates, and the
+structural check that the bundle registers no composer, history, content, input
+dock, or footer slot and no custom composer/footer component. A live Host,
+profile installation, and browser rendering are the installer's checks, not
+this file's.
 
 ## Files
 
@@ -222,7 +251,7 @@ and browser rendering are the installer's checks, not this file's.
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client`) and exports |
 | `cordis.patch.yml` | One inserted Host row named after the package; seeds no config |
 | `index.js` | Shared volatile Host `Config` (`allowSubagentChat`, default `false`) and guarded automatic settings-page suppression |
-| `client.js` | Tab type, guide entry, keyed body/title slots, keyed settings cell, data derivation, row-open policy, composer lock, styles |
+| `client.js` | Tab type, guide entry, keyed body/title/settings slots, data derivation, row-open policy, native composer-block controller, styles |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager metadata and dictionary source of truth |
 | `docs/DETAIL.md`, `docs/DETAIL.zh.md`, `docs/preview.svg` | Single-image detail documents |
 | `icon.svg` | Plugin icon |
@@ -232,16 +261,31 @@ and browser rendering are the installer's checks, not this file's.
 ## Limitations
 
 - **Not a security boundary.** The lock is UI-level only and covers sub-agent
-  chat composers in this Web UI (main view, right-Sidebar child chats, and
+  native composers in this Web UI (main view, right-Sidebar child chats, and
   agent-team Sessions), whichever conversation surface shows them. It does not
-  hide message history, disable available progress-row opening, or prevent the Host, other
-  clients, direct API calls, or another profile/browser from messaging
-  sub-agents, and it does not change model/tool delegation. Other clients can
-  still message sub-agents while this Web UI shows the notice.
+  hide message history, disable available progress-row opening, or prevent the
+  Host, other clients, direct API calls, or another profile/browser from
+  messaging sub-agents, and it does not change model/tool delegation. Other
+  clients can still message sub-agents while this Web UI shows the block.
+- **Native controls outside the chatbox remain.** The model picker stays
+  interactive, Stop stays usable while a sub-agent is running, and queue/steer
+  controls above the card may stay usable. Making the whole native composer
+  inert and keeping the footer geometry exact requires upstream DSH changes.
+- **One-shot/unknown children keep DSH's read-only composer.** Their shipped
+  chain entry overlays the native `InputBar`, so their footer remains
+  unavailable without an upstream `ui-subagent` change.
+- **Cost needs the separate bundle.** The footer shows cost only when
+  `dsh-cost-meter` is installed and active; activity/usage and `ContextMeter`
+  are DSH's native footer content.
 - The setting is persisted by the settings service per profile under the
   `subagent-on-right-sidebar` row. If the Host cannot resolve its config schema
   or a deployment does not serve the namespace, the cell explains that the
   value cannot be changed and chat stays off (the default).
+- **Blocking follows the shared Session list.** Blocks are installed when this
+  client plugin applies and on list changes. A conversation mounted before that
+  first sync can be briefly interactive; opening a child from this panel
+  pre-blocks it through the row-open hook. The bundle adds no DOM input
+  interception and claims no stronger guarantee.
 - The panel only sees catalogs, timing, token usage, and status that the Client
   already holds. A branch whose child projection state is `error` or
   `migration-required`, or whose child summary has
@@ -262,8 +306,8 @@ and browser rendering are the installer's checks, not this file's.
   pane without splitting it. With multiple panes, the tab lands in the active
   docked pane rather than necessarily the one holding the progress tab; no new
   pane is created.
-- There is no Stop button in the locked composer. **Esc-Esc** remains the public
-  stop shortcut for a running sub-agent.
+- Stop remains available in the native input bar while a sub-agent is running;
+  **Esc-Esc** remains the stop shortcut.
 
 ## License
 

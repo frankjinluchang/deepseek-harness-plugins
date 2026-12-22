@@ -23,19 +23,20 @@
  * CHAT LOCK AND OPEN ACTION
  * `apply(ctx, config)` receives the row's shared volatile Config as
  * `config.allowSubagentChat`, a live `SyncedConfigRef<boolean | undefined>`;
- * undefined means the default false. While it is not true, the whole Web UI's
- * sub-agent chat is composer-locked: the `conversation.composer` chain gets one
- * entry whose selector targets an addressed sub-agent Session with no pending
- * interaction, independent of which surface renders it (main view, right-Sidebar
- * `subagentchat` tab, or agent-team Session). For continuable sub-agent Sessions
- * it replaces only their composer with a localized, non-interactive notice while
- * message history is not hidden; when the shipped chat view is available,
- * progress-panel rows still open child conversations. The shipped
- * one-shot/unknown read-only entry (-10) and the
- * approval/question entries (1/0) keep their earlier chain precedence, and the
- * existing Esc-Esc stop shortcut still works. When the value becomes true, that
- * chain entry is disposed. This is a UI-level lock only: the Host, other
- * clients, and the API are untouched, and model/tool delegation is unchanged.
+ * undefined means the default false. While it is not true, the plugin uses
+ * `ctx.conversation.blocks` to make the native composer inert for every
+ * sub-agent Session (main view, right-Sidebar `subagentchat` tab, or agent-team
+ * Session) without taking over any conversation slot. The native InputBar,
+ * its dock, its footer, and message history stay mounted; the block reason is
+ * the native disabled-composer placeholder. Sessions come from
+ * `ctx.sessions.list.byId`, identified by `origin === 'subagent'` or a non-null
+ * `projectionValues.subagent`; main-agent and side Sessions are untouched. The
+ * plugin only clears blocks it set itself, so foreign composer blocks survive
+ * chat-on, Session removal, and unload. The native model picker, Stop, and
+ * possibly queue/steer controls remain usable, and one-shot/unknown children
+ * keep DSH's shipped read-only composer. This is a UI-level lock only: the
+ * Host, other clients, and the API are untouched, and model/tool delegation is
+ * unchanged.
  *
  * All row-open behavior stays isolated behind `createChatPolicy`: the row
  * renderer asks `canOpen(address)` and calls `open(address)`; it never builds
@@ -99,12 +100,11 @@ window.__ModuleLoader__.load({
       'empty': 'No sub-agents in this Session.',
       'loading': 'Loading sub-agents…',
       'chat.disabled.notice': "Sub-agent chat is off in this Web UI. When the sub-agent chat view is available, you can open a local row to read the child conversation in the right sidebar; enable chat in this plugin's settings to send messages.",
-      'composer.locked.title': 'Sub-agent chat is off',
-      'composer.locked.body': 'Sending messages to sub-agents is disabled in this Web UI; conversation history stays readable. Approvals and questions still work. Press Esc twice to stop a running sub-agent.',
+      'composer.blocked.reason': 'Sub-agent chat is off in this Web UI.',
       'config.heading': 'Sub-agent chat',
-      'config.description': 'Control whether this Web UI allows messaging sub-agents. This is a UI-level lock only: when off, it replaces the composer in every sub-agent chat window in this Web UI (main view, right-sidebar child chats, and agent-team Sessions), does not hide message history, and does not block the Host, other clients, or the API. It does not change model or tool delegation.',
+      'config.description': 'Control whether this Web UI allows messaging sub-agents. This is a UI-level lock only: when off, it disables the native composer in every sub-agent chat window in this Web UI (main view, right-sidebar child chats, and agent-team Sessions), keeping the native footer mounted wherever the native composer is used; it does not hide message history and does not block the Host, other clients, or the API. The model picker remains interactive, Stop remains usable while running, and queue/steer controls above the card may remain; one-shot/unknown child chats still use the shipped read-only composer. It does not change model or tool delegation.',
       'config.allow.label': 'Allow sub-agent chat',
-      'config.allow.description': 'On: sub-agent Sessions keep their normal composer. Off: this Web UI replaces the composer in every sub-agent chat window with a read-only notice; message history is not hidden. When the sub-agent chat view is available, progress rows open child conversations as a tab in the existing right-sidebar pane, not a new pane. Approvals and questions still appear, and Esc-Esc still stops a running sub-agent.',
+      'config.allow.description': 'On: sub-agent Sessions keep their normal composer. Off: this Web UI blocks the native composer in every sub-agent chat window with a localized reason; wherever the native composer is shown, message history and the native footer remain. When the sub-agent chat view is available, progress rows open child conversations as a tab in the existing right-sidebar pane, not a new pane. The model picker remains interactive, Stop remains usable while running, and queue/steer controls above the card may remain; approvals and questions still appear, and one-shot/unknown children still use the shipped read-only composer.',
       'config.allow.default': 'Default: off',
       'status.loading': 'Loading settings…',
       'status.unavailable': "This deployment does not serve this bundle's settings, so sub-agent chat cannot be changed here.",
@@ -137,12 +137,11 @@ window.__ModuleLoader__.load({
       'empty': '当前会话没有子代理。',
       'loading': '正在加载子代理…',
       'chat.disabled.notice': '本 Web 界面已关闭子代理聊天。当子代理聊天视图可用时，可打开本地行以在右侧栏阅读子会话；如需发送消息，请在本插件设置中开启聊天。',
-      'composer.locked.title': '子代理聊天已关闭',
-      'composer.locked.body': '本 Web 界面中已禁止向子代理发送消息；会话历史仍可阅读。审批与提问仍可正常处理。按两次 Esc 可停止正在运行的子代理。',
+      'composer.blocked.reason': '本 Web 界面已关闭子代理聊天。',
       'config.heading': '子代理聊天',
-      'config.description': '控制本 Web 界面是否允许向子代理发送消息。这只是界面层级的锁定：关闭时会替换本 Web 界面中每个子代理聊天窗口（主视图、右侧栏子会话以及 agent-team 会话）的输入框，不会隐藏消息历史，也不会阻止宿主、其他客户端或 API。不会改变模型或工具的委派行为。',
+      'config.description': '控制本 Web 界面是否允许向子代理发送消息。这只是界面层级的锁定：关闭时会禁用本 Web 界面中每个子代理聊天窗口（主视图、右侧栏子会话以及 agent-team 会话）的原生输入框，并在使用原生输入框的窗口中保留原生页脚；不会隐藏消息历史，也不会阻止宿主、其他客户端或 API。模型选择器仍可交互，运行中 Stop 仍可用，输入框上方可能仍有排队/引导控件；one-shot/unknown 子会话仍使用自带的只读输入框。不会改变模型或工具的委派行为。',
       'config.allow.label': '允许子代理聊天',
-      'config.allow.description': '开启：子代理会话保留正常输入框。关闭：本 Web 界面用只读提示替换每个子代理聊天窗口的输入框；不会隐藏消息历史。当子代理聊天视图可用时，进度行在右侧栏现有窗格中以标签页打开子会话，而非新建窗格。审批与提问仍会出现，Esc-Esc 仍可停止正在运行的子代理。',
+      'config.allow.description': '开启：子代理会话保留正常输入框。关闭：本 Web 界面禁用每个子代理聊天窗口的原生输入框，并显示本地化原因；在显示原生输入框的窗口中，消息历史与原生页脚保留。当子代理聊天视图可用时，进度行在右侧栏现有窗格中以标签页打开子会话，而非新建窗格。模型选择器仍可交互，运行中 Stop 仍可用，输入框上方可能仍有排队/引导控件；审批与提问仍会出现，one-shot/unknown 子会话仍使用自带的只读输入框。',
       'config.allow.default': '默认：关闭',
       'status.loading': '正在加载设置…',
       'status.unavailable': '当前部署未提供本插件包的设置，因此无法在此更改子代理聊天。',
@@ -153,8 +152,8 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * Panel, composer-lock, and settings-cell stylesheet, rendered beside each
-     * surface so the bundle injects nothing into `<head>`. Every color/radius is
+     * Panel and settings-cell stylesheet, rendered beside each surface so the
+     * bundle injects nothing into `<head>`. Every color/radius is
      * a host design-platform token, so light and dark themes both follow the
      * host.
      */
@@ -179,8 +178,6 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
 .dsors-row-done .dsors-state { color: var(--dsw-alias-state-success-primary); }
 .dsors-meta { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .dsors-open { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 14px; line-height: 1; }
-.dsors-composer-lock { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 24px 20px; min-height: 54px; padding: 10px 16px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-lg); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); font-size: 13px; line-height: 20px; }
-.dsors-composer-lock strong { color: var(--dsw-alias-label-primary); font-weight: 510; }
 .dsors-cell { box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 20px; }
 .dsors-cell-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; }
 .dsors-note { margin: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
@@ -302,6 +299,25 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
+     * Read the child Session id back out of this plugin's chat resource address.
+     * Used only for a best-effort pre-open block; malformed addresses decline.
+     * @param {string} address - candidate chat resource address.
+     * @returns {string | undefined} the decoded child Session id, or undefined.
+     */
+    function sessionIdOfChatAddress(address) {
+      if (typeof address !== 'string' || !address.startsWith(CHAT_ADDRESS_PREFIX)) return undefined;
+      const query = address.indexOf('?', CHAT_ADDRESS_PREFIX.length);
+      const encoded = address.slice(CHAT_ADDRESS_PREFIX.length, query === -1 ? undefined : query);
+      if (encoded === '') return undefined;
+      try {
+        const id = decodeURIComponent(encoded);
+        return id === '' ? undefined : id;
+      } catch (_malformed) {
+        return undefined;
+      }
+    }
+
+    /**
      * Read the live allow flag out of the row's shared Config. The Client
      * receives `SyncedConfig<{ allowSubagentChat: Volatile<boolean> }>`; an
      * absent config or absent value means the default false. A direct ref or
@@ -360,15 +376,19 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      * policy asks the sidebar service for a tab in the existing right-Sidebar
      * pane (`preferNewPane: false`); the sidebar service focuses an already-open
      * child tab or adds a tab without splitting off a new pane.
-     * @param {{ isKindAvailable?: (address: string) => boolean, openResource?: (address: string, options: object) => void }} [options]
+     * @param {{ isKindAvailable?: (address: string) => boolean, openResource?: (address: string, options: object) => void, beforeOpen?: (address: string) => void }} [options]
      *   `isKindAvailable` checks the shipped chat tab type without opening
-     *   anything; `openResource` is the sidebar service's open call.
+     *   anything; `openResource` is the sidebar service's open call;
+     *   `beforeOpen` is an optional best-effort pre-open hook (the native
+     *   composer block controller uses it to bridge the first frame); a thrown
+     *   hook never prevents opening.
      * @returns {{ canOpen: (address: string) => boolean, open: (address: string) => boolean }}
      *   the policy.
      */
     function createChatPolicy(options = {}) {
       const isKindAvailable = typeof options.isKindAvailable === 'function' ? options.isKindAvailable : () => true;
       const openResource = typeof options.openResource === 'function' ? options.openResource : undefined;
+      const beforeOpen = typeof options.beforeOpen === 'function' ? options.beforeOpen : undefined;
       /** @param {string} address - candidate resource address. @returns {boolean} whether a row should open. */
       function canOpen(address) {
         if (typeof address !== 'string' || address === '') return false;
@@ -386,6 +406,9 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
        */
       function open(address) {
         if (!canOpen(address) || openResource === undefined) return false;
+        if (beforeOpen !== undefined) {
+          try { beforeOpen(address); } catch (_unavailable) {}
+        }
         try {
           openResource(address, { kind: CHAT_KIND, preferNewPane: false });
           return true;
@@ -394,6 +417,22 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         }
       }
       return { canOpen, open };
+    }
+
+    /**
+     * Whether one Session list row identifies a sub-agent Session. The list's
+     * durable `origin` and the descriptor-backed `projectionValues.subagent`
+     * identity both count; side chats are explicitly excluded so they remain
+     * editable. A sub-agent Session shown as the main view still counts.
+     * @param {object | undefined} summary - a `SessionSummary` list row.
+     * @returns {boolean} whether this plugin may block its native composer.
+     */
+    function isSubagentSummary(summary) {
+      if (summary === null || summary === undefined || typeof summary !== 'object') return false;
+      if (summary.origin === 'side') return false;
+      if (summary.origin === 'subagent') return true;
+      const identity = summary.projectionValues?.subagent;
+      return identity !== null && identity !== undefined;
     }
 
     /**
@@ -530,48 +569,9 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
-     * Chain selector for the Web-UI sub-agent chat lock. Pure: a function of the
-     * owner props only. It claims an addressed sub-agent Session with no pending
-     * interaction regardless of which Web conversation surface renders it (main
-     * view, right-Sidebar subagentchat tab, or agent-team Session); main-agent
-     * Sessions, side chats, and unaddressed or missing Sessions decline.
-     * One-shot/unknown children are already claimed by the shipped read-only
-     * entry at lower priority.
-     * @param {object} owner - `ComposerChainProps`: `{ sessionId, session, pendingInteraction }`.
-     * @returns {{ locked: true } | null} the matched marker, or null to decline.
-     */
-    function selectLockedSubagentComposer(owner) {
-      if (owner === null || owner === undefined || typeof owner !== 'object') return null;
-      if (owner.pendingInteraction !== undefined) return null;
-      const sessionId = owner.sessionId;
-      if (typeof sessionId !== 'string' || sessionId.length === 0) return null;
-      const session = owner.session;
-      if (session === null || session === undefined || typeof session !== 'object') return null;
-      if (typeof session.sessionId === 'string' && session.sessionId !== sessionId) return null;
-      const subagent = session.subagent;
-      if (subagent === null || subagent === undefined) return null;
-      return { locked: true };
-    }
-
-    /**
-     * Read-only composer replacement for a sub-agent Session while the Web UI
-     * chat lock is on. It offers no send, queue/steer, model/permission, or
-     * mouse stop/retry control; approvals and questions still win their own
-     * entries, and Esc-Esc remains the stop fallback.
-     * @param {object} props - composed `conversation.composer` props with `t`.
-     * @returns {object} the notice element tree.
-     */
-    function ChatLockedComposer({ t }) {
-      return h('div', { className: 'dsors-composer-lock', role: 'status', 'data-dsors-composer-lock': '' },
-        h('style', { key: 'style' }, STYLE_TEXT),
-        h('strong', null, t('composer.locked.title')),
-        h('span', null, t('composer.locked.body')));
-    }
-
-    /**
      * The progress page body. Standard props come from the slot framework; the
      * injected `chatPolicy` is the only action face and is not gated by the chat
-     * setting; `chatSource` keeps the composer-lock notice live without a remount.
+     * setting; `chatSource` keeps the panel notice live without a remount.
      * @param {object} props - composed `sidebar.right.pane.tab` props.
      * @returns {object} the page element tree.
      */
@@ -701,15 +701,16 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     const plugin = {
       name: 'dsh-subagent-on-right-sidebar',
       /**
-       * Runtime services: the right-Sidebar tab registry and service, the
-       * slot/locale/config-form seams, and the Session list/status services
-       * whose standard hooks the body calls. The manifest's `dsh.client.inject`
-       * list is informational ordering only.
+       * Runtime services: the conversation block registry, the right-Sidebar tab
+       * registry and service, the slot/locale/config-form seams, and the Session
+       * list/status services whose standard hooks the body calls. The manifest's
+       * `dsh.client.inject` list is informational ordering only.
        */
-      inject: ['sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
+      inject: ['conversation', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
       /**
-       * Register dictionaries, the unique tab type with its guide entry, and the
-       * keyed body/title slots. No auto-open, no polling, no DOM listener.
+       * Register dictionaries, the unique tab type with its guide entry, the
+       * native-composer block effect, and the keyed body/title/settings slots.
+       * No auto-open, no polling, no DOM listener.
        * @param {object} ctx - the client root context.
        * @param {object} [config] - the row's shared Config refs; `allowSubagentChat`
        *   is a live SyncedConfigRef<boolean | undefined>, absent/undefined meaning
@@ -735,13 +736,165 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
 
         const allowChatRef = allowRefOf(config);
         const chatSource = createBooleanSource(allowChatRef);
+        /** @type {((address: string) => void) | null} pre-open block hook; installed by the block effect. */
+        let preblockChild = null;
         const chatPolicy = createChatPolicy({
           isKindAvailable: (address) => {
             const claim = ctx.sidebarRightTabs.claim(address, CHAT_KIND);
             return claim !== undefined && claim !== null;
           },
           openResource: (address, options) => { ctx.sidebarRight.openResource(address, options); },
+          beforeOpen: (address) => {
+            if (preblockChild !== null) preblockChild(address);
+          },
         });
+
+        // The lock is a native composer block, not a slot takeover. It follows
+        // the shared Session list (including catalog-only and retained sub-agent
+        // rows), the live config, and the locale, and never overwrites a foreign
+        // composer block. Every owned block is cleared when chat is enabled, the
+        // Session leaves the list or stops being a sub-agent, or the plugin unloads.
+        ctx.effect(() => {
+          const blocks = ctx.conversation.blocks;
+          /** @type {Map<string, object>} exact block objects this plugin currently owns. */
+          const owned = new Map();
+          /** @type {Map<string, () => void>} per-Session block-store subscriptions. */
+          const followed = new Map();
+          let active = true;
+          let syncing = false;
+          let dirty = false;
+
+          /** @returns {string} localized reason shown by the native disabled composer. */
+          function reasonText() { return t('composer.blocked.reason'); }
+
+          /** @returns {Set<string>} sub-agent Session ids that need a block right now. */
+          function targetIds() {
+            if (chatSource.getSnapshot()) return new Set();
+            const list = ctx.sessions.list.getSnapshot();
+            const byId = list?.byId ?? {};
+            const target = new Set();
+            for (const id of Object.keys(byId)) {
+              if (isSubagentSummary(byId[id])) target.add(id);
+            }
+            return target;
+          }
+
+          /** Drop one block-store subscription. @param {string} id - Session id. */
+          function unfollow(id) {
+            const off = followed.get(id);
+            if (off === undefined) return;
+            followed.delete(id);
+            try { off(); } catch (_unavailable) {}
+          }
+
+          /**
+           * Clear one block only when the current block is still the exact
+           * object this plugin set; a foreign last-writer block is left alone.
+           * @param {string} id - Session id.
+           */
+          function release(id) {
+            const block = owned.get(id);
+            if (block === undefined) return;
+            const store = blocks.storeFor(id);
+            if (store.getSnapshot() === block) blocks.set(id, undefined);
+            owned.delete(id);
+          }
+
+          /** Align every block this plugin owns with the current setting and Session list. */
+          function reconcile() {
+            const target = targetIds();
+            for (const id of [...owned.keys()]) {
+              if (!target.has(id)) release(id);
+            }
+            for (const id of [...followed.keys()]) {
+              if (!target.has(id)) unfollow(id);
+            }
+            const reason = reasonText();
+            for (const id of target) {
+              const store = blocks.storeFor(id);
+              if (!followed.has(id)) {
+                followed.set(id, store.subscribe(() => { if (active) schedule(); }));
+              }
+              const current = store.getSnapshot();
+              const block = owned.get(id);
+              if (block !== undefined && current === block) {
+                if (block.reason !== reason) {
+                  const next = { reason };
+                  owned.set(id, next);
+                  blocks.set(id, next);
+                }
+                continue;
+              }
+              if (block !== undefined) owned.delete(id);
+              if (current !== undefined) continue;
+              const next = { reason };
+              owned.set(id, next);
+              blocks.set(id, next);
+            }
+          }
+
+          /** Run reconcile, collapsing the store notifications our own writes trigger. */
+          function schedule() {
+            if (!active) return;
+            if (syncing) {
+              dirty = true;
+              return;
+            }
+            syncing = true;
+            try {
+              do {
+                dirty = false;
+                reconcile();
+              } while (dirty);
+            } finally {
+              syncing = false;
+            }
+          }
+
+          /**
+           * Best-effort pre-open block: when this plugin's panel opens a child
+           * chat while chat is off, block the native composer before the
+           * sidebar tab mounts. A Session already known to be a main/side chat
+           * declines; a known sub-agent is normally already reconciled, and an
+           * unknown child is owned here until the Session list catches up. A
+           * foreign block is never overwritten.
+           * @param {string} address - chat resource address about to open.
+           */
+          function preblock(address) {
+            if (!active || chatSource.getSnapshot()) return;
+            const id = sessionIdOfChatAddress(address);
+            if (id === undefined) return;
+            const summary = ctx.sessions.list.getSnapshot()?.byId?.[id];
+            if (summary !== undefined && !isSubagentSummary(summary)) return;
+            const store = blocks.storeFor(id);
+            const current = store.getSnapshot();
+            const block = owned.get(id);
+            if (block !== undefined && current === block) return;
+            if (block !== undefined) owned.delete(id);
+            if (current !== undefined) return;
+            const next = { reason: reasonText() };
+            owned.set(id, next);
+            blocks.set(id, next);
+          }
+
+          preblockChild = preblock;
+          const stops = [
+            chatSource.subscribe(schedule),
+            ctx.sessions.list.subscribe(schedule),
+            ctx.locale.subscribe(schedule),
+          ];
+          schedule();
+          return () => {
+            active = false;
+            preblockChild = null;
+            for (const stop of stops) {
+              if (typeof stop !== 'function') continue;
+              try { stop(); } catch (_unavailable) {}
+            }
+            for (const id of [...followed.keys()]) unfollow(id);
+            for (const id of [...owned.keys()]) release(id);
+          };
+        }, 'dsh-subagent-on-right-sidebar: composer blocks');
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
@@ -766,39 +919,6 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
           locale: NS,
           inject: () => ({ form }),
         }, ChatSettingsCell)), 'dsh-subagent-on-right-sidebar: settings cell');
-
-        // The composer lock exists only while chat is disabled. Re-register it
-        // from the live config subscription and remove it on unload or when the
-        // setting turns chat back on.
-        ctx.effect(() => {
-          /** Disposer of the live chain entry, if one is installed. */
-          let disposeComposer;
-          const syncComposerLock = () => {
-            if (chatSource.getSnapshot()) {
-              if (typeof disposeComposer === 'function') {
-                disposeComposer();
-                disposeComposer = undefined;
-              }
-              return;
-            }
-            if (typeof disposeComposer === 'function') return;
-            disposeComposer = ctx.slots.inject('conversation.composer', () => ctx.slots.register({
-              name: 'conversation.composer',
-              priority: 10,
-              locale: NS,
-              select: selectLockedSubagentComposer,
-            }, ChatLockedComposer));
-          };
-          syncComposerLock();
-          const unsubscribe = chatSource.subscribe(syncComposerLock);
-          return () => {
-            if (typeof unsubscribe === 'function') unsubscribe();
-            if (typeof disposeComposer === 'function') {
-              disposeComposer();
-              disposeComposer = undefined;
-            }
-          };
-        }, 'dsh-subagent-on-right-sidebar: composer lock');
       },
     };
 

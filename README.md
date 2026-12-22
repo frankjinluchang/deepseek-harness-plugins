@@ -14,7 +14,7 @@ README, and ships a hermetic verification suite that runs without a live Host.
 | `dsh-lead-agent-only-leads` | Adds the **Lead agent only leads** preset — a Team Lead that delegates every job and never waits on a teammate — plus the host plugin that enforces the tool restrictions. | Session preset picker for the preset; Plugins → **Lead agent only leads** detail page for the tool toggles | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
 | `dsh-llm-api-call-tuning` | One page on its own plugin detail page that tunes the model-request retry policy of every active provider route — retry mode, max retries, backoff delays, jitter, and retryable failure codes — plus the per-route provider timeouts (stream idle, SDK request, Files API) and the two process-wide HTTP fetch timeouts shared by every provider, web search, and HTTP MCP server. | Plugins → **LLM API call tuning** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
 | `dsh-session-archiver` | Adds a Web-GUI **Session archive** page over DSH's native archive flag: multi-select and bulk archive, age-based selection (30-day default), search, and restore. | Plugins → **Session archive** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-session-archiver/README.md) · [中文](dsh-session-archiver/README.zh.md) |
-| `dsh-subagent-on-right-sidebar` | Adds a session-scoped right-Sidebar **Sub-agent progress** tab that recursively lists the current Session's sub-agents with live running state, elapsed time, and token usage, plus a **default-off, Web-UI-wide sub-agent chat lock**: while **Allow sub-agent chat** is off, the composer in every sub-agent chat window (main view, right-Sidebar child chats, agent-team Sessions) shows a localized notice while message history is not hidden and, when the sub-agent chat view is available, progress rows still open child conversations as tabs in the existing right-Sidebar pane; approvals/questions and Esc-Esc stop still work. Turning the setting on restores the normal composer live. UI-level only, not Host/API enforcement. | Right Sidebar guide → **Sub-agent progress** tab; Plugins → **Sub-agent progress and chat** detail page → **Sub-agent chat** setting | [English](dsh-subagent-on-right-sidebar/README.md) · [中文](dsh-subagent-on-right-sidebar/README.zh.md) |
+| `dsh-subagent-on-right-sidebar` | Adds a session-scoped right-Sidebar **Sub-agent progress** tab that recursively lists the current Session's sub-agents with live running state, elapsed time, and token usage, plus a **default-off, Web-UI-wide sub-agent chat lock**: while **Allow sub-agent chat** is off, this Web UI disables the native composer (chatbox) in every sub-agent chat window (main view, right-Sidebar child chats, agent-team Sessions) through DSH's native composer-block registry, leaving the native InputBar, its dock, its footer, and message history mounted; message history is not hidden and, when the sub-agent chat view is available, progress rows still open child conversations as tabs in the existing right-Sidebar pane. The model picker, Stop, and possibly queue/steer controls remain; approvals/questions and Esc-Esc stop still work, and one-shot/unknown children keep DSH's read-only composer. Turning the setting on clears the blocks live. UI-level only, not Host/API enforcement. | Right Sidebar guide → **Sub-agent progress** tab; Plugins → **Sub-agent progress and chat** detail page → **Sub-agent chat** setting | [English](dsh-subagent-on-right-sidebar/README.md) · [中文](dsh-subagent-on-right-sidebar/README.zh.md) |
 | `dsh-use-repo-tmp` | Prompt-only guidance that sends scratch files to `<workspace>/tmp` instead of `/tmp`, as one static system-prompt section plus a runtime-context line. | No UI | [English](dsh-use-repo-tmp/README.md) · [中文](dsh-use-repo-tmp/README.zh.md) |
 
 ## Requirements
@@ -93,11 +93,13 @@ published to any registry.
   not from its creation header: a session switched or resumed under **Lead agent only leads** is
   constrained without a restart. Installing the bundle itself still needs one Host restart to load its
   patch.
-- `dsh-subagent-on-right-sidebar` locks sub-agent chat in the Web UI by default. While off, the composer
-  in every sub-agent chat window is replaced by a localized notice, but message history is not hidden
-  and, when the sub-agent chat view is available, progress rows still open child conversations as tabs in
-  the existing right-Sidebar pane (no new pane). The **Allow sub-agent chat** switch on its plugin detail
-  page restores the normal composer live.
+- `dsh-subagent-on-right-sidebar` locks sub-agent chat in the Web UI by default. While off, the native
+  composer (chatbox) in each sub-agent chat window is blocked through DSH's native composer-block
+  registry; the native InputBar, its dock, its footer, and message history stay mounted. The model
+  picker, Stop, and possibly queue/steer controls remain, approvals/questions still appear, and when the
+  sub-agent chat view is available progress rows still open child conversations as tabs in the existing
+  right-Sidebar pane (no new pane). One-shot/unknown children keep DSH's read-only composer. The
+  **Allow sub-agent chat** switch on its plugin detail page clears and restores the blocks live.
   This is a UI-level lock only, not Host/API enforcement; see its
   [README](dsh-subagent-on-right-sidebar/README.md).
 

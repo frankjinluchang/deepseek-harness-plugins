@@ -8,8 +8,8 @@ from the real artifacts.
 The bundle owns no Session state, route, tool, command, or plugin-owned data
 file. Its Host half declares one shared Config and suppresses the generic
 auto-generated settings form; its Client half contributes the tab, the keyed
-settings cell, and the composer lock, and reads existing Session snapshots for
-every progress fact it shows.
+settings cell, and the native composer blocks, and reads existing Session
+snapshots for every progress fact it shows.
 
 ## 1. Identity and mount
 
@@ -25,7 +25,7 @@ every progress fact it shows.
 | Client module loader id | `dsh-subagent-on-right-sidebar` |
 | Client plugin object name | `dsh-subagent-on-right-sidebar` |
 | Client `apply(ctx, config)` | `config.allowSubagentChat` is the live `SyncedConfigRef<boolean \| undefined>`; absent/undefined means default false |
-| Client runtime `inject` | `['sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms']` |
+| Client runtime `inject` | `['conversation', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms']` |
 | Manifest `dsh.client.platform` | `web` |
 | Manifest `dsh.client.immediately` | `true` (stage-one prefetch; not DI) |
 | Manifest `dsh.client.inject` | informational package edges only (see §2) |
@@ -36,18 +36,19 @@ every progress fact it shows.
 | Tab title slot | `sidebar.right.pane.tab.title`, same `key` and `locale` |
 | Settings cell | `plugins.bundle.config`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ form })` |
 | Settings form namespace | `ctx.configForms.get('subagent-on-right-sidebar')` — the row id, **not** the package name |
-| Composer lock entry | `conversation.composer`, `priority: 10`, `locale: 'subagent-on-right-sidebar'`, `select: selectLockedSubagentComposer`, `ChatLockedComposer` |
-| Conversation slots touched | only `conversation.composer`; no history, content, or message slot is registered or overridden |
+| Composer block API | `ctx.conversation.blocks.set(sessionId, { reason })` and `storeFor(sessionId)`; no conversation visual slot is registered |
+| Blocked Sessions | only `ctx.sessions.list.byId` rows with `origin === 'subagent'` or a non-null `projectionValues.subagent`, excluding `origin === 'side'` |
+| Conversation slots touched | none — no `conversation.composer`, history, content, input dock, or footer slot; native `InputBar` and footer composition remain DSH's |
 | Dictionary namespace | `subagent-on-right-sidebar` (the bundle row id) |
-| Dictionary keys | 34, en/zh parity |
+| Dictionary keys | 33, en/zh parity |
 | Icon | `icon.svg`, declared as top-level `"icon"` and `./icon` |
 
 `dsh.client.inject` is **ordering/prefetch metadata only** — it is not Cordis
 dependency injection and never sequences `apply()`. The tab type, body, title,
-settings cell, and composer entry sit inside the plugin's own effects/slot
-injections, so each registration lives exactly as long as the plugin (the
-composer entry can also be disposed and re-registered as the live setting
-changes).
+and settings cell sit inside the plugin's own effects/slot injections, so each
+registration lives exactly as long as the plugin. The composer-block effect
+also owns no slot: it follows the config, Session list, and locale
+subscriptions and is disposed with the plugin.
 
 The bundle registers the keyed `plugins.bundle.config` cell because the Host
 suppresses its generic settings form with `settings.configure({ auto: false },
@@ -64,10 +65,18 @@ requests only `react` from the module table):
 | `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]` |
 | `useSessionStatus` | `SnapshotSelectorHook<SessionStatusSnapshot>` | `statuses.get(id)?.running` |
 | `sessionId` | `SessionId` | the bound Session and walk root |
-| `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (34 keys, en/zh parity) |
+| `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (33 keys, en/zh parity) |
 | injected `chatPolicy` | `createChatPolicy(...)` result | `canOpen(address)`, `open(address)` — independent of the chat setting |
-| injected `chatSource` | `ObservableSnapshot<boolean>` | `getSnapshot()`, `subscribe(listener)` — the composer lock's and panel notice's live hook |
+| injected `chatSource` | `ObservableSnapshot<boolean>` | `getSnapshot()`, `subscribe(listener)` — the panel notice's live hook; the same source drives the composer-block effect |
 | injected `form` (settings cell) | `ConfigForm<{ allowSubagentChat?: boolean }>` | `getSnapshot()`, `subscribe(listener)`, `set(field, value)` |
+
+Apply-time Client services (read through `ctx`, never package imports):
+
+| Service | Fields used |
+| --- | --- |
+| `ctx.sessions.list` | `getSnapshot()`, `subscribe(listener)`, and `byId[id]` (which includes catalog-only and retained sub-agent rows beyond `ids`) |
+| `ctx.conversation.blocks` | `set(sessionId, block \| undefined)`, `storeFor(sessionId)` with its `getSnapshot()`/`subscribe(listener)`; `forget` is never called |
+| `ctx.locale` | `bind(ns)` for the localized block reason and `subscribe(listener)` to refresh it |
 
 Manifest `dsh.client.inject` (informational) names the packages whose client
 halves provide those surfaces:
@@ -86,11 +95,18 @@ Native facts the bundle relies on (verified in the DSH checkout):
 
 - `packages/api/session-controller/src/client/sessions/service.ts` —
   `SessionListState { ids, byId, phase, projectionsBySession }`; `SessionSummary`
-  carries `id`, `title?`, `displayTitle`, `running`, and `projectionValues`.
+  carries `id`, `title?`, `displayTitle`, `running`, `origin?`, and
+  `projectionValues`. The service adds catalog child rows and retained sub-agent
+  fallbacks to `byId` with `origin: 'subagent'` even when they are absent from
+  `ids`, so the block controller iterates `byId`. `origin` is
+  `'subagent' | 'side' | 'rewind'`; side chats are excluded by the identity
+  rule.
 - `packages/subagent/subagent/src/projection-types.ts` — `subagentCatalog`
   entries `{ id, createdAt, mode: 'one-shot' | 'continuable' | 'external' |
   'unknown', label?, name? }`; `subagentTiming { settledMs, active?: { since,
-  through }, lastTurnCompleted?, lastTurnEndedAt? }`.
+  through }, lastTurnCompleted?, lastTurnEndedAt? }`; and the nullable
+  descriptor-backed `subagent` identity (`{ mode: 'one-shot' | 'continuable',
+  label?, seq } | null`) used as the second sub-agent identity signal.
 - `packages/client/ui-subagent/src/client/SubagentCatalog.tsx` —
   `isRunning` uses `(statuses.get(id)?.running ?? summaries[id]?.running) ===
   true`; token total is the sum of the four `tokenUsage` buckets; descendants
@@ -133,37 +149,64 @@ Native facts the bundle relies on (verified in the DSH checkout):
   service, where `configForms.get(entryId)` resolves a form by Host entry id.
   The keyed slot is `plugins.bundle.config` (`view: 'summary' | 'page'`, keyed
   by package name).
-- `packages/client/ui-conversation/src/client/contract/slots.ts` —
-  `conversation.composer` is a chain with `ComposerChainProps { sessionId,
-  session, pendingInteraction }`; `ConversationContent` renders it with the
-  composer bar as fallback. Lower numeric `priority` values run first (default
-  `0`), a selector returning `null` declines, and the first non-null owner wins.
+- `packages/client/ui-conversation/src/client/contract/composer-blocks.ts` —
+  exposes `ComposerBlock { reason }` and `ComposerBlocks { set(sessionId,
+  block | undefined), storeFor(sessionId), forget(sessionId) }` as
+  `ctx.conversation.blocks`. The registry stores one block per Session and has
+  no owner token.
+- `packages/client/ui-conversation/src/client/input/blocks.ts` —
+  `ComposerBlockRegistry.set` returns without notifying when the current and
+  next block have the same `reason`; otherwise it replaces the current block
+  (last writer wins). `storeFor` returns the same per-Session observable store.
+  This is why this bundle records the exact block objects it owns and only
+  clears when the current object is still its own.
+- `packages/client/ui-conversation/src/client/apply.ts` and `src/client/service.ts`
+  — one `ComposerBlockRegistry` is constructed and exposed on the
+  `conversation` service as `blocks`; the input hub and conversation content
+  read that registry. The bundle injects `conversation` and uses the registry
+  directly, registering no conversation slot.
 - `packages/client/ui-conversation/src/client/skeleton/ConversationContent.tsx`
-  — every conversation surface renders that chain with
-  `renderSlotChain('conversation.composer', { sessionId, session,
-  pendingInteraction }, { fallback: composerBar, overlay: true })`; an elected
-  chain entry hides the fallback composer (`display:none`) and renders only its
-  component. The composer is therefore replaced wherever a conversation is
-  rendered, not just in this bundle's progress tab.
+  — the native fallback for `conversation.composer` is the composer stack
+  (input dock, `InputBar`, footer). A chain entry at lower priority can claim
+  the slot; when no entry claims it, the native fallback stays mounted. The
+  registry block becomes the `blocked`/`placeholder` owner props of that
+  `InputBar`.
+- `packages/client/ui-conversation/src/client/skeleton/InputBar.tsx` — a block
+  sets `disabled`/`locked` for the native editor and controls while the bar
+  itself remains mounted. The model seat excludes the block
+  (`modelSeatLocked = removed || inert || !live`), so the model picker remains
+  interactive; Stop remains available when running; queue/steer controls are
+  rendered around the card but gated by the locked state. The localized block
+  reason is the disabled composer's placeholder (when empty). The footer is
+  native: the composer dock (`conversation.composer.dock`) plus `ContextMeter`
+  are composed inside this same `InputBar`, so the bundle injects no footer.
+- `packages/client/ui-chat/src/client/apply.ts` — the native footer's activity
+  and usage pills register in `conversation.composer.dock` (`sessionStats`,
+  `tokenUsage`); a separately installed `dsh-cost-meter` can contribute its own
+  dock entry. This bundle registers neither.
+- `packages/client/ui-subagent/src/client/index.ts` — the shipped read-only
+  composer selector registers at `priority: -10` for one-shot/unknown child
+  Sessions; `ui-approval` registers at `priority: 1` and `ui-user-questions`
+  uses the default `0`. Lower numeric priority runs first, and the
+  approval/question entries select on `pendingInteraction` while the read-only
+  entry selects on child mode. These entries still win over the native
+  fallback, so approvals/questions remain answerable and one-shot/unknown chats
+  keep DSH's read-only composer (and hence its hidden footer). The bundle
+  registers no `conversation.composer` entry, so it does not alter that chain.
 - `packages/client/ui-subagent/src/client/sidebar-chat/index.tsx` —
   `SidebarChatTab` wraps the child Session in a `SessionProvider` and renders
-  `ConversationSlotPanel`, which renders `conversation.content`; right-Sidebar
-  `subagentchat` tabs therefore use the same composer chain with the child
-  Session object. The main-view child Session uses the same conversation view,
-  so the selector covers both.
+  `ConversationSlotPanel`, which renders `conversation.content`; the
+  right-Sidebar child chat and the main-view child Session both render the same
+  native `InputBar`, so a Session-list block covers both.
 - `packages/client/ui-agent-team/src/client/TeamModeToggle.tsx` and
   `packages/team/agent-team/src/index.ts` — agent-team teammates are sub-agents
-  (continuable entries in the Lead's subagent catalog); their Sessions carry
-  `session.subagent`, so the selector covers them too. Main-agent Sessions, side
-  chats, and root Sessions dragged into the right Sidebar are not claimed.
-- `packages/client/ui-subagent/src/client/index.ts` — the shipped read-only
-  composer selector checks `owner.session?.subagent`, registers at `priority:
-  -10`, and handles `one-shot`/`unknown`; `ui-approval` registers at `priority:
-  1`; `ui-user-questions` uses the default `0`. The chain contract requires
-  selectors to be pure functions of the owner props.
+  (continuable entries in the Lead's subagent catalog); their Sessions appear
+  in `sessions.list` with sub-agent origin/identity and therefore receive the
+  block. Main-agent Sessions and side chats are not selected by the identity
+  rule.
 - `packages/client/ui-conversation/src/client/apply.ts` — the fixed `response.stop`
   shortcut is `Esc` twice and runs independently of the composer, so it remains
-  the stop fallback.
+  the stop shortcut even while the block is active.
 - `packages/settings/src` / the settings service — the Host row's `Config`
   namespace is persisted into the active profile and a settings write reaches
   the browser's synced config reference; a failed or refused write leaves the
@@ -213,8 +256,8 @@ otherwise they stay plain content.
 ## 4. Chat action policy
 
 All row-open behavior is behind `createChatPolicy({ isKindAvailable,
-openResource })`. Opening is independent of `allowSubagentChat`: the policy
-never reads the config and has no `enabled` or `isEnabled` surface.
+openResource, beforeOpen? })`. Opening is independent of `allowSubagentChat`:
+the policy never reads the config and has no `enabled` or `isEnabled` surface.
 
 - `isKindAvailable(address)` calls `ctx.sidebarRightTabs.claim(address,
   'subagentchat')` and treats a thrown error as unavailable. `canOpen` also
@@ -227,6 +270,12 @@ never reads the config and has no `enabled` or `isEnabled` surface.
   active docked pane. No `replaceTab`, `paneId`, `destination`, or
   `revealIfOpened: false` is passed: the progress tab remains open, no new pane
   is requested, and the same child resource is not duplicated.
+- `beforeOpen?` is an optional best-effort hook wired by `apply` to the
+  composer-block controller. It runs after `canOpen` and before `openResource`;
+  its exceptions are swallowed, and it never changes the policy's booleans or
+  gates opening. It pre-blocks the decoded child's native composer for the first
+  frame when chat is off, declines a known main/side Session, and preserves a
+  pre-existing foreign block. It is not part of `allowSubagentChat` gating.
 - A row is a `<button>` only when its local address exists and `canOpen` is
   true; otherwise it is a plain `<div>` with the same progress content. External
   entries never have an address. The chat setting is not consulted, so opening
@@ -234,11 +283,12 @@ never reads the config and has no `enabled` or `isEnabled` surface.
   (the shipped view is available).
 
 The Client receives `config.allowSubagentChat` from the shared Host Config; the
-panel notice and composer lock subscribe with
+panel notice subscribes with
 `React.useSyncExternalStore(chatSource.subscribe, chatSource.getSnapshot)` so a
-live toggle updates them without remounting the panel. The row-open policy is
-not part of that lock and does not block or alter any other chat. The
-Web-UI-wide lock is the composer-chain entry in §6, not a Host/API enforcement
+live toggle updates it without remounting the panel; the same live config
+source drives the native composer-block effect. The row-open policy is not part
+of that lock and does not block or alter any other chat. The Web-UI-wide lock is
+the native composer-block controller in §6, not a Host/API enforcement
 mechanism.
 
 ## 5. Host config and settings cell
@@ -271,52 +321,87 @@ mechanism.
   completion after unmount.
 - The row is persisted by the settings service into the active profile's Host
   row. The Client's live view comes from the volatile config reference, so the
-  panel and composer chain update without a reload. The cell's form snapshot can
-  also update live from an accepted external write.
+  panel notice and native composer blocks update without a reload. The cell's
+  form snapshot can also update live from an accepted external write.
 
-## 6. Web-UI-wide composer lock
+## 6. Web-UI-wide native composer block
 
-While `allowSubagentChat !== true`, one `conversation.composer` chain entry is
-registered at `priority: 10`; when the value becomes `true`, that entry is
-disposed and not re-registered. It is never registered merely because the
-plugin loaded. The lock is Web-UI-wide for every sub-agent chat window: the
-main view showing a child Session, a right-Sidebar `subagentchat` tab, and an
-agent-team Session all render the same `conversation.composer` chain described
-in §2; none of them is panel-only gating.
+While `allowSubagentChat !== true`, the plugin makes the native composer inert
+for every Session the shared Session list identifies as a sub-agent by calling
+`ctx.conversation.blocks.set(sessionId, { reason })`. It registers no
+`conversation.composer` entry and no conversation, visual, input-dock, or
+footer slot; the native `InputBar` fallback and its footer remain DSH's. The
+block applies in every sub-agent chat window wherever that Session's native
+`InputBar` is rendered — the main-view child Session, a right-Sidebar
+`subagentchat` tab, and an agent-team Session all render `ConversationContent`,
+so this is not panel-only gating.
 
-- `selectLockedSubagentComposer(owner)` is pure and reads only the owner props.
-  It returns `null` whenever `owner.pendingInteraction !== undefined`, when
-  `sessionId` is not a non-empty string, when `session` is
-  missing or not an object, when `session.sessionId` is present and differs,
-  or when `session.subagent` is null/undefined. Otherwise it returns
-  `{ locked: true }`.
-- This claims addressed sub-agent Sessions (including continuable children and
-  team members) and declines main-agent Sessions, side chats, unaddressed or
-  missing Sessions, and pending interactions. A one-shot/unknown child still
-  matches here in principle, but the shipped read-only entry at `priority: -10`
-  has already claimed it. Approval (`priority: 1`) and question (default `0`)
-  entries run before this entry, and this selector also declines whenever a
-  pending interaction is present, so those composers must still win.
-- `ChatLockedComposer` renders a small localized notice with `role="status"` and
-  no send, queue/steer, model/permission, or mouse stop/retry controls. It is
-  not a reduced composer. The chain is rendered with `overlay: true`, so an
-  elected entry hides the fallback composer (`display:none`); the whole visible
-  normal composer is replaced while the entry is active. Its body states that
-  conversation history remains readable. The notice is informational only; the
-  progress rows remain openable when the shipped sub-agent chat view is available.
-  No Stop control is added; the existing Esc-Esc stop shortcut remains.
-- The only conversation slot the bundle injects or registers is
-  `conversation.composer`. It does not touch, replace, or override any history,
-  content, or message slot; history and message rendering remain DSH's.
-- This is a **UI-level lock only**: it does not enforce anything in the Host,
-  the Session manager, or the API. Other clients and direct API calls can still
-  message sub-agents, approvals/questions remain answerable, and model/tool
-  delegation is unchanged. It is not a security boundary.
-- Turning the setting on removes the entry and restores the normal composer in
-  every sub-agent chat window. Progress-row opening is available whether the
-  setting is on or off (subject only to the shipped `subagentchat` tab type
-  being available). Turning it off reinstates the notice. Both transitions
-  happen live through the config subscription, with no reload or panel remount.
+- **Identity.** The candidate set is every key of
+  `ctx.sessions.list.getSnapshot().byId` for which `origin === 'subagent'` or
+  `projectionValues.subagent` is non-null. `byId` includes catalog-only and
+  retained sub-agent rows that `ids` omits. An `origin === 'side'` row is
+  excluded even if a sub-agent projection were present; main-agent Sessions and
+  side chats are never targeted. Agent-team member Sessions and one-shot/unknown
+  child Sessions satisfy the identity rule and are included. A one-shot/unknown
+  row still ends up under DSH's shipped read-only composer because that chain
+  entry overlays the native fallback (see §2).
+- **Reason and localization.** Each block is `{ reason:
+  t('composer.blocked.reason') }` (`Sub-agent chat is off in this Web UI.` in
+  English). The reason is the native disabled-composer placeholder when the
+  draft is empty. A locale change replaces the reason on the plugin's owned
+  blocks. The plugin adds no replacement composer, in-chat banner, or footer
+  component, and no extra history/content/message behavior.
+- **Ownership and foreign blocks.** `ComposerBlocks` stores one
+  `{ reason }` block per Session with no owner token and replaces on a differing
+  reason (last writer wins). The effect keeps a map of the exact block objects
+  it currently owns and subscribes to each target Session's block store. It
+  sets its block only when the store is empty; if another owner already holds a
+  block, the plugin leaves that block and observes the store. If a foreign block
+  replaces an owned one, the plugin drops its ownership claim; when the foreign
+  block clears while chat is still off, the subscription re-applies the plugin's
+  block. A reason change due to locale replaces the owned object.
+- **Clearing.** On chat-on, a Session leaving the list or ceasing to satisfy the
+  identity rule, and plugin unload/disposal, the plugin reads the current block
+  and calls `set(sessionId, undefined)` only when the current object is still
+  the exact object it set. Foreign blocks and shared block stores are never
+  cleared or forgotten (`forget` is never called). The config, Session-list,
+  locale, and block-store subscriptions are all dropped on unload; a disposed
+  plugin stays inert.
+- **Native behavior and precedence.** The block reaches the native fallback
+  `InputBar`: its editor and input controls become inert, the model seat stays
+  live, the disabled composer uses the localized reason as placeholder, and the
+  native footer (activity/usage, `ContextMeter`, installed cost meter) remains
+  composed. Stop remains usable while running and queue/steer controls above the
+  card may remain usable. Shipped approval (priority `1`), question (default
+  `0`), and one-shot/unknown read-only (priority `-10`) chain entries still claim
+  their Sessions and overlay the fallback; approvals and questions remain
+  answerable, and one-shot/unknown chats keep their read-only composer (and
+  therefore their footer remains unavailable). The fixed Esc-Esc stop shortcut
+  runs independently of the composer.
+- **Limits.** A plugin-only change cannot make every native control inert or
+  change the native footer composition; that needs upstream DSH support.
+  `dsh-cost-meter` contributes cost only when it is installed and active. The
+  composer-block registry has no owner identity, so a foreign owner can replace
+  the displayed reason while active; the plugin only guarantees it clears the
+  exact objects it set and reasserts after a foreign block clears.
+- **Startup/race note.** Blocks are installed synchronously from the Session
+  list during `apply` and on every list change. Compositions rendered before
+  this plugin's effect or before the Session enters `byId` can be briefly
+  interactive; the plugin adds no DOM input interception and claims no stronger
+  guarantee. Opening a child from this bundle's row action additionally invokes
+  the best-effort `beforeOpen` hook, which pre-blocks the decoded child Session
+  before the sidebar tab opens when chat is off; a known main/side Session and a
+  pre-existing foreign block decline. A preblocked Session that never enters
+  `byId` remains owned until the next reconciliation (or unload); once it enters
+  the list, normal identity and ownership rules keep it.
+- **Scope.** This is a **UI-level lock only**: it does not enforce anything in
+  the Host, the Session manager, or the API. Other clients and direct API calls
+  can still message sub-agents, approvals/questions remain answerable, and
+  model/tool delegation is unchanged. It is not a security boundary. Turning the
+  setting on clears the owned blocks and restores the native composer in every
+  sub-agent chat window; turning it off reinstalls them. Progress-row opening is
+  available whether the setting is on or off, subject only to the shipped
+  `subagentchat` tab type and row-open policy in §4.
 
 ## 7. Lifecycle and teardown
 
@@ -327,11 +412,14 @@ in §2; none of them is panel-only gating.
   keyed by the type id, like the shipped sidebar extensions.
 - Settings cell: `ctx.effect(() => ctx.slots.inject('plugins.bundle.config' ...))`
   with the form resolved once from the row namespace.
-- Composer lock: one `ctx.effect` subscribes to the config source, installs the
-  chain entry only while chat is off, and its cleanup unsubscribes and disposes
-  the current entry. Toggling off/on disposes and re-registers as needed; at
-  most one entry exists. Disposal after unload makes later config notifications
-  inert.
+- Composer blocks: one `ctx.effect` subscribes to `chatSource`,
+  `ctx.sessions.list`, `ctx.locale`, and each target Session's block store.
+  Every change reconciles the exact blocks the plugin owns: chat-on, identity
+  loss, Session removal, and cleanup release only objects still present in
+  those stores; foreign blocks remain and their stores are never forgotten.
+  The effect installs the best-effort pre-open hook and clears it on cleanup.
+  Toggling on/off clears and reinstalls as needed; disposal unsubscribes every
+  listener and makes later notifications inert.
 - The body's one-second timer is created in a `useEffect` only while a running
   row exists; its cleanup calls `clearInterval`, and React unmount runs the
   cleanup.

@@ -384,6 +384,81 @@ function fakeConfigForm() {
 }
 
 /**
+ * One shared Session-list store double. `getSnapshot`, `subscribe`, and `set`
+ * mirror the shipped list observation the composer-block controller follows.
+ * @param {object} initial - initial `SessionListState` snapshot.
+ * @returns {object} the list double plus its setter and listener count.
+ */
+function fakeSessionList(initial) {
+  let snapshot = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next) {
+      snapshot = next
+      for (const listener of [...listeners]) listener()
+    },
+    listenerCount: () => listeners.size,
+  }
+}
+
+/**
+ * Fake of the shipped per-Session composer-block registry: one reason-valued
+ * block per Session, `set` no-ops on an equal reason, and `storeFor` returns
+ * the same observable store for that Session. Calls and store subscriptions are
+ * recorded so ownership and cleanup can be asserted.
+ * @returns {object} the registry double plus test inspection helpers.
+ */
+function fakeComposerBlocks() {
+  const stores = new Map()
+  const calls = []
+  const makeStore = () => {
+    let snapshot
+    const listeners = new Set()
+    return {
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+      set: block => {
+        snapshot = block
+        for (const listener of [...listeners]) listener()
+      },
+      listenerCount: () => listeners.size,
+    }
+  }
+  const storeFor = id => {
+    let store = stores.get(id)
+    if (store === undefined) {
+      store = makeStore()
+      stores.set(id, store)
+    }
+    return store
+  }
+  return {
+    calls,
+    set(id, block) {
+      calls.push({ id, block })
+      const store = storeFor(id)
+      if (store.getSnapshot()?.reason === block?.reason) return
+      store.set(block)
+    },
+    storeFor,
+    forget(id) {
+      calls.push({ id, forget: true })
+      stores.delete(id)
+    },
+    getSnapshot: id => stores.get(id)?.getSnapshot(),
+    subscriberCount: id => stores.get(id)?.listenerCount() ?? 0,
+  }
+}
+
+/**
  * Fake Host context for the Host half's guarded settings policy.
  * @param {{ failConfigure?: boolean }} [options] - make `settings.configure` throw.
  * @returns {object} the context plus its recording state.
@@ -425,10 +500,13 @@ function fakeHostContext(options = {}) {
  * Fake client root context with the seams the client half declares. Every
  * registration and disposal is recorded; `claim` behaves like the shipped
  * registry (throws for a missing kind or a refused address).
- * @param {{ language?: string, hasSubagentChat?: boolean }} [options] - language and chat-type availability.
+ * @param {{ language?: string, hasSubagentChat?: boolean, sessions?: object }} [options] - language, chat-type availability, and Session fixtures.
  * @returns {object} the context double plus its recording state.
  */
 function fakeClientContext(options = {}) {
+  const sessionList = fakeSessionList(options.sessions ?? sessionsSnapshot(baseCatalogs(), baseSummaries()))
+  const blocks = fakeComposerBlocks()
+  const localeListeners = new Set()
   const state = {
     language: options.language ?? 'en',
     hasSubagentChat: options.hasSubagentChat !== false,
@@ -443,9 +521,18 @@ function fakeClientContext(options = {}) {
     formNamespaces: [],
     form: fakeConfigForm(),
     injectionEntries: [],
+    sessionList,
+    blocks,
   }
   const ctx = {
     state,
+    setLanguage(language) {
+      state.language = language
+      for (const listener of [...localeListeners]) listener()
+    },
+    setSessions(sessions) {
+      sessionList.set(sessions)
+    },
     effect(callback, label) {
       state.effects.push(label)
       const disposer = callback()
@@ -469,7 +556,13 @@ function fakeClientContext(options = {}) {
           return text
         }
       },
+      subscribe(listener) {
+        localeListeners.add(listener)
+        return () => { localeListeners.delete(listener) }
+      },
     },
+    conversation: { blocks },
+    sessions: { list: sessionList },
     slots: {
       inject(slot, callback) {
         state.injections.push(slot)
@@ -524,6 +617,8 @@ function fakeClientContext(options = {}) {
 const NOW = clock.now
 const ROOT = 's-root'
 const T_START = NOW - 5 * 60 * 1000
+const BLOCK_REASON_EN = 'Sub-agent chat is off in this Web UI.'
+const BLOCK_REASON_ZH = '本 Web 界面已关闭子代理聊天。'
 
 /** One `SubagentCatalogEntry`-shaped row. */
 function entry(id, fields = {}) {
@@ -552,6 +647,18 @@ function sessionsSnapshot(catalogs = {}, summaries = {}, phase = 'ready') {
       : value
   }
   return { ids: Object.keys(summaries), byId: summaries, phase, projectionsBySession }
+}
+
+/**
+ * One Session list containing only the named summaries, for block-controller
+ * fixtures that do not mount the panel.
+ * @param {object} entries - id -> summary fields.
+ * @returns {object} the list snapshot.
+ */
+function blockList(entries) {
+  const byId = {}
+  for (const [id, fields] of Object.entries(entries)) byId[id] = summary(id, fields)
+  return sessionsSnapshot({}, byId)
 }
 
 /**
@@ -586,7 +693,10 @@ function baseSummaries() {
     's-a': summary('s-a', {
       title: 'Build the widget',
       running: false,
+      parentId: ROOT,
+      origin: 'subagent',
       projectionValues: {
+        subagent: { mode: 'continuable', label: 'Build the widget', seq: 1 },
         subagentTiming: { settledMs: 3000, active: { since: NOW - 62000, through: NOW - 1000 } },
         tokenUsage: { uncachedInputTokens: 100, outputTokens: 50, cacheReadTokens: 25, cacheWriteTokens: 0 },
       },
@@ -594,7 +704,10 @@ function baseSummaries() {
     's-b': summary('s-b', {
       title: 'Nested follow-up',
       running: true,
+      parentId: 's-a',
+      origin: 'subagent',
       projectionValues: {
+        subagent: { mode: 'continuable', label: 'Nested follow-up', seq: 2 },
         subagentTiming: { settledMs: 42000, lastTurnCompleted: true },
         tokenUsage: { uncachedInputTokens: 10, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
       },
@@ -602,14 +715,20 @@ function baseSummaries() {
     's-c': summary('s-c', {
       title: 'Fallback runner',
       running: true,
+      parentId: ROOT,
+      origin: 'subagent',
       projectionValues: {
+        subagent: { mode: 'continuable', label: 'Fallback runner', seq: 3 },
         subagentTiming: { settledMs: 0, active: { since: NOW - 10000, through: NOW - 4000 } },
       },
     }),
     's-d': summary('s-d', {
       title: 'Quiet child',
       running: false,
+      parentId: ROOT,
+      origin: 'subagent',
       projectionValues: {
+        subagent: { mode: 'one-shot', label: 'Quiet child', seq: 4 },
         subagentTiming: { settledMs: 5000, active: { since: NOW - 8000, through: NOW - 3000 } },
       },
     }),
@@ -655,6 +774,7 @@ function mount(options = {}) {
   const ctx = fakeClientContext({
     language: options.language ?? 'en',
     hasSubagentChat: options.hasSubagentChat ?? true,
+    sessions: options.sessions,
   })
   const config = fakeConfigObject(options)
   ctx.state.config = config
@@ -663,7 +783,7 @@ function mount(options = {}) {
   const body = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
   const face = body.options.inject()
   const t = ctx.locale.bind(body.options.locale)
-  const sessions = options.sessions ?? sessionsSnapshot(baseCatalogs(), baseSummaries())
+  const sessions = ctx.state.sessionList.getSnapshot()
   const statuses = options.statuses ?? baseStatuses()
   const instance = react.mount(body.component, {
     ...face,
@@ -986,6 +1106,7 @@ await check('the client artifact requests only react and imports no Harness pack
 await check('the client plugin declares its runtime services and the custom settings cell', () => {
   assert.equal(clientPlugin.name, manifest.name)
   assert.deepEqual([...clientPlugin.inject].sort(), [
+    'conversation',
     'configForms',
     'locale',
     'sessions',
@@ -1039,19 +1160,17 @@ await check('apply registers one unique tab type with its guide entry and never 
   assert.equal((clientSource.match(/sidebarRightTabs\.register/g) ?? []).length, 1, 'exactly one tab type is registered')
 })
 
-await check('apply registers the keyed body, title, and settings slots plus the composer lock while chat is off', () => {
+await check('apply registers the keyed body, title, and settings slots and blocks the native composer while chat is off', () => {
   const ctx = freshClientContext()
   assert.deepEqual(ctx.state.injections, [
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',
     'plugins.bundle.config',
-    'conversation.composer',
   ])
-  assert.equal(ctx.state.registered.length, 4)
+  assert.equal(ctx.state.registered.length, 3)
   const body = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
   const title = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab.title')
   const settings = ctx.state.registered.find(item => item.options.name === 'plugins.bundle.config')
-  const composer = activeRegistrations(ctx, 'conversation.composer')[0]
   assert.equal(body.options.key, manifest.name)
   assert.equal(title.options.key, manifest.name)
   assert.equal(settings.options.key, manifest.name, 'the settings cell is keyed by the package name')
@@ -1076,15 +1195,12 @@ await check('apply registers the keyed body, title, and settings slots plus the 
   const settingsFace = settings.options.inject()
   assert.equal(settingsFace.form, ctx.state.form)
   assert.equal(title.options.inject, undefined)
-  assert.equal(composer.options.name, 'conversation.composer')
-  assert.equal(composer.options.priority, 10)
-  assert.equal(composer.options.locale, 'subagent-on-right-sidebar')
-  assert.equal(typeof composer.options.select, 'function')
-  assert.equal(typeof composer.component, 'function')
-  assert.equal(composer.options.inject, undefined)
+  assert.equal(activeInjection(ctx, 'conversation.composer'), undefined)
+  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 0)
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN })
 })
 
-await check('the plugin touches only conversation.composer, never history, content, or message slots', () => {
+await check('the plugin uses the native composer block registry and registers no conversation or footer slot', () => {
   for (const options of [{}, { chatValue: true }]) {
     const ctx = freshClientContext(options)
     const names = new Set([
@@ -1092,20 +1208,20 @@ await check('the plugin touches only conversation.composer, never history, conte
       ...ctx.state.registered.map(entry => entry.options.name),
     ])
     const conversationSlots = [...names].filter(name => name.startsWith('conversation.'))
-    if (options.chatValue === true) {
-      assert.deepEqual(conversationSlots, [], 'enabled chat must register no conversation slot')
-    } else {
-      assert.deepEqual(conversationSlots, ['conversation.composer'],
-        'the composer must be the only conversation slot touched')
-    }
+    assert.deepEqual(conversationSlots, [], 'no conversation visual or footer slot may be registered')
   }
   for (const forbidden of [
+    "'conversation.composer'", "'conversation.composer.bar'", "'conversation.composer.dock'",
     "'conversation.history'", "'conversation.content'", "'conversation.message'",
-    "'conversation.messages'", "'conversation.transcript'", "'conversation.composer.bar'",
+    "'conversation.messages'", "'conversation.transcript'", "'conversation.input.dock'",
+    "'conversation.chat", "'conversation.user", 'dsors-composer-lock', 'ChatLockedComposer',
+    'selectLockedSubagentComposer', 'pendingInteraction',
   ]) {
     assert.equal(clientSource.includes(forbidden), false, `client.js must not reference ${forbidden}`)
   }
-  assert.match(clientSource, /ctx\.slots\.inject\('conversation\.composer'/)
+  assert.match(clientSource, /ctx\.conversation\.blocks/)
+  assert.match(clientSource, /blocks\.set\(/)
+  assert.match(clientSource, /blocks\.storeFor\(/)
 })
 
 await check('row opening works while the config is absent or its value is undefined', () => {
@@ -1120,9 +1236,35 @@ await check('row opening works while the config is absent or its value is undefi
     assert.deepEqual(plain(ctx.state.openResources), [
       { address, options: { kind: 'subagentchat', preferNewPane: false } },
     ], 'chat-off opening must use the existing-pane tab option')
-    assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 1,
-      'the composer lock must be installed by default')
+    assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN },
+      'the native composer block must be installed by default')
+    assert.deepEqual(plain(ctx.state.blocks.getSnapshot('child')), { reason: BLOCK_REASON_EN },
+      'opening a child must pre-block its native composer before the sidebar tab mounts')
   }
+  const onCtx = freshClientContext({ chatValue: true })
+  const onBody = onCtx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
+  assert.equal(onBody.options.inject().chatPolicy.open(address), true)
+  assert.equal(onCtx.state.blocks.getSnapshot('child'), undefined,
+    'chat on must not pre-block a child composer')
+  const foreignCtx = freshClientContext({ chatValue: false })
+  foreignCtx.state.blocks.set('child', { reason: 'Foreign reason' })
+  const foreignBody = foreignCtx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
+  assert.equal(foreignBody.options.inject().chatPolicy.open(address), true)
+  assert.equal(foreignCtx.state.blocks.getSnapshot('child').reason, 'Foreign reason',
+    'the pre-open hook must not replace a foreign block')
+  const bridged = freshClientContext({ chatValue: false })
+  const bridgedBody = bridged.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
+  assert.equal(bridgedBody.options.inject().chatPolicy.open(address), true)
+  bridged.setSessions(blockList({
+    [ROOT]: { title: 'Root' },
+    child: { title: 'Child', origin: 'subagent' },
+  }))
+  assert.deepEqual(plain(bridged.state.blocks.getSnapshot('child')), { reason: BLOCK_REASON_EN })
+  assert.equal(bridged.state.blocks.subscriberCount('child'), 1,
+    'a preblocked child that enters the list must become a followed target')
+  bridged.state.chatRef.set(true)
+  assert.equal(bridged.state.blocks.getSnapshot('child'), undefined,
+    'chat on must clear a block installed by the pre-open bridge')
 })
 
 await check('the row-open policy checks the shipped subagentchat type independently of chat state', () => {
@@ -1149,10 +1291,11 @@ await check('the row-open policy checks the shipped subagentchat type independen
   assert.equal(unavailable.state.openResources.length, 0, 'an unavailable kind must not reach openResource')
 })
 
-await check('apply disposal removes the tab type, slots, composer lock, and config subscription', () => {
+await check('apply disposal removes the tab type, slots, composer blocks, and config subscription', () => {
   const ctx = freshClientContext({ chatValue: false })
   assert.equal(ctx.state.tabTypes[0].disposed, false)
   for (const entryItem of ctx.state.registered) assert.equal(entryItem.disposed, false)
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN })
   for (const dispose of ctx.state.disposers) dispose()
   assert.equal(ctx.state.tabTypes[0].disposed, true, 'the tab type survived teardown')
   for (const entryItem of ctx.state.registered) {
@@ -1160,6 +1303,11 @@ await check('apply disposal removes the tab type, slots, composer lock, and conf
   }
   assert.equal(ctx.state.injectionEntries.every(entry => entry.disposed), true, 'a slot injection survived teardown')
   assert.equal(ctx.state.chatRef.listenerCount(), 0, 'the config subscription survived teardown')
+  assert.equal(ctx.state.sessionList.listenerCount(), 0, 'the Session-list subscription survived teardown')
+  for (const id of ['s-a', 's-b', 's-c', 's-d']) {
+    assert.equal(ctx.state.blocks.getSnapshot(id), undefined, `owned block ${id} survived teardown`)
+    assert.equal(ctx.state.blocks.subscriberCount(id), 0, `block-store subscription ${id} survived teardown`)
+  }
 })
 
 /* ══ 6. rendered data ═════════════════════════════════════════════════════ */
@@ -1573,136 +1721,166 @@ await check('the settings cell hides the switch when loading or unavailable and 
   assert.equal(readOnly.form.state.calls.length, 0, 'a read-only switch must not write')
 })
 
-await check('the settings cell and composer lock localize in Chinese', () => {
+await check('the settings cell and native composer block reason localize in Chinese', () => {
   const settings = mountSettings({ language: 'zh' })
   assert.ok(settings.text().includes('子代理聊天'))
   assert.ok(settings.text().includes('允许子代理聊天'))
   assert.ok(settings.text().includes('默认：关闭'))
   const ctx = freshClientContext({ language: 'zh' })
-  const entry = activeRegistrations(ctx, 'conversation.composer')[0]
-  const t = ctx.locale.bind(entry.options.locale)
-  const instance = react.mount(entry.component, { t, matched: { locked: true } })
-  const text = renderedText(instance.tree)
-  assert.ok(text.includes('子代理聊天已关闭'))
-  assert.ok(text.includes('会话历史仍可阅读'))
-  assert.ok(text.includes('按两次 Esc'))
-  instance.unmount()
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_ZH })
+  const live = freshClientContext()
+  assert.deepEqual(plain(live.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN })
+  live.setLanguage('zh')
+  assert.deepEqual(plain(live.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_ZH })
+  live.setLanguage('en')
+  assert.deepEqual(plain(live.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN })
 })
 
-/* ══ 6c. composer lock ════════════════════════════════════════════════════ */
+/* ══ 6c. native composer blocks ═══════════════════════════════════════════ */
 
-await check('the composer lock chain entry exists only while chat is off', () => {
-  const off = freshClientContext()
-  assert.ok(activeInjection(off, 'conversation.composer') !== undefined)
-  assert.equal(activeRegistrations(off, 'conversation.composer').length, 1)
-  const entry = activeRegistrations(off, 'conversation.composer')[0]
-  assert.equal(entry.options.priority, 10)
-  assert.equal(entry.options.locale, 'subagent-on-right-sidebar')
-  const on = freshClientContext({ chatValue: true })
-  assert.equal(activeInjection(on, 'conversation.composer'), undefined)
-  assert.equal(activeRegistrations(on, 'conversation.composer').length, 0)
-  assert.equal(on.state.injections.includes('conversation.composer'), false)
-})
-
-await check('the composer selector covers all sub-agent Session surfaces and declines approvals/questions', () => {
-  const ctx = freshClientContext()
-  const select = activeRegistrations(ctx, 'conversation.composer')[0].options.select
-  const child = {
-    sessionId: 'child',
-    subagent: { address: { parentSessionId: 'main', childSessionId: 'child', mode: 'continuable' } },
+await check('chat off blocks only sub-agent Sessions, including team members and descriptor identities', () => {
+  const sessions = blockList({
+    main: { title: 'Main' },
+    side: {
+      title: 'Side', parentId: 'main', origin: 'side',
+      projectionValues: { subagent: { mode: 'continuable', label: 'Side', seq: 9 } },
+    },
+    'team-member': {
+      title: 'Team member', parentId: 'main', origin: 'subagent',
+      projectionValues: { subagent: { mode: 'continuable', label: 'Team member', seq: 1 } },
+    },
+    'origin-only': { title: 'Origin only', parentId: 'main', origin: 'subagent' },
+    'projection-only': {
+      title: 'Projection only', parentId: 'main',
+      projectionValues: { subagent: { mode: 'continuable', label: 'Projection only', seq: 2 } },
+    },
+    'one-shot': {
+      title: 'One-shot', parentId: 'main', origin: 'subagent',
+      projectionValues: { subagent: { mode: 'one-shot', label: 'One-shot', seq: 3 } },
+    },
+    plain: { title: 'Plain', parentId: 'main' },
+    'null-identity': { title: 'Null identity', parentId: 'main', projectionValues: { subagent: null } },
+  })
+  // Catalog/retained sub-agent rows are in byId even when the Host list ids omit them.
+  sessions.ids = sessions.ids.filter(id => id !== 'projection-only')
+  const on = freshClientContext({ chatValue: true, sessions })
+  assert.equal(on.state.blocks.calls.length, 0, 'chat on must create no composer block')
+  for (const id of Object.keys(sessions.byId)) {
+    assert.equal(on.state.blocks.getSnapshot(id), undefined, `chat on must not block ${id}`)
   }
-  const owner = overrides => ({ sessionId: 'child', session: child, pendingInteraction: undefined, ...overrides })
-  assert.deepEqual(plain(select(owner({}))), { locked: true })
-  assert.deepEqual(plain(select(owner({
-    session: { ...child, subagent: { address: { ...child.subagent.address, mode: 'one-shot' } } },
-  }))), { locked: true }, 'a one-shot child still belongs to a sub-agent Session')
-  assert.deepEqual(plain(select({
-    sessionId: 'team-member',
-    session: {
-      sessionId: 'team-member',
-      subagent: { address: { parentSessionId: 'main', childSessionId: 'team-member', mode: 'continuable' } },
-    },
-    pendingInteraction: undefined,
-  })), { locked: true }, 'agent-team teammate Sessions are sub-agent Sessions')
-  assert.equal(select(owner({ session: { sessionId: 'main', subagent: null } })), null, 'main-agent Sessions must decline')
-  assert.equal(select(owner({ sessionId: 'side', session: { sessionId: 'side', subagent: null } })), null,
-    'side chats must decline')
-  assert.equal(select(owner({ pendingInteraction: { kind: 'approval' } })), null,
-    'approval entries must still win')
-  assert.equal(select(owner({ pendingInteraction: {} })), null, 'question entries must still win')
-  assert.equal(select(owner({ pendingInteraction: null })), null,
-    'any defined pendingInteraction must let the interaction composers win')
-  assert.equal(select(owner({ pendingInteraction: false })), null,
-    'the selector must decline on any value other than undefined')
-  assert.equal(select(owner({ sessionId: undefined })), null, 'an unaddressed Session must decline')
-  assert.equal(select(owner({ sessionId: '' })), null, 'an empty Session id must decline')
-  assert.equal(select(owner({ session: undefined })), null, 'a missing Session must decline')
-  assert.equal(select(owner({ sessionId: 'other' })), null, 'a mismatched Session identity must decline')
-  assert.equal(select(undefined), null)
-  const priority = activeRegistrations(ctx, 'conversation.composer')[0].options.priority
-  assert.equal(priority, 10,
-    'priority 10 must stay after the shipped read-only entry (-10) and approval/question entries (1/0)')
-  const chain = [
-    {
-      name: 'readonly',
-      priority: -10,
-      select: candidate => ['one-shot', 'unknown'].includes(candidate.session?.subagent?.address?.mode) ? { kind: 'readonly' } : null,
-    },
-    { name: 'question', priority: 0, select: candidate => candidate.pendingInteraction?.kind === 'question' ? candidate.pendingInteraction : null },
-    { name: 'approval', priority: 1, select: candidate => candidate.pendingInteraction?.kind === 'approval' ? candidate.pendingInteraction : null },
-    { name: 'lock', priority, select },
-  ].sort((left, right) => left.priority - right.priority)
-  const winner = candidate => chain.find(entry => entry.select(candidate) !== null)?.name
-  assert.equal(winner(owner({})), 'lock')
-  assert.equal(winner(owner({ pendingInteraction: { kind: 'approval' } })), 'approval',
-    'the approval composer must win before the lock entry')
-  assert.equal(winner(owner({ pendingInteraction: { kind: 'question' } })), 'question',
-    'the question composer must win before the lock entry')
-  assert.equal(winner(owner({
-    session: { ...child, subagent: { address: { ...child.subagent.address, mode: 'one-shot' } } },
-  })), 'readonly', 'the shipped one-shot composer must win before the lock entry')
+  const off = freshClientContext({ sessions })
+  for (const id of ['main', 'side', 'plain', 'null-identity']) {
+    assert.equal(off.state.blocks.getSnapshot(id), undefined, `${id} must remain unblocked`)
+  }
+  for (const id of ['team-member', 'origin-only', 'projection-only', 'one-shot']) {
+    assert.deepEqual(plain(off.state.blocks.getSnapshot(id)), { reason: BLOCK_REASON_EN }, `${id} must be blocked`)
+  }
+  assert.equal(off.state.blocks.calls.some(call => ['main', 'side', 'plain', 'null-identity'].includes(call.id)), false,
+    'unblocked Sessions must never receive a block call')
 })
 
-await check('the composer replacement is a localized read-only notice with no composer controls', () => {
+await check('live config toggles clear owned composer blocks and preserve foreign reasons', () => {
   const ctx = freshClientContext()
-  const entry = activeRegistrations(ctx, 'conversation.composer')[0]
-  const t = ctx.locale.bind(entry.options.locale)
-  const instance = react.mount(entry.component, { t, matched: { locked: true } })
-  const text = renderedText(instance.tree)
-  assert.ok(text.includes('Sub-agent chat is off'))
-  assert.ok(text.includes('conversation history stays readable'))
-  assert.ok(text.includes('Approvals and questions still work'))
-  assert.ok(text.includes('Press Esc twice'))
-  assert.equal(findAll(instance.tree, node => ['button', 'input', 'textarea', 'select', 'form'].includes(node.type)).length, 0,
-    'the replacement must not leave composer controls')
-  assert.equal(findAll(instance.tree, node => node.props?.['data-dsors-composer-lock'] !== undefined).length, 1)
-  instance.unmount()
+  for (const id of ['s-a', 's-b', 's-c', 's-d']) {
+    assert.deepEqual(plain(ctx.state.blocks.getSnapshot(id)), { reason: BLOCK_REASON_EN })
+  }
+  ctx.state.blocks.set('s-a', { reason: 'Foreign reason' })
+  assert.equal(ctx.state.blocks.getSnapshot('s-a').reason, 'Foreign reason')
+  ctx.state.chatRef.set(true)
+  for (const id of ['s-b', 's-c', 's-d']) {
+    assert.equal(ctx.state.blocks.getSnapshot(id), undefined, 'chat on must clear an owned block')
+  }
+  assert.equal(ctx.state.blocks.getSnapshot('s-a').reason, 'Foreign reason',
+    'chat on must not clear a foreign block')
+  assert.equal(ctx.state.blocks.getSnapshot(ROOT), undefined, 'main Sessions must stay unblocked')
+  ctx.state.chatRef.set(false)
+  for (const id of ['s-b', 's-c', 's-d']) {
+    assert.deepEqual(plain(ctx.state.blocks.getSnapshot(id)), { reason: BLOCK_REASON_EN })
+  }
+  assert.equal(ctx.state.blocks.getSnapshot('s-a').reason, 'Foreign reason',
+    'chat off must not overwrite a foreign block')
+  ctx.state.blocks.set('s-a', undefined)
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN },
+    'the owned block must return when the foreign block clears while chat is off')
 })
 
-await check('live config toggles dispose and re-register the composer lock and unload stops it', () => {
-  const ctx = freshClientContext({ chatValue: true })
-  const ref = ctx.state.chatRef
-  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 0)
-  ref.set(false)
-  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 1)
-  assert.ok(activeInjection(ctx, 'conversation.composer') !== undefined)
-  const first = activeRegistrations(ctx, 'conversation.composer')[0]
-  ref.set(true)
-  assert.equal(first.disposed, true, 'enabling chat must dispose the composer lock')
-  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 0)
-  assert.equal(activeInjection(ctx, 'conversation.composer'), undefined)
-  ref.set(false)
-  const second = activeRegistrations(ctx, 'conversation.composer')[0]
-  assert.ok(second !== undefined)
-  assert.notEqual(second, first)
-  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 1, 'at most one lock entry may exist')
-  assert.equal(ref.listenerCount(), 1, 'the lock effect holds one config subscription')
+await check('Session-list additions, removals, and identity changes follow the native composer blocks', () => {
+  const main = { title: 'Main' }
+  const a = { title: 'A', origin: 'subagent' }
+  const b = { title: 'B', origin: 'subagent' }
+  const c = { title: 'C', origin: 'subagent' }
+  const ctx = freshClientContext({ sessions: blockList({ main, a, b }) })
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('a')), { reason: BLOCK_REASON_EN })
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('b')), { reason: BLOCK_REASON_EN })
+  assert.equal(ctx.state.blocks.getSnapshot('main'), undefined)
+
+  ctx.setSessions(blockList({ main, a, b, c }))
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('c')), { reason: BLOCK_REASON_EN },
+    'a newly listed sub-agent Session must be blocked')
+
+  ctx.state.blocks.set('a', { reason: 'Foreign reason' })
+  ctx.setSessions(blockList({ main, c }))
+  assert.equal(ctx.state.blocks.getSnapshot('a').reason, 'Foreign reason',
+    'removing a Session must not clear a foreign block')
+  assert.equal(ctx.state.blocks.getSnapshot('b'), undefined, 'removing a Session must clear its owned block')
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('c')), { reason: BLOCK_REASON_EN })
+  assert.equal(ctx.state.blocks.subscriberCount('a'), 0, 'a removed Session must drop its block-store subscription')
+  assert.equal(ctx.state.blocks.subscriberCount('b'), 0, 'a removed owned Session must drop its block-store subscription')
+
+  ctx.setSessions(blockList({ main, c: { title: 'C' } }))
+  assert.equal(ctx.state.blocks.getSnapshot('c'), undefined,
+    'a row that is no longer a sub-agent must release its owned block')
+  assert.equal(ctx.state.blocks.subscriberCount('c'), 0)
+
+  ctx.setSessions(blockList({ main, b }))
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('b')), { reason: BLOCK_REASON_EN },
+    'a sub-agent Session that returns to the list must be blocked again')
+})
+
+await check('a pre-existing foreign block is preserved and unload clears only owned composer blocks', () => {
+  const sessions = blockList({
+    main: { title: 'Main' },
+    foreign: { title: 'Foreign', origin: 'subagent' },
+    owned: { title: 'Owned', origin: 'subagent' },
+  })
+  const ctx = fakeClientContext({ sessions })
+  const config = fakeConfigObject()
+  ctx.state.config = config
+  ctx.state.chatRef = config.allowSubagentChat
+  ctx.state.blocks.set('foreign', { reason: 'Foreign reason' })
+  clientPlugin.apply(ctx, config)
+  assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason',
+    'apply must not overwrite a pre-existing foreign block')
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('owned')), { reason: BLOCK_REASON_EN })
+  ctx.state.chatRef.set(true)
+  assert.equal(ctx.state.blocks.getSnapshot('owned'), undefined)
+  assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason')
+  ctx.state.chatRef.set(false)
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('owned')), { reason: BLOCK_REASON_EN })
+  assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason')
+
   for (const dispose of ctx.state.disposers) dispose()
-  assert.equal(second.disposed, true, 'unload must dispose the composer lock')
-  assert.equal(ref.listenerCount(), 0, 'unload must drop the config subscription')
-  ref.set(true)
-  ref.set(false)
-  assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 0, 'a disposed plugin must not re-register')
+  assert.equal(ctx.state.blocks.getSnapshot('owned'), undefined, 'unload must clear an owned block')
+  assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason',
+    'unload must not clear a foreign block')
+  assert.equal(ctx.state.chatRef.listenerCount(), 0, 'unload must drop the config subscription')
+  assert.equal(ctx.state.sessionList.listenerCount(), 0, 'unload must drop the Session-list subscription')
+  assert.equal(ctx.state.blocks.subscriberCount('owned'), 0, 'unload must drop owned block-store subscriptions')
+  assert.equal(ctx.state.blocks.subscriberCount('foreign'), 0, 'unload must drop foreign block-store subscriptions')
+  assert.equal(ctx.state.blocks.calls.some(call => call.forget === true), false,
+    'the plugin must never forget another owner\'s block store')
+
+  ctx.state.chatRef.set(true)
+  ctx.state.chatRef.set(false)
+  ctx.setSessions(blockList({
+    main: { title: 'Main' },
+    foreign: { title: 'Foreign', origin: 'subagent' },
+    owned: { title: 'Owned', origin: 'subagent' },
+    added: { title: 'Added', origin: 'subagent' },
+  }))
+  assert.equal(ctx.state.blocks.getSnapshot('owned'), undefined, 'a disposed plugin must not re-block')
+  assert.equal(ctx.state.blocks.getSnapshot('added'), undefined, 'a disposed plugin must not block new Sessions')
+  assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason')
 })
 
 /* ══ 7. source hygiene and documentation ══════════════════════════════════ */
@@ -1720,18 +1898,24 @@ await check('the client bundle has no DOM hacks, polling, or click interception'
   assert.match(clientSource, /clearInterval\(timer\)/)
 })
 
-await check('README files and metadata describe the progress tab, readable history, and Web-UI-wide composer lock', () => {
+await check('README files and metadata describe the progress tab, native composer blocks, retained footer, and readable history', () => {
   const readme = read('README.md')
   const readmeZh = read('README.zh.md')
   for (const needle of [
     'Sub-agent progress', 'subagentCatalog', 'subagentTiming', 'useSessionStatus', 'createChatPolicy',
     'read-only', 'default-off', 'Allow sub-agent chat', 'UI-level lock only', 'Esc-Esc',
-    'conversation.composer', 'plugins.bundle.config', 'Approvals', 'side chats',
+    'plugins.bundle.config', 'Approvals', 'side chats',
     'formatStatus', 'aria-label',
     'every sub-agent chat window', 'message history', 'read history', 'agent-team Sessions',
     'preferNewPane: false', 'no new pane', 'active docked right-Sidebar pane',
-    'replaceTab', 'revealIfOpened: false', 'conversation.*', 'no history',
-    'not Host/API enforcement', 'when the sub-agent chat view is available',
+    'replaceTab', 'revealIfOpened: false', 'not Host/API enforcement',
+    'when the shipped sub-agent chat view is available',
+    'conversation.composer', 'ctx.conversation.blocks', 'native composer-block registry',
+    'InputBar', 'native footer the main agent gets', 'ContextMeter', 'dsh-cost-meter',
+    'model picker', 'queue/steer', 'one-shot/unknown', 'projectionValues.subagent', 'byId',
+    'foreign block', 'forget', 'placeholder', 'no replacement composer',
+    'localized block reason', 'never hidden or rewritten', 'Opening from this panel',
+    'pre-blocks the decoded child Session', 'best-effort bridge',
   ]) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
@@ -1740,42 +1924,60 @@ await check('README files and metadata describe the progress tab, readable histo
     '只读', '默认关闭', '允许子代理聊天', '界面层级的锁定', 'Esc-Esc',
     'conversation.composer', 'plugins.bundle.config', '审批', '旁聊天', 'formatStatus', 'aria-label',
     '每个子代理聊天窗口', '消息历史', 'preferNewPane: false', '不会新建窗格', '活动停靠窗格',
-    'replaceTab', 'revealIfOpened: false', 'conversation.*', 'agent-team 会话',
+    'replaceTab', 'revealIfOpened: false', 'agent-team 会话',
     '并非宿主或 API 的强制执行', '子代理聊天视图可用时',
+    'ctx.conversation.blocks', '原生输入框屏蔽', 'InputBar', '同一套原生页脚',
+    'ContextMeter', 'dsh-cost-meter', '模型选择器', '排队/引导', 'one-shot/unknown',
+    'projectionValues.subagent', 'byId', '外部屏蔽', '插件从不调用', '占位',
+    '替代输入框', '本地化屏蔽原因', '不会被隐藏或改写', '从本面板打开子会话',
+    '预屏蔽原生输入框', '尽力桥接',
   ]) {
     assert.ok(readmeZh.includes(needle), `README.zh.md is missing "${needle}"`)
   }
   for (const needle of [
     'Sub-agent progress', 'right Sidebar', 'sub-agent chat', 'plugin detail page',
     'Allow sub-agent chat', 'defaults off', 'UI-level lock only', 'Esc-Esc',
-    'approvals and questions', 'does not block the Host',
-    'every sub-agent chat window', 'existing right-sidebar pane', 'no new pane',
-    'message history is not hidden', 'Only the composer is locked',
-    'agent-team Sessions', 'not Host/API enforcement', 'progress rows stay openable',
+    'Approvals and questions', 'does not block the Host',
+    'every sub-agent Session', 'existing right-sidebar pane', 'no new pane',
+    'message history is not hidden', 'Only the chatbox is blocked',
+    'agent-team Sessions', 'not Host/API enforcement',
+    'Every local row can open its child conversation to read history',
     'when the sub-agent chat view is available',
+    'native composer-block registry', 'InputBar', 'its dock, and its footer stay mounted',
+    'footer activity/usage, ContextMeter, and an installed dsh-cost-meter',
+    'model picker', 'Stop remains usable while running',
+    'queue/steer controls above the card may remain',
+    'One-shot/unknown child chats still use DSH',
+    'Turning the switch on clears the blocks live',
+    'Turning the bundle off removes the tab type, its composer blocks',
   ]) {
     assert.ok(localeEn.meta.description.includes(needle), `en meta.description is missing "${needle}"`)
   }
   for (const needle of [
     '子代理进度', '右侧栏', '插件详情页', '允许子代理聊天', '默认关闭',
     '界面层级的锁定', 'Esc-Esc', '审批与提问', '不会阻止宿主',
-    '每个子代理聊天窗口', '右侧栏现有窗格', '不会新建窗格',
-    '不会隐藏消息历史', '只有输入框被锁定', 'agent-team 会话',
-    '并非宿主或 API 的强制执行', '进度行仍可打开', '子代理聊天视图可用时',
+    '每个子代理会话', '右侧栏现有窗格', '不会新建窗格',
+    '不会隐藏消息历史', '仅在显示原生输入框的窗口中禁用聊天框', 'agent-team 会话',
+    '并非宿主或 API 的强制执行', '每个本地行都可以打开其子会话以阅读历史',
+    '子代理聊天视图可用时', '原生输入框屏蔽机制', 'InputBar',
+    '页脚中的活动/用量、ContextMeter 以及已安装的 dsh-cost-meter 费用',
+    '模型选择器仍可交互', '运行中 Stop 仍可用', '排队/引导控件',
+    'one-shot/unknown 子会话仍使用 DSH', '开启该开关会即时清除屏蔽',
+    '停用插件包会移除该标签类型、其输入框屏蔽与设置单元格',
   ]) {
     assert.ok(localeZh.meta.description.includes(needle), `zh meta.description is missing "${needle}"`)
   }
 })
 
-await check('CONTRACT.md freezes the identities, config, settings cell, and composer lock', () => {
+await check('CONTRACT.md freezes the identities, config, settings cell, and native composer block', () => {
   const contract = read('CONTRACT.md')
   for (const needle of [
     'dsh-subagent-on-right-sidebar', 'subagent-on-right-sidebar',
     'sidebar.right.pane.tab', 'sidebar.right.pane.tab.title',
     'plugins.bundle.config', 'allowSubagentChat', 'configForms',
     'settings.configure({ auto: false }, ctx.fiber)',
-    'conversation.composer', 'priority: 10', 'pendingInteraction',
-    'owner.session', 'Esc-Esc', 'UI-level lock only', 'form.set',
+    'conversation.composer', 'ctx.conversation.blocks', 'ComposerBlock', 'storeFor', 'forget',
+    'pendingInteraction', 'Esc-Esc', 'UI-level lock only', 'form.set',
     'formatStatus', 'aria-label', 'padding-left',
     'subagentCatalog', 'subagentTiming', 'tokenUsage',
     'useSessions', 'useSessionStatus',
@@ -1783,8 +1985,13 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and comp
     'createChatPolicy', 'enabled', 'migration-required', 'external',
     'dsh-resource://subagentchat/session/',
     'preferNewPane: false', 'no new pane', 'every sub-agent chat window',
-    'only conversation slot', 'no history, content, or message slot', 'panel-only',
-    'Host/API', 'when the shipped sub-agent chat view is available',
+    'main-view child Session', 'agent-team',
+    'no conversation, visual, input-dock, or', 'footer slot',
+    'no extra history/content/message behavior', 'panel-only',
+    'Host/API', 'native footer', 'ContextMeter', 'dsh-cost-meter',
+    'priority `1`', 'priority `-10`', 'foreign block', 'placeholder',
+    'byId', "origin === 'subagent'", "origin === 'side'", 'projectionValues.subagent',
+    'beforeOpen', 'pre-open hook', 'best-effort',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }
