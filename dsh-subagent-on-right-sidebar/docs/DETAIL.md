@@ -1,0 +1,1 @@
+![The right Sidebar showing the Sub-agent progress tab with one running, one completed, and one inactive sub-agent row whose rows can open child conversations when the sub-agent chat view is available, while the main composer area shows the locked sub-agent chat notice](preview.svg)

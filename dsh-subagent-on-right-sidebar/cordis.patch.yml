@@ -1,0 +1,12 @@
+# Bundle patch for dsh-subagent-on-right-sidebar: one top-level insert.
+#
+# The row is deliberately unscoped: its Client half registers one session-scoped
+# right-Sidebar tab type and its Host half declares the shared Config. The row
+# seeds no `config`: allowSubagentChat keeps its schema default false until the
+# user saves the plugin page's Sub-agent chat switch, and the settings service
+# then persists it into the active profile's cordis.patch.yml under this same
+# row. The Host also suppresses the generic settings form; the Client renders
+# the dedicated cell.
+- insert:
+    - id: subagent-on-right-sidebar
+      name: 'dsh-subagent-on-right-sidebar'
