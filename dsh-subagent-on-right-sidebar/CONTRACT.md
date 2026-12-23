@@ -8,8 +8,8 @@ from the real artifacts.
 The bundle owns no Session state, route, tool, command, or plugin-owned data
 file. Its Host half declares one shared Config and suppresses the generic
 auto-generated settings form; its Client half contributes the tab, the keyed
-settings cell, and the native composer blocks, and reads existing Session
-snapshots for every progress fact it shows.
+title cells and settings cell, and the native composer blocks, and reads
+existing Session snapshots for every progress fact it shows.
 
 ## 1. Identity and mount
 
@@ -33,7 +33,8 @@ snapshots for every progress fact it shows.
 | Tab type `kind` | `dsh-subagent-on-right-sidebar` — unique, package-prefixed |
 | Guide entry | `{ id: 'progress', order: 70, icon: own 16px glyph }` |
 | Tab body slot | `sidebar.right.pane.tab`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ chatPolicy, chatSource, chatAvailability })` |
-| Tab title slot | `sidebar.right.pane.tab.title`, same `key` and `locale` |
+| Tab title slot | `sidebar.right.pane.tab.title`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'` |
+| Shipped chat tab title slot | `sidebar.right.pane.tab.title`, `key: '@deepseek-ai/dsh-client-ui-subagent'` (the shipped ui-subagent definition id, not its `subagentchat` kind and not this package id), no `locale`; names every tab of that shipped chat definition |
 | Settings cell | `plugins.bundle.config`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ form })` |
 | Settings form namespace | `ctx.configForms.get('subagent-on-right-sidebar')` — the row id, **not** the package name |
 | Composer block API | `ctx.conversation.blocks.set(sessionId, { reason })` and `storeFor(sessionId)`; no conversation visual slot is registered |
@@ -44,9 +45,9 @@ snapshots for every progress fact it shows.
 | Icon | `icon.svg`, declared as top-level `"icon"` and `./icon` |
 
 `dsh.client.inject` is **ordering/prefetch metadata only** — it is not Cordis
-dependency injection and never sequences `apply()`. The tab type, body, title,
-and settings cell sit inside the plugin's own effects/slot injections, so each
-registration lives exactly as long as the plugin. The composer-block effect
+dependency injection and never sequences `apply()`. The tab type, body, both
+title cells, and settings cell sit inside the plugin's own effects/slot
+injections, so each registration lives exactly as long as the plugin. The composer-block effect
 also owns no slot: it follows the config, Session list, and locale
 subscriptions and is disposed with the plugin.
 
@@ -62,9 +63,9 @@ requests only `react` from the module table):
 
 | Prop | Type | Fields used |
 | --- | --- | --- |
-| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]` |
+| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]`; the shipped chat title cell also reads `byId[childId]?.parentId` as its no-query fallback and the parent's `subagentCatalog` entry `name` |
 | `useSessionStatus` | `SnapshotSelectorHook<SessionStatusSnapshot>` | `statuses.get(id)?.running` |
-| `useTabInfo` | standard slot hook | `tab.visible` — pauses the elapsed interval when the progress tab is hidden |
+| `useTabInfo` | standard slot hook | `tab.visible` — pauses the elapsed interval when the progress tab is hidden; the shipped chat title cell also reads `tab.title` (captured fallback) and `tab.contentId` |
 | `sessionId` | `SessionId` | the bound Session and walk root |
 | `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (33 keys, en/zh parity) |
 | injected `chatPolicy` | `createChatPolicy(...)` result | `canOpen(address)`, `open(address)` — independent of the chat setting |
@@ -106,7 +107,9 @@ Native facts the bundle relies on (verified in the DSH checkout):
   rule.
 - `packages/subagent/subagent/src/projection-types.ts` — `subagentCatalog`
   entries `{ id, createdAt, mode: 'one-shot' | 'continuable' | 'external' |
-  'unknown', label?, name? }`; `subagentTiming { settledMs, active?: { since,
+  'unknown', label?, name? }`; catalog payload v3 adds `name` only to
+  `continuable` and `external` entries (one-shot/unknown and historical entries
+  have no name); `subagentTiming { settledMs, active?: { since,
   through }, lastTurnCompleted?, lastTurnEndedAt? }`; and the nullable
   descriptor-backed `subagent` identity (`{ mode: 'one-shot' | 'continuable',
   label?, seq } | null`) used as the second sub-agent identity signal.
@@ -116,7 +119,10 @@ Native facts the bundle relies on (verified in the DSH checkout):
   walk in pre-order, stopping at external leaves, `error`/`migration-required`
   child projections, and summaries whose `formatStatus` is
   `migration-required` (the shipped walk checks both the summary format status
-  and the child catalog state).
+  and the child catalog state). `entryName` falls back to the entry id for
+  unnamed rows; `describeCatalogEntry` puts the description (label or Session
+  title) first with the name secondary. This bundle recognizes only a real
+  nonblank name and formats rows name-first (`name · description`, §3).
 - `packages/client/ui-session-status/src/client/status.ts` — `SessionStatusSnapshot`
   is `ReadonlyMap<SessionId, SessionStatus>` and `useSessionStatus` is a
   selector hook (`state => state` reads the map).
@@ -141,7 +147,15 @@ Native facts the bundle relies on (verified in the DSH checkout):
 - `packages/client/ui-subagent/src/client/sidebar-chat/index.tsx` — the shipped
   `subagentchat` kind owns `dsh-resource://subagentchat/session/` addresses,
   with `?parent=<parent>&mode=<mode>` and `mode` in `one-shot`, `continuable`,
-  `unknown`; external entries have no local child to open.
+  `unknown`; external entries have no local child to open. `SUBAGENT_CHAT_ID =
+  '@deepseek-ai/dsh-client-ui-subagent'` is the shipped tab definition id, and
+  the title captured at open time is `subagent.label ?? displayTitle ?? id`
+  and never reads `name`.
+- `packages/client/ui-sidebar-right/src/client/shell/SidebarRight.tsx` and
+  `src/client/contract/slots.ts` — both keyed seats dispatch by
+  `definition?.id ?? tab.kind`; the title seat falls back to `tab.title`, the
+  title captured at open time. A keyed title registration therefore affects
+  every tab of the matching definition without replacing its body.
 - `packages/client/modules/src/client/synced-config.ts` — `SyncedConfigRef`
   exposes `get()`, `getSnapshot()`, and `subscribe(listener)`; `undefined` means
   the Host supplied no value. A volatile field commits in place without
@@ -249,17 +263,24 @@ The panel reads the durable Session list through
 - Rows are displayed Active, then Finished, then Inactive (external rows are
   Inactive); order within a group is the pre-order walk. Merged rows and all
   three groups are built in one pass.
-- The displayed label prefers `label`, then `name`, then `title`, then
-  `displayTitle`, then the Session id; it is rendered as React text children,
-  never as HTML.
+- The single-line row label is `name · description` when a real agent name is
+  available: the name comes from `entry.name` only for continuable/external
+  entries with a nonblank value; the description is nonblank `entry.label`, else
+  nonblank `summary.title`, else nonblank `summary.displayTitle`. A missing part
+  is omitted; equal name/description is shown once; unnamed/historical rows use
+  the description, else the entry id. The row label is rendered as React text
+  children, never as HTML, and names are never localized. The open button's
+  `aria-label` includes the full combined label, state, elapsed time, and token
+  total.
 - Nested rows indent with `padding-left` (`8 + depth * 14`px) while retaining
   `width: 100%` with `box-sizing: border-box`, so the trailing meta and open
   glyph stay inside the panel. An openable row's `aria-label` includes the
   label, state, elapsed time, and token total.
 
 The durable selector caches one compact row per reachable id keyed by the
-entry reference, parent/depth, and summary `title`, `displayTitle`, `running`,
-`projectionValues`, and `formatStatus`; it returns the previous view object
+entry reference and its `label`, `name`, and `mode` leaves, parent/depth, and
+summary `title`, `displayTitle`, `running`, `projectionValues`, and
+`formatStatus`; it returns the previous view object
 when `phase`, `hasAddress`, and the selected row leaves are equal. Unrelated
 list emissions therefore do not reach the panel component. The status selector
 returns only running leaves for non-external rows in row order, so
@@ -275,6 +296,31 @@ chat view is available, a local row can open the child conversation to read
 history. Rows, grouping, elapsed time, and token data are unchanged; local rows
 are open buttons only when `canOpen` is true (the shipped view is available),
 otherwise they stay plain content.
+
+### Shipped chat tab title
+
+The extra `sidebar.right.pane.tab.title` cell is keyed by the shipped
+ui-subagent definition id `@deepseek-ai/dsh-client-ui-subagent` — the definition
+id, not the `subagentchat` kind and not this package id. This string-only
+cross-plugin key names every tab of that shipped chat definition while leaving
+the guide, plan, and this bundle's progress tab alone; the bundle imports no DSH
+package and replaces no body, tab type, or open call.
+
+It receives the standard `useTabInfo` and `useSessions` hooks. It parses
+`tab.contentId` (prefix `dsh-resource://subagentchat/session/`) into the decoded
+child id and the optional decoded `parent` query. Malformed addresses and
+parent values are guarded; with no usable parent query it falls back to
+`byId[childId]?.parentId`. It then reads the actual name from the direct
+parent's `projectionsBySession[parent].values.subagentCatalog` entry whose `id`
+is the child id (the child's own `subagent` projection has no name). A
+progress-panel name and title name use the same real-name rule
+(continuable/external, nonblank). It returns `name · tab.title` when both exist
+and differ, `name` when there is no captured title, and the captured
+`tab.title` otherwise (never null). Root/no-query tabs with no parent,
+malformed addresses, missing parents or entries, one-shot/unknown entries, and
+blank names all keep the captured title; a late-arriving name updates. Its
+selector returns only one name string with string equality, so unrelated
+Session updates do not rerender the title.
 
 ## 4. Chat action policy
 
@@ -446,7 +492,12 @@ so this is not panel-only gating.
   listener, clears cached answers, and makes later notifications inert.
 - Body and title: `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab' ...))`
   and `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title' ...))`,
-  keyed by the type id, like the shipped sidebar extensions.
+  keyed by this type's id, like the shipped sidebar extensions.
+- Shipped chat title: another
+  `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title' ...))`
+  registers the extra title cell under the shipped ui-subagent definition id
+  `@deepseek-ai/dsh-client-ui-subagent`. Disposal removes only that
+  contribution; the shipped tab type and body are never replaced.
 - Settings cell: `ctx.effect(() => ctx.slots.inject('plugins.bundle.config' ...))`
   with the form resolved once from the row namespace.
 - Composer blocks: one `ctx.effect` subscribes to `chatSource`,
@@ -498,7 +549,9 @@ a bound.
   leaves for non-external rows. Unrelated list/status emissions do not
   rerender the panel. Chat-tab availability is cached per address and
   invalidated by `ctx.sidebarRightTabs.subscribe`; `canOpen` does not re-claim
-  on each row render.
+  on each row render. The shipped chat title cell selects only the direct
+  parent catalog's agent-name string with string equality; unrelated Session
+  updates do not rerender that title, while a late-arriving name does.
 - The composer-block effect scans `byId` on each list emission (the target
   identity check), but per-target store lookup, subscription, and
   reconciliation run only when the ordered target set, off/on state,

@@ -15,7 +15,9 @@ footer remains unavailable. Local rows can open child conversations to read hist
 when the sub-agent chat view is available. The tab
 recursively lists the current Session's sub-agents from the snapshots DSH
 already holds and keeps running, finished, and inactive descendants visible after
-they stop. Each row shows its state, elapsed time, and token usage.
+they stop. Each row shows its state, elapsed time, token usage, and — when the
+catalog carries one — the agent name first, then the task description, joined
+by ` · `.
 
 The bundle owns no route, tool, command, polling loop, or plugin-owned Session
 store. Its Host half declares one shared volatile Config field
@@ -24,9 +26,12 @@ sync the user's choice, and suppresses the generic auto-generated settings form.
 Its Client half renders the keyed `plugins.bundle.config` settings cell, reads the Client's existing
 `sessions` snapshot (`projectionsBySession[parent].values.subagentCatalog` and
 `subagentTiming`, `byId[id].projectionValues.tokenUsage`) and the live Session
-status through `useSessionStatus`, and owns the native composer blocks for
-sub-agent Sessions. Uninstalling the bundle removes the tab type, the settings
-cell, and its composer blocks, and leaves every Session and sub-agent untouched.
+status through `useSessionStatus`; the extra chat tab title cell also reads
+`useTabInfo`'s `tab.contentId`/`tab.title` and the parent catalog's names
+through `useSessions`. It owns the native composer blocks for sub-agent
+Sessions. Uninstalling the bundle removes the tab type, both title cells, the
+settings cell, and its composer blocks, and leaves every Session and sub-agent
+untouched.
 The lock is a **UI-level lock only**, not a security boundary: see
 [Limitations](#limitations).
 
@@ -47,6 +52,11 @@ intercept its row clicks or register a Session-panel activity.
   native footer. The setting is row-scoped to `subagent-on-right-sidebar`, saved
   by the settings service through `form.set('allowSubagentChat', next)`, and
   applied live without a reload or a remount.
+- **Child-chat tab title:** right-Sidebar tabs of DSH's shipped sub-agent chat
+  type show the agent name first and the captured title second
+  (`name · captured title`), or keep the captured title when no name resolves.
+  The bundle contributes only this title cell; see
+  [Child-chat tab title](#child-chat-tab-title).
 
 ## What it shows
 
@@ -55,6 +65,15 @@ intercept its row clicks or register a Session-panel activity.
   stops at `external` leaves, at branches whose child projection state is
   `error` or `migration-required`, and at branches whose child summary carries
   `formatStatus === 'migration-required'`.
+- **Agent names and descriptions.** A real agent name comes only from a
+  continuable or external parent-catalog `entry.name`; one-shot/unknown and
+  historical entries have none. A named row uses the `name · description`
+  order: the name first, then the description (`entry.label`, else the Session
+  `title`, else `displayTitle`), joined by ` · ` (for example
+  `researcher · Build the widget`). Either part may be absent; when both
+  resolve to the same text it is shown once, and unnamed/historical rows fall
+  back to the description or the Session id. Names are rendered as raw text and
+  are never localized or interpreted as HTML.
 - **Running state.** A child is running when its live `useSessionStatus` entry
   says so, falling back to its Session-list row (`running`), matching the
   shipped sub-agent catalog. A finished child is one whose
@@ -78,9 +97,39 @@ intercept its row clicks or register a Session-panel activity.
 - **Empty and loading states.** With no reachable sub-agent the panel shows a
   localized empty message; while the Session list phase is not ready and no row
   exists yet it shows a localized loading message.
-- **Text safety.** Labels are model- or user-written strings rendered as React
-  text children, never as HTML. An openable row's `aria-label` includes the
-  label, state, elapsed time, and token total.
+- **Text safety.** Labels and agent names are model- or user-written strings
+  rendered as React text children, never as HTML. An openable row's
+  `aria-label` includes the combined name/description label, state, elapsed
+  time, and token total; the chat tab title is likewise text only.
+
+## Child-chat tab title
+
+Besides its own progress-tab title, the bundle contributes one extra keyed
+`sidebar.right.pane.tab.title` cell. Its key is the shipped sub-agent chat
+definition id `@deepseek-ai/dsh-client-ui-subagent` (not the `subagentchat`
+kind and not this package's id), so it names every right-Sidebar tab of that
+shipped chat type, including tabs opened outside this bundle, while leaving the
+guide, plan, and progress tabs alone. This is a deliberate string-only
+cross-plugin key; the bundle imports no DSH package and does not replace the
+chat body, tab type, or open behavior.
+
+The cell reads the tab's captured `title` and `contentId`. It parses the child
+id and optional `parent` query from the
+`dsh-resource://subagentchat/session/` address (URL-decoding and tolerating
+malformed input), falling back to the child summary's `parentId` when the
+query has no parent. It then reads the actual name from that parent's
+`subagentCatalog` entry for the child. The chip shows:
+
+- `name · captured title` when the name resolves and differs from the captured
+  title (name first, so the narrow DockKit chip's tail masking cannot hide it);
+- the name when there is no captured title;
+- the captured title when no real name resolves (root tabs, no-query tabs with
+  no parent, malformed addresses, missing parent/catalog entries,
+  one-shot/unknown entries, and blank names).
+
+The title selection is one string from the parent catalog, so unrelated
+Session-list updates do not rerender the chip; a late-arriving name updates it.
+Agent names are raw model/user text and are not localized.
 
 ## Performance
 
@@ -92,7 +141,9 @@ is event-driven:
   `.running` status leaves, reuses compact row objects when their inputs are
   unchanged, and ignores unrelated list/status emissions. Chat-tab availability
   is cached per address and invalidated by `ctx.sidebarRightTabs.subscribe`, so
-  row renders do not re-`claim` each address.
+  row renders do not re-`claim` each address. The shipped chat tab title cell
+  selects only the parent catalog's agent-name string, so unrelated Session
+  updates do not rerender the chip.
 - **Clock isolation and visibility.** The single one-second interval exists only
   while the progress tab is visible (`useTabInfo().tab.visible`), the browser
   document is not hidden, and a running row exists. It writes an isolated clock
@@ -278,7 +329,10 @@ with a fake `window.__ModuleLoader__`, a React stub, fake live Session-list and
 status stores, a fake native composer-block registry with per-Session stores and
 subscriptions, locale subscription, config reference,
 and a settings-form double. It drives the recursive active/finished/inactive
-data, elapsed computation, selector equality for unrelated list/status facts,
+data, name-first row text with description fallbacks and dedupe, the shipped
+chat-title cell (definition-id key, parent-query/summary fallback, malformed/
+root/no-query/missing handling, late name, unrelated-update isolation),
+elapsed computation, selector equality for unrelated list/status facts,
 the one-second timer, its tab/document visibility pause/resume and cleanup,
 clock-isolated ticks, cached availability invalidation, the exact
 child-chat address and tab-opening options (`preferNewPane: false`, no new
@@ -304,7 +358,7 @@ this file's.
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client`) and exports |
 | `cordis.patch.yml` | One inserted Host row named after the package; seeds no config |
 | `index.js` | Shared volatile Host `Config` (`allowSubagentChat`, default `false`) and guarded automatic settings-page suppression |
-| `client.js` | Tab type, guide entry, keyed body/title/settings slots, data derivation, row-open policy, native composer-block controller, styles |
+| `client.js` | Tab type, guide entry, keyed body/title/settings slots plus the shipped chat tab title cell, data derivation, row-open policy, native composer-block controller, styles |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager metadata and dictionary source of truth |
 | `docs/DETAIL.md`, `docs/DETAIL.zh.md`, `docs/preview.svg` | Single-image detail documents |
 | `icon.svg` | Plugin icon |
@@ -346,6 +400,14 @@ this file's.
   its children.
 - External sub-agents have no local Session: no elapsed time, tokens, or open
   action is shown for them.
+- **Sub-agent names come from the parent catalog.** Only continuable/external
+  `subagentCatalog` entries with a nonblank `name` contribute a name;
+  one-shot/unknown and historical entries keep the description and
+  captured-title fallbacks described above. Names are never localized.
+- **The chat tab title cell is keyed to a shipped definition id.** If DSH
+  renames `@deepseek-ai/dsh-client-ui-subagent`, this extra cell stops matching
+  and the chat tabs keep their captured titles. The guide, plan, and this
+  bundle's progress tab are unaffected.
 - The clock labels are language-neutral `m:ss` / `h:mm:ss`; elapsed precision is
   one second and only advances while a panel with a running row is mounted and
   both the progress tab and the page are visible.

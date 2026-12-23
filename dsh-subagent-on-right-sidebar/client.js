@@ -16,9 +16,19 @@
  * Every reachable local descendant of the current Session, recursively, plus
  * external sub-agents as read-only rows. Active rows come first, then finished
  * rows, then inactive/external rows; each row shows its state, elapsed time,
- * and token total. A completed sub-agent stays visible so the list remains
- * useful after it stops. Rows are derived from the snapshots without mutating
- * them.
+ * and token total, and — when the parent catalog carries one — the agent name
+ * first, then the creation description (`name · description`). A completed
+ * sub-agent stays visible so the list remains useful after it stops. Rows are
+ * derived from the snapshots without mutating them.
+ *
+ * CHAT TAB TITLE
+ * Besides the progress tab's own title, the bundle contributes one extra title
+ * cell keyed by the shipped ui-subagent tab definition id. This is a deliberate
+ * string-only coupling to that shipped definition, not an import or a tab-type
+ * takeover: all tabs of that shipped definition show the agent name first and
+ * the captured title second (because the chip masks its tail), falling back to
+ * the captured title whenever no name resolves. The shipped tab type, chat
+ * body, and open path remain DSH's.
  *
  * CHAT LOCK AND OPEN ACTION
  * `apply(ctx, config)` receives the row's shared volatile Config as
@@ -76,6 +86,11 @@ window.__ModuleLoader__.load({
     /** Shipped ui-subagent resource kind and address; this bundle opens it, never registers it. */
     const CHAT_KIND = 'subagentchat';
     const CHAT_ADDRESS_PREFIX = 'dsh-resource://subagentchat/session/';
+    /**
+     * Shipped ui-subagent tab definition id, used only as the key of our extra
+     * chat title cell. It is a string key, not an import or a replaced body.
+     */
+    const CHAT_TAB_ID = '@deepseek-ai/dsh-client-ui-subagent';
 
     /** Shared empty status selection so a rowless panel never allocates a new one. */
     const EMPTY_STATUS_VALUES = [];
@@ -86,6 +101,10 @@ window.__ModuleLoader__.load({
     };
     /** Fallback reader when a bare mount omits the slot framework's tab-info hook. */
     function readNoTabInfo() { return undefined; }
+    /** Empty Sessions snapshot for a bare title mount that omits the standard hook. */
+    const NO_SESSIONS_SNAPSHOT = { byId: {}, projectionsBySession: {} };
+    /** Fallback reader when a bare title mount omits the standard Sessions hook. */
+    function readNoSessions(selector) { return selector(NO_SESSIONS_SNAPSHOT); }
 
     /**
      * Browser visibility source. Headless/VM contexts have no document, so the
@@ -334,18 +353,47 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
-     * Choose a row label without interpreting its text. Labels are model- or
-     * user-written strings rendered as React text children, never as HTML.
+     * Keep a nonblank string as-is without trimming the stored value. Text is
+     * model- or user-written and is rendered as React text children, never HTML.
+     * @param {unknown} value - candidate text.
+     * @returns {string | undefined} the original text, or undefined when absent/blank.
+     */
+    function nonblankText(value) {
+      return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+    }
+
+    /**
+     * Resolve the real agent name without inventing one. Only continuable and
+     * external catalog entries carry names; one-shot/unknown and historical
+     * entries have none, and a blank name is treated as absent. This mirrors the
+     * shipped catalog's name availability, not its id fallback for unnamed rows.
+     * @param {object} entry - the catalog entry.
+     * @returns {string | undefined} the actual agent name, or undefined.
+     */
+    function agentNameOf(entry) {
+      if (entry.mode !== 'continuable' && entry.mode !== 'external') return undefined;
+      return nonblankText(entry.name);
+    }
+
+    /**
+     * Resolve the single-line row text and actual agent name. A real name leads,
+     * then the description (catalog label, then Session title, then
+     * displayTitle), joined by " · "; a missing part is omitted and equal parts
+     * are not repeated. Unnamed/historical rows fall back to their description,
+     * then the entry id. Text stays raw.
      * @param {object} entry - the catalog entry.
      * @param {object | undefined} summary - the child's Session summary.
-     * @returns {string} the display label.
+     * @returns {{ label: string, name: string | undefined }} row text.
      */
-    function labelOf(entry, summary) {
-      if (typeof entry.label === 'string' && entry.label.trim() !== '') return entry.label;
-      if (typeof entry.name === 'string' && entry.name.trim() !== '') return entry.name;
-      if (typeof summary?.title === 'string' && summary.title.trim() !== '') return summary.title;
-      if (typeof summary?.displayTitle === 'string' && summary.displayTitle.trim() !== '') return summary.displayTitle;
-      return entry.id;
+    function rowTextOf(entry, summary) {
+      const name = agentNameOf(entry);
+      const description = nonblankText(entry.label)
+        ?? nonblankText(summary?.title)
+        ?? nonblankText(summary?.displayTitle);
+      const label = name !== undefined
+        ? (description === undefined || description === name ? name : `${name} · ${description}`)
+        : (description ?? entry.id);
+      return { label, name };
     }
 
     /**
@@ -378,6 +426,92 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       } catch (_malformed) {
         return undefined;
       }
+    }
+
+    /**
+     * Extract the optional `parent` query parameter from a chat tab content id.
+     * URL-decodes keys/values; malformed encoding yields undefined so the title
+     * can fall back to the child summary's parentId. A missing, blank, or
+     * non-chat/root address without one also yields undefined.
+     * @param {string} query - raw query text without `?`.
+     * @returns {string | undefined} decoded parent Session id, or undefined.
+     */
+    function parentIdFromChatQuery(query) {
+      if (typeof query !== 'string' || query === '') return undefined;
+      for (const field of query.split('&')) {
+        if (field === '') continue;
+        const separator = field.indexOf('=');
+        const rawKey = separator === -1 ? field : field.slice(0, separator);
+        const rawValue = separator === -1 ? '' : field.slice(separator + 1);
+        let key;
+        try { key = decodeURIComponent(rawKey.replace(/\+/g, ' ')); } catch (_malformed) { continue; }
+        if (key !== 'parent') continue;
+        try {
+          return nonblankText(decodeURIComponent(rawValue.replace(/\+/g, ' ')));
+        } catch (_malformed) {
+          return undefined;
+        }
+      }
+      return undefined;
+    }
+
+    /**
+     * Parse the child id and optional parent query from a shipped chat tab
+     * content id. This small local parser imports no DSH package: it accepts
+     * only the shipped address prefix and guards malformed encoding, root
+     * addresses without a query, and malformed or blank parent values.
+     * @param {string} contentId - the tab's captured content id.
+     * @returns {{ childId: string, parentId?: string } | undefined} parsed target, or undefined.
+     */
+    function chatTabTargetOf(contentId) {
+      if (typeof contentId !== 'string' || !contentId.startsWith(CHAT_ADDRESS_PREFIX)) return undefined;
+      const queryIndex = contentId.indexOf('?', CHAT_ADDRESS_PREFIX.length);
+      const encoded = contentId.slice(CHAT_ADDRESS_PREFIX.length, queryIndex === -1 ? undefined : queryIndex);
+      if (encoded === '') return undefined;
+      let childId;
+      try {
+        childId = decodeURIComponent(encoded);
+      } catch (_malformed) {
+        return undefined;
+      }
+      if (childId === '') return undefined;
+      const parentId = queryIndex === -1
+        ? undefined
+        : parentIdFromChatQuery(contentId.slice(queryIndex + 1));
+      return { childId, parentId };
+    }
+
+    /**
+     * Select only the agent name for one shipped chat tab. A parent query wins;
+     * without one the child's Session summary supplies parentId. Only the direct
+     * parent's catalog entry with this child id can supply a real name, and the
+     * selector returns a string so unrelated Session-list updates keep the same
+     * selection and do not rerender the title.
+     * @param {{ childId: string, parentId?: string } | undefined} target - parsed tab content.
+     * @returns {(sessions: object) => string | undefined} selector.
+     */
+    function createChatTitleNameSelector(target) {
+      return function selector(sessions) {
+        if (target === undefined || target === null) return undefined;
+        const summaries = sessions?.byId ?? {};
+        const parentId = target.parentId ?? nonblankText(summaries[target.childId]?.parentId);
+        if (parentId === undefined) return undefined;
+        const catalog = sessions?.projectionsBySession?.[parentId]?.values?.subagentCatalog;
+        if (!Array.isArray(catalog)) return undefined;
+        for (const entry of catalog) {
+          if (entry !== undefined && entry !== null && entry.id === target.childId) return agentNameOf(entry);
+        }
+        return undefined;
+      };
+    }
+
+    /**
+     * @param {string | undefined} a - previous selected name.
+     * @param {string | undefined} b - next selected name.
+     * @returns {boolean} whether the selected title name is unchanged.
+     */
+    function sameTitleName(a, b) {
+      return a === b;
     }
 
     /**
@@ -598,11 +732,13 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       const hasTiming = timing !== undefined && timing !== null;
       const active = hasTiming ? timing.active : undefined;
       const hasActive = active !== undefined && active !== null;
+      const text = rowTextOf(entry, summary);
       return {
         id: entry.id,
         parentId,
         depth,
-        label: labelOf(entry, summary),
+        label: text.label,
+        name: text.name,
         mode: typeof entry.mode === 'string' ? entry.mode : 'unknown',
         external,
         done: hasTiming && timing.lastTurnCompleted === true,
@@ -631,6 +767,9 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     function staticRowInputsMatch(cached, entry, parentId, depth, summary) {
       return cached !== undefined
         && cached.entry === entry
+        && cached.entryLabel === entry.label
+        && cached.entryName === entry.name
+        && cached.entryMode === entry.mode
         && cached.parentId === parentId
         && cached.depth === depth
         && cached.title === summary?.title
@@ -653,6 +792,7 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         && a.parentId === b.parentId
         && a.depth === b.depth
         && a.label === b.label
+        && a.name === b.name
         && a.mode === b.mode
         && a.external === b.external
         && a.done === b.done
@@ -730,6 +870,9 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
               row = staticRowOf(entry, parentId, depth, summary);
               rowCache.set(entry.id, {
                 entry,
+                entryLabel: entry.label,
+                entryName: entry.name,
+                entryMode: entry.mode,
                 parentId,
                 depth,
                 title: summary?.title,
@@ -1092,6 +1235,37 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       return h('span', { className: 'dsors-title-chip' }, t('tab.title'));
     }
 
+    /**
+     * Live chip title for every tab of the shipped ui-subagent chat definition.
+     * The cell is keyed by that definition's id (not its kind, and not this
+     * package's id), so it names all tabs of the shipped chat type without
+     * replacing its body or open path. It shows the catalog name first and the
+     * captured title second because the DockKit chip masks the tail; it falls
+     * back to the captured title whenever the name does not resolve.
+     * @param {object} props - standard title-slot props.
+     * @param {Function} [props.useTabInfo] - tab-info hook.
+     * @param {Function} [props.useSessions] - Sessions selector hook.
+     * @returns {string} the chip text, never null.
+     */
+    function SubagentChatTitle({ useTabInfo, useSessions }) {
+      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : readNoTabInfo;
+      const tabInfo = readTabInfo();
+      const tab = tabInfo?.tab;
+      const target = chatTabTargetOf(tab?.contentId);
+      const nameSelector = useMemo(
+        () => createChatTitleNameSelector(target),
+        [target?.childId, target?.parentId],
+      );
+      const readSessions = typeof useSessions === 'function' ? useSessions : readNoSessions;
+      const name = readSessions(nameSelector, sameTitleName);
+      const captured = typeof tab?.title === 'string' ? tab.title : '';
+      if (name !== undefined) {
+        if (captured === '') return name;
+        if (name !== captured) return `${name} · ${captured}`;
+      }
+      return captured;
+    }
+
     /** The client plugin object the module loader mounts. */
     const plugin = {
       name: 'dsh-subagent-on-right-sidebar',
@@ -1104,9 +1278,10 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       inject: ['conversation', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
       /**
        * Register dictionaries, the unique tab type with its guide entry, the
-       * native-composer block effect, and the keyed body/title/settings slots.
-       * No auto-open, polling loop, or DOM input interception; the body adds
-       * one guarded visibilitychange listener solely to pause its elapsed clock.
+       * native-composer block effect, the keyed body/title/settings slots, and
+       * the extra title cell for the shipped chat definition. No auto-open,
+       * polling loop, or DOM input interception; the body adds one guarded
+       * visibilitychange listener solely to pause its elapsed clock.
        * @param {object} ctx - the client root context.
        * @param {object} [config] - the row's shared Config refs; `allowSubagentChat`
        *   is a live SyncedConfigRef<boolean | undefined>, absent/undefined meaning
@@ -1394,6 +1569,14 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
           key: MODULE_ID,
           locale: NS,
         }, SubagentTitle)), 'dsh-subagent-on-right-sidebar: title');
+
+        // Cross-plugin title cell for the shipped ui-subagent chat definition.
+        // Keyed by its definition id (not its kind), it affects every tab of
+        // that shipped type and nothing else; no import, body, or open change.
+        ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab.title',
+          key: CHAT_TAB_ID,
+        }, SubagentChatTitle)), 'dsh-subagent-on-right-sidebar: chat tab title');
 
         // The settings cell edits the `subagent-on-right-sidebar` row's
         // namespace, while the cell itself is keyed by the package name the

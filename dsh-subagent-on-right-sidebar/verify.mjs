@@ -400,6 +400,7 @@ function directText(node) {
 
 /** Every string rendered anywhere in a tree. */
 function renderedText(tree) {
+  if (typeof tree === 'string') return tree
   let text = ''
   walk(tree, node => { text += directText(node) })
   return text
@@ -816,6 +817,7 @@ function fakeClientContext(options = {}) {
 
 const NOW = clock.now
 const ROOT = 's-root'
+const CHAT_TAB_ID = '@deepseek-ai/dsh-client-ui-subagent'
 const T_START = NOW - 5 * 60 * 1000
 const BLOCK_REASON_EN = 'Sub-agent chat is off in this Web UI.'
 const BLOCK_REASON_ZH = '本 Web 界面已关闭子代理聊天。'
@@ -943,6 +945,82 @@ function baseStatuses() {
     ['s-a', { running: true }],
     ['s-b', { running: false }],
   ])
+}
+
+/**
+ * Sessions fixture for name-display checks: named continuable/external rows,
+ * deliberate name-ignoring one-shot/unknown rows, a dedupe case, a name-only
+ * row, a title-described row, and unnamed rows.
+ */
+function namedRowSessions() {
+  const catalogs = {
+    [ROOT]: [
+      entry('s-a', { label: 'Build the widget', name: 'researcher' }),
+      entry('s-d', { mode: 'one-shot', label: 'Quiet child', name: 'ignored-one-shot' }),
+      entry('s-ext', { mode: 'external', label: 'Remote agent', name: 'remote-worker' }),
+      entry('s-c', { mode: 'unknown', label: 'Fallback runner', name: 'ignored-unknown' }),
+      entry('s-eq', { label: 'reviewer', name: 'reviewer' }),
+      entry('s-nolabel', { label: '', name: 'solo-agent' }),
+      entry('s-title-name', { label: '', name: 'title-named' }),
+      entry('s-display', { label: '', name: 'display-agent' }),
+      entry('s-idonly', { label: '' }),
+      entry('s-noname', { label: 'No name here' }),
+    ],
+    's-a': [entry('s-b', { label: 'Nested follow-up' })],
+    's-b': [],
+    's-c': [],
+    's-d': [],
+    's-ext': [],
+    's-eq': [],
+    's-nolabel': [],
+    's-title-name': [],
+    's-display': [],
+    's-idonly': [],
+    's-noname': [],
+  }
+  const summaries = {
+    [ROOT]: summary(ROOT, { title: 'Root conversation' }),
+    's-a': summary('s-a', { title: 'Build the widget', parentId: ROOT, origin: 'subagent' }),
+    's-d': summary('s-d', { title: 'Quiet child', parentId: ROOT, origin: 'subagent' }),
+    's-ext': summary('s-ext', { title: 'Remote agent' }),
+    's-c': summary('s-c', { title: 'Fallback runner', parentId: ROOT, origin: 'subagent' }),
+    's-eq': summary('s-eq', { title: 'reviewer', parentId: ROOT, origin: 'subagent' }),
+    's-nolabel': { id: 's-nolabel', running: false, retainedBy: {}, parentId: ROOT, origin: 'subagent' },
+    's-title-name': summary('s-title-name', { title: 'Title wins', parentId: ROOT, origin: 'subagent' }),
+    's-display': summary('s-display', { displayTitle: 'Display only', parentId: ROOT, origin: 'subagent' }),
+    's-idonly': { id: 's-idonly', running: false, retainedBy: {}, parentId: ROOT, origin: 'subagent' },
+    's-noname': summary('s-noname', { title: 'No name here', parentId: ROOT, origin: 'subagent' }),
+    's-b': summary('s-b', { title: 'Nested follow-up', parentId: 's-a', origin: 'subagent' }),
+  }
+  return sessionsSnapshot(catalogs, summaries)
+}
+
+/**
+ * Sessions fixture for shipped chat-tab-title checks: one named child, one
+ * one-shot child whose stray name must be ignored, and one blank-name child.
+ * @param {{ name?: string }} [options] - optional name for the named child.
+ * @returns {object} the Session-list snapshot.
+ */
+function chatTitleSessions(options = {}) {
+  const named = entry('s-named', { label: 'Investigate cache' })
+  if (options.name !== undefined) named.name = options.name
+  const catalogs = {
+    [ROOT]: [
+      named,
+      entry('s-oneshot', { mode: 'one-shot', label: 'One-shot child', name: 'ignored-one-shot' }),
+      entry('s-unnamed', { label: 'Unnamed child', name: '   ' }),
+    ],
+    's-named': [],
+    's-oneshot': [],
+    's-unnamed': [],
+  }
+  const summaries = {
+    [ROOT]: summary(ROOT, { title: 'Root conversation' }),
+    's-named': summary('s-named', { title: 'Investigate cache', parentId: ROOT, origin: 'subagent' }),
+    's-oneshot': summary('s-oneshot', { title: 'One-shot child', parentId: ROOT, origin: 'subagent' }),
+    's-unnamed': summary('s-unnamed', { title: 'Unnamed child', parentId: ROOT, origin: 'subagent' }),
+  }
+  return sessionsSnapshot(catalogs, summaries)
 }
 
 /** Apply the real client plugin once from a fresh fake context. */
@@ -1079,14 +1157,48 @@ function mountSettings(options = {}) {
   }
 }
 
-/** Mount the real title-slot component. */
+/**
+ * Mount one real title-slot component selected by its registration key.
+ * @param {object} [options] - language, registration key, tab record, sessions, and config overrides.
+ * @returns {object} the mounted title double plus its drivers.
+ */
 function mountTitle(options = {}) {
-  const ctx = fakeClientContext({ language: options.language ?? 'en' })
+  const ctx = fakeClientContext({ language: options.language ?? 'en', sessions: options.sessions })
   clientPlugin.apply(ctx, fakeConfigObject(options))
-  const entryItem = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab.title')
-  const t = ctx.locale.bind(entryItem.options.locale)
-  const instance = react.mount(entryItem.component, { t })
-  return { ctx, entry: entryItem, instance, tree: () => instance.tree, text: () => renderedText(instance.tree) }
+  const key = options.key ?? manifest.name
+  const entryItem = ctx.state.registered.find(item =>
+    item.options.name === 'sidebar.right.pane.tab.title' && item.options.key === key)
+  assert.ok(entryItem !== undefined, `no title registration is keyed by ${key}`)
+  const t = entryItem.options.locale === undefined
+    ? input => input
+    : ctx.locale.bind(entryItem.options.locale)
+  const sessionList = ctx.state.sessionList
+  const tab = options.tab ?? { title: '' }
+  const useTabInfo = () => ({ tab })
+  const useSessions = (selector, equality) => react.React.useSyncExternalStoreWithSelector(
+    sessionList.subscribe,
+    sessionList.getSnapshot,
+    undefined,
+    typeof selector === 'function' ? selector : state => state,
+    equality,
+  )
+  let titleRenders = 0
+  const Title = props => {
+    titleRenders += 1
+    return entryItem.component(props)
+  }
+  const injected = typeof entryItem.options.inject === 'function' ? entryItem.options.inject() : {}
+  const instance = react.mount(Title, { t, useTabInfo, useSessions, ...injected })
+  return {
+    ctx,
+    entry: entryItem,
+    instance,
+    t,
+    tree: () => instance.tree,
+    text: () => renderedText(instance.tree),
+    titleRenders: () => titleRenders,
+    setSessions: next => ctx.setSessions(next),
+  }
 }
 
 /* ══ 1. manifest ══════════════════════════════════════════════════════════ */
@@ -1349,7 +1461,11 @@ await check('the client module id is the exact package name', () => {
 await check('the client artifact requests only react and imports no Harness package', () => {
   const requires = [...clientSource.matchAll(/require\(\s*'([^']+)'\s*\)/g)].map(match => match[1])
   assert.deepEqual([...new Set(requires)], ['react'], `client.js require() calls drifted: ${JSON.stringify(requires)}`)
-  assert.equal(/@deepseek-ai\//.test(clientSource), false, 'client.js references a package the module table would refuse')
+  const packageRefs = [...clientSource.matchAll(/@deepseek-ai\/[A-Za-z0-9._/-]+/g)].map(match => match[0])
+  assert.deepEqual([...new Set(packageRefs)], [CHAT_TAB_ID],
+    'the only DSH package reference must be the documented shipped chat-title slot key')
+  assert.equal(/(?:require\s*\(\s*['"]@deepseek-ai\/|from\s+['"]@deepseek-ai\/)/.test(clientSource), false,
+    'client.js must import no Harness package')
   assert.deepEqual(requested, ['react'], `the factory requested ${JSON.stringify(requested)}`)
 })
 
@@ -1410,27 +1526,37 @@ await check('apply registers one unique tab type with its guide entry and never 
   assert.equal((clientSource.match(/sidebarRightTabs\.register/g) ?? []).length, 1, 'exactly one tab type is registered')
 })
 
-await check('apply registers the keyed body, title, and settings slots and blocks the native composer while chat is off', () => {
+await check('apply registers the keyed body, both title cells, and the settings slot and blocks the native composer while chat is off', () => {
   const ctx = freshClientContext()
   assert.deepEqual(ctx.state.injections, [
     'sidebar.right.pane.tab',
     'sidebar.right.pane.tab.title',
+    'sidebar.right.pane.tab.title',
     'plugins.bundle.config',
   ])
-  assert.equal(ctx.state.registered.length, 3)
+  assert.equal(ctx.state.registered.length, 4)
   const body = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
-  const title = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab.title')
+  const titles = ctx.state.registered.filter(item => item.options.name === 'sidebar.right.pane.tab.title')
+  const title = titles.find(item => item.options.key === manifest.name)
+  const chatTitle = titles.find(item => item.options.key === CHAT_TAB_ID)
   const settings = ctx.state.registered.find(item => item.options.name === 'plugins.bundle.config')
+  assert.deepEqual(titles.map(item => item.options.key).sort(), [CHAT_TAB_ID, manifest.name].sort(),
+    'only the progress title and the shipped chat-definition title cell may be registered')
+  assert.ok(chatTitle !== undefined, 'the shipped chat-definition title cell is missing')
   assert.equal(body.options.key, manifest.name)
   assert.equal(title.options.key, manifest.name)
+  assert.equal(chatTitle.options.key, CHAT_TAB_ID, 'the chat title cell must use the shipped definition id, not its kind')
+  assert.notEqual(chatTitle.options.key, 'subagentchat')
   assert.equal(settings.options.key, manifest.name, 'the settings cell is keyed by the package name')
   assert.equal(body.options.locale, 'subagent-on-right-sidebar')
   assert.equal(title.options.locale, 'subagent-on-right-sidebar')
+  assert.equal(chatTitle.options.locale, undefined, 'the shipped chat title cell needs no localized dictionary')
   assert.equal(settings.options.locale, 'subagent-on-right-sidebar')
   assert.deepEqual(ctx.state.formNamespaces, ['subagent-on-right-sidebar'],
     'the settings form namespace is the row id, not the package name')
   assert.equal(typeof body.component, 'function')
   assert.equal(typeof title.component, 'function')
+  assert.equal(typeof chatTitle.component, 'function')
   assert.equal(typeof settings.component, 'function')
   assert.equal(typeof body.options.inject, 'function')
   const face = body.options.inject()
@@ -1445,6 +1571,7 @@ await check('apply registers the keyed body, title, and settings slots and block
   const settingsFace = settings.options.inject()
   assert.equal(settingsFace.form, ctx.state.form)
   assert.equal(title.options.inject, undefined)
+  assert.equal(chatTitle.options.inject, undefined)
   assert.equal(activeInjection(ctx, 'conversation.composer'), undefined)
   assert.equal(activeRegistrations(ctx, 'conversation.composer').length, 0)
   assert.deepEqual(plain(ctx.state.blocks.getSnapshot('s-a')), { reason: BLOCK_REASON_EN })
@@ -1693,6 +1820,79 @@ await check('rows show state, elapsed time, and token totals from the snapshot',
   assert.equal(textExt.includes('tokens'), false)
 })
 
+await check('rows show the agent name first, then the description on one line', () => {
+  const ui = mount({ sessions: namedRowSessions(), statuses: new Map(), chatValue: true })
+  const labelOfRow = id => {
+    const labels = findAll(ui.row(id), node => node.props?.className === 'dsors-label')
+    assert.equal(labels.length, 1, `${id} must have exactly one label line`)
+    return renderedText(labels[0])
+  }
+  assert.equal(labelOfRow('s-a'), 'researcher · Build the widget')
+  assert.ok(ui.rowText('s-a').includes('researcher · Build the widget'))
+  assert.ok(ui.row('s-a').props['aria-label'].includes('researcher · Build the widget'),
+    'the open accessible name must carry the same single-line name-first label')
+  assert.equal(findAll(ui.row('s-a'), node => node.props?.className === 'dsors-meta').length, 1)
+  assert.equal(findAll(ui.row('s-a'), node => node.props?.className === 'dsors-open').length, 1)
+  assert.equal(findAll(ui.row('s-a'), node => ['dsors-main', 'dsors-name'].includes(node.props?.className)).length, 0,
+    'the retired two-line row wrapper must not render')
+
+  assert.equal(ui.row('s-ext').type, 'div')
+  assert.equal(labelOfRow('s-ext'), 'remote-worker · Remote agent')
+
+  assert.equal(labelOfRow('s-nolabel'), 'solo-agent',
+    'a name with no description must be shown alone')
+  assert.equal(labelOfRow('s-title-name'), 'title-named · Title wins',
+    'the Session title supplies the description when the catalog label is blank')
+  assert.equal(labelOfRow('s-display'), 'display-agent · Display only',
+    'displayTitle supplies the description fallback')
+  assert.equal(labelOfRow('s-idonly'), 's-idonly',
+    'an unnamed row with no description must fall back to its id')
+
+  assert.equal(labelOfRow('s-eq'), 'reviewer',
+    'a name equal to the description must be deduplicated')
+  assert.ok(ui.row('s-eq').props['aria-label'].startsWith('Open reviewer in the right sidebar:'))
+  assert.equal(ui.row('s-eq').props['aria-label'].includes('reviewer · reviewer'), false,
+    'the deduplicated name must not repeat in the accessible name')
+
+  for (const [id, label] of [['s-d', 'Quiet child'], ['s-c', 'Fallback runner'], ['s-b', 'Nested follow-up'], ['s-noname', 'No name here']]) {
+    assert.equal(labelOfRow(id), label)
+  }
+  assert.equal(ui.rowText('s-d').includes('ignored-one-shot'), false,
+    'one-shot entries have no agent name')
+  assert.equal(ui.rowText('s-c').includes('ignored-unknown'), false,
+    'unknown-mode entries have no agent name')
+
+  assert.equal(clientSource.includes('dsors-main'), false, 'the two-line wrapper must stay removed')
+  assert.equal(clientSource.includes('dsors-name'), false, 'the secondary name line must stay removed')
+  assert.match(clientSource, /\.dsors-label \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;[^}]*\}/s,
+    'the single label line must keep its existing ellipsis behavior')
+  assert.match(clientSource, /\.dsors-meta \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;[^}]*max-width: 45%;/s,
+    'the meta text must still shrink before the trailing open glyph')
+  assert.match(clientSource, /\.dsors-open \{ flex: none;/, 'the trailing open glyph must not shrink')
+})
+
+await check('a name-only catalog change refreshes the row and its accessible name', () => {
+  const ui = mount({ sessions: namedRowSessions(), statuses: new Map(), chatValue: true })
+  const labelOfRow = id => renderedText(findAll(ui.row(id), node => node.props?.className === 'dsors-label')[0])
+  try {
+    assert.equal(labelOfRow('s-a'), 'researcher · Build the widget')
+    const beforeRenders = ui.panelRenders()
+    const beforeClaims = ui.ctx.state.claimCalls.length
+    const next = namedRowSessions()
+    const changed = next.projectionsBySession[ROOT].values.subagentCatalog.find(item => item.id === 's-a')
+    changed.name = 'reviewer2'
+    ui.setSessions(next)
+    assert.equal(labelOfRow('s-a'), 'reviewer2 · Build the widget')
+    assert.ok(ui.panelRenders() > beforeRenders, 'a name-only change must rerender the panel')
+    assert.ok(ui.row('s-a').props['aria-label'].includes('reviewer2 · Build the widget'))
+    assert.equal(ui.rowText('s-a').includes('researcher'), false)
+    assert.equal(ui.ctx.state.claimCalls.length, beforeClaims,
+      'a name-only rerender must reuse cached availability')
+  } finally {
+    ui.instance.unmount()
+  }
+})
+
 await check('local rows open the child chat as a tab in the existing pane with the exact address and options', () => {
   const ui = mount({ chatValue: true })
   assert.deepEqual(ui.buttons().map(button => button.props['data-dsors-id']), ['s-a', 's-c', 's-b', 's-d'])
@@ -1808,11 +2008,17 @@ await check('migration-required summaries and child projections stop recursion',
 await check('untrusted row labels render as text, never as HTML', () => {
   const dangerous = '<img src=x onerror=alert(1)>'
   const sessions = sessionsSnapshot({
-    [ROOT]: [entry('s-a', { label: dangerous })],
+    [ROOT]: [
+      entry('s-a', { label: dangerous }),
+      entry('s-name', { label: 'safe description', name: dangerous }),
+    ],
   }, { [ROOT]: summary(ROOT), 's-a': summary('s-a', { title: 'safe' }) })
   const ui = mount({ sessions, statuses: new Map() })
   const labelNode = findAll(ui.row('s-a'), node => node.props?.className === 'dsors-label')[0]
   assert.equal(labelNode.children[0], dangerous)
+  const namedLabel = findAll(ui.row('s-name'), node => node.props?.className === 'dsors-label')[0]
+  assert.equal(namedLabel.children[0], `${dangerous} · safe description`,
+    'agent names must also render as text children in the single-line label')
   assert.equal(findAll(ui.tree(), node => node.type === 'img').length, 0)
   assert.equal(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML/.test(clientSource), false)
 })
@@ -2059,6 +2265,92 @@ await check('the Chinese locale renders Chinese guide, panel, and empty copy', (
 await check('the title slot renders the localized tab title', () => {
   assert.ok(mountTitle().text().includes('Sub-agent progress'))
   assert.ok(mountTitle({ language: 'zh' }).text().includes('子代理进度'))
+})
+
+await check('the shipped chat tab title shows the agent name first and falls back to the captured title', () => {
+  const address = (child, parent = ROOT) =>
+    `dsh-resource://subagentchat/session/${encodeURIComponent(child)}?parent=${encodeURIComponent(parent)}&mode=continuable`
+  const sessions = chatTitleSessions({ name: 'researcher' })
+  const named = mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Captured title', contentId: address('s-named') } })
+  assert.equal(named.text(), 'researcher · Captured title', 'the agent name must come before the captured title')
+  assert.ok(named.text().startsWith('researcher '), 'the chip must lead with the name so the tail can mask')
+
+  const alternate = chatTitleSessions({ name: 'researcher' })
+  alternate.projectionsBySession['s-alt'] = {
+    state: 'ready',
+    values: { subagentCatalog: [entry('s-named', { label: 'Alt', name: 'override-agent' })] },
+  }
+  alternate.byId['s-alt'] = summary('s-alt', { title: 'Alt parent' })
+  const queried = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions: alternate,
+    tab: { title: 'Captured title', contentId: address('s-named', 's-alt') },
+  })
+  assert.equal(queried.text(), 'override-agent · Captured title',
+    'the parent query, when present, must win over the child summary parentId')
+
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'One-shot child', contentId: address('s-oneshot') } }).text(),
+    'One-shot child', 'one-shot entries have no name')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Unnamed child', contentId: address('s-unnamed') } }).text(),
+    'Unnamed child', 'a blank name must fall back to the captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Missing parent', contentId: address('s-named', 's-none') } }).text(),
+    'Missing parent', 'a missing parent must fall back to the captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Missing entry', contentId: address('s-absent') } }).text(),
+    'Missing entry', 'a missing catalog entry must fall back to the captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Malformed', contentId: 'not-a-chat-address' } }).text(),
+    'Malformed', 'a malformed contentId must not throw or blank the title')
+  assert.equal(mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab: { title: 'Bad encoding', contentId: 'dsh-resource://subagentchat/session/%E0%A4%A?parent=s-root' },
+  }).text(), 'Bad encoding', 'malformed percent encoding must fall back to the captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Root tab', contentId: 'dsh-resource://subagentchat/session/s-root' } }).text(),
+    'Root tab', 'a root address without a parent query must keep the captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'No query', contentId: 'dsh-resource://subagentchat/session/s-named' } }).text(),
+    'researcher · No query', 'a child address without a query must fall back to the child summary parentId')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: '', contentId: address('s-named') } }).text(),
+    'researcher', 'a resolved name must be returned when there is no captured title')
+  assert.equal(mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'researcher', contentId: address('s-named') } }).text(),
+    'researcher', 'a name equal to the captured title must not be repeated')
+  assert.equal(mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab: { title: undefined, contentId: 'not-a-chat-address' },
+  }).text(), '', 'the title must never be null')
+
+  const dangerous = chatTitleSessions({ name: '<b>researcher</b>' })
+  assert.equal(mountTitle({
+    key: CHAT_TAB_ID,
+    sessions: dangerous,
+    tab: { title: 'Captured title', contentId: address('s-named') },
+  }).text(), '<b>researcher</b> · Captured title', 'agent names must remain text, not HTML')
+})
+
+await check('the shipped chat tab title updates on a late-arriving name but ignores unrelated updates', () => {
+  const contentId = 'dsh-resource://subagentchat/session/s-named?parent=s-root&mode=continuable'
+  const ui = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions: chatTitleSessions(),
+    tab: { title: 'Captured title', contentId },
+  })
+  try {
+    assert.equal(ui.text(), 'Captured title')
+    const before = ui.titleRenders()
+    const unrelated = chatTitleSessions()
+    unrelated.byId['s-extra'] = summary('s-extra', { title: 'Unrelated' })
+    ui.setSessions(unrelated)
+    assert.equal(ui.titleRenders(), before, 'unrelated Session updates must not rerender the title')
+    assert.equal(ui.text(), 'Captured title')
+
+    ui.setSessions(chatTitleSessions({ name: 'researcher' }))
+    assert.ok(ui.titleRenders() > before, 'a late-arriving name must rerender the title')
+    assert.equal(ui.text(), 'researcher · Captured title')
+
+    ui.setSessions(chatTitleSessions({ name: '   ' }))
+    assert.equal(ui.text(), 'Captured title', 'the name disappearing must fall back to the captured title')
+  } finally {
+    ui.instance.unmount()
+  }
 })
 
 /* ══ 6b. settings cell ════════════════════════════════════════════════════ */
@@ -2373,6 +2665,10 @@ await check('README files and metadata describe the progress tab, native compose
     'pre-blocks the decoded child Session', 'best-effort bridge',
     'Performance', 'no polling loop', 'useTabInfo().tab.visible', 'visibilitychange',
     'ctx.sidebarRightTabs.subscribe', 'clock-isolated ticks',
+    'agent name', 'name · description', 'researcher · Build the widget',
+    'entry.name', 'entry.label', 'displayTitle', 'late-arriving name',
+    'Child-chat tab title', '@deepseek-ai/dsh-client-ui-subagent',
+    'name · captured title', 'cross-plugin', 'never localized',
   ]) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
@@ -2390,6 +2686,10 @@ await check('README files and metadata describe the progress tab, native compose
     '预屏蔽原生输入框', '尽力桥接',
     '性能', '轮询循环', 'useTabInfo().tab.visible', 'visibilitychange',
     'ctx.sidebarRightTabs.subscribe', '时钟隔离',
+    '代理名称', '名称 · 描述', 'researcher · Build the widget',
+    'entry.name', 'entry.label', 'displayTitle', '延迟到达的名称',
+    '子代理聊天标签页标题', '@deepseek-ai/dsh-client-ui-subagent',
+    '名称 · 捕获标题', '跨插件', '不本地化',
   ]) {
     assert.ok(readmeZh.includes(needle), `README.zh.md is missing "${needle}"`)
   }
@@ -2409,6 +2709,8 @@ await check('README files and metadata describe the progress tab, native compose
     'One-shot/unknown child chats still use DSH',
     'Turning the switch on clears the blocks live',
     'Turning the bundle off removes the tab type, its composer blocks',
+    'agent name first', 'sub-agent chat tab titles also lead with the agent name',
+    'extra chat-tab title cell',
   ]) {
     assert.ok(localeEn.meta.description.includes(needle), `en meta.description is missing "${needle}"`)
   }
@@ -2423,6 +2725,8 @@ await check('README files and metadata describe the progress tab, native compose
     '模型选择器仍可交互', '运行中 Stop 仍可用', '排队/引导控件',
     'one-shot/unknown 子会话仍使用 DSH', '开启该开关会即时清除屏蔽',
     '停用插件包会移除该标签类型、其输入框屏蔽与设置单元格',
+    '优先显示代理名称', '子代理聊天标签页标题也会先显示代理名称',
+    '额外的聊天标签页标题单元格',
   ]) {
     assert.ok(localeZh.meta.description.includes(needle), `zh meta.description is missing "${needle}"`)
   }
@@ -2454,6 +2758,10 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and nati
     'Performance and event budget', 'useTabInfo', 'chatAvailability', 'visibilitychange',
     'sidebarRightTabs.subscribe', 'sameSessionView', 'createSessionViewSelector',
     'createChatAvailability', 'ClockRow', 'usesClock',
+    'Shipped chat tab title', '@deepseek-ai/dsh-client-ui-subagent',
+    'definition id', 'cross-plugin', 'tab.contentId', 'tab.title', 'parentId',
+    'entry.name', 'displayTitle', 'name · description', 'name · tab.title',
+    'late-arriving name', 'never null', 'unrelated Session',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }
