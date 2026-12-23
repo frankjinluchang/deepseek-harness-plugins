@@ -32,7 +32,7 @@ snapshots for every progress fact it shows.
 | Tab type definition `id` | `dsh-subagent-on-right-sidebar` — also the key of the body/title slots |
 | Tab type `kind` | `dsh-subagent-on-right-sidebar` — unique, package-prefixed |
 | Guide entry | `{ id: 'progress', order: 70, icon: own 16px glyph }` |
-| Tab body slot | `sidebar.right.pane.tab`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ chatPolicy, chatSource })` |
+| Tab body slot | `sidebar.right.pane.tab`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ chatPolicy, chatSource, chatAvailability })` |
 | Tab title slot | `sidebar.right.pane.tab.title`, same `key` and `locale` |
 | Settings cell | `plugins.bundle.config`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ form })` |
 | Settings form namespace | `ctx.configForms.get('subagent-on-right-sidebar')` — the row id, **not** the package name |
@@ -64,10 +64,12 @@ requests only `react` from the module table):
 | --- | --- | --- |
 | `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]` |
 | `useSessionStatus` | `SnapshotSelectorHook<SessionStatusSnapshot>` | `statuses.get(id)?.running` |
+| `useTabInfo` | standard slot hook | `tab.visible` — pauses the elapsed interval when the progress tab is hidden |
 | `sessionId` | `SessionId` | the bound Session and walk root |
 | `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (33 keys, en/zh parity) |
 | injected `chatPolicy` | `createChatPolicy(...)` result | `canOpen(address)`, `open(address)` — independent of the chat setting |
 | injected `chatSource` | `ObservableSnapshot<boolean>` | `getSnapshot()`, `subscribe(listener)` — the panel notice's live hook; the same source drives the composer-block effect |
+| injected `chatAvailability` | address-keyed availability cache | `isAvailable(address)`, `getSnapshot()` (revision), `subscribe(listener)` — backs `chatPolicy.canOpen`, and the panel re-renders when the tab registry invalidates it |
 | injected `form` (settings cell) | `ConfigForm<{ allowSubagentChat?: boolean }>` | `getSnapshot()`, `subscribe(listener)`, `set(field, value)` |
 
 Apply-time Client services (read through `ctx`, never package imports):
@@ -77,6 +79,7 @@ Apply-time Client services (read through `ctx`, never package imports):
 | `ctx.sessions.list` | `getSnapshot()`, `subscribe(listener)`, and `byId[id]` (which includes catalog-only and retained sub-agent rows beyond `ids`) |
 | `ctx.conversation.blocks` | `set(sessionId, block \| undefined)`, `storeFor(sessionId)` with its `getSnapshot()`/`subscribe(listener)`; `forget` is never called |
 | `ctx.locale` | `bind(ns)` for the localized block reason and `subscribe(listener)` to refresh it |
+| `ctx.sidebarRightTabs` | `claim(address, 'subagentchat')` for availability, `subscribe(listener)` to invalidate the availability cache when tab types change, and `register(...)` for the tab type |
 
 Manifest `dsh.client.inject` (informational) names the packages whose client
 halves provide those surfaces:
@@ -214,9 +217,12 @@ Native facts the bundle relies on (verified in the DSH checkout):
 
 ## 3. Data derivation
 
-`collectRows(sessions, statuses, rootId, now)` is pure: it never writes to the
-snapshots. It walks `projectionsBySession[parent].values.subagentCatalog` in
-pre-order:
+The panel reads the durable Session list through
+`useSessions(selector, equality)` with `createSessionViewSelector(rootId)` and
+`sameSessionView`, and reads live running leaves through
+`useSessionStatus(selector, equality)` with `createStatusViewSelector` and
+`sameStatusValues`. The walker is pure: it never writes to snapshots. It walks
+`projectionsBySession[parent].values.subagentCatalog` in pre-order:
 
 - A `visited` set starts with the root id and skips repeat ids, so cycles and
   inherited duplicate facts cannot loop.
@@ -225,17 +231,24 @@ pre-order:
   `error` or `migration-required`, or the child summary's `formatStatus` is
   `migration-required`; a missing child projection is still listed but not
   descended into.
-- State is `running` when `isRunning(summary, status)` is true (status first,
-  Session row fallback), else `done` when `lastTurnCompleted === true`, else
-  `idle`; `external` is its own state. External never reports running.
+- State is `running` when `(statusRunning ?? summary.running) === true`, where
+  `statusRunning` is the selected `statuses.get(id)?.running` leaf (status
+  first, Session-row fallback); else `done` when
+  `subagentTiming.lastTurnCompleted === true`, else `idle`; `external` is its
+  own state and never reports running.
 - Elapsed ms is `settledMs + max(0, end - active.since)` where `end` is `now`
   for a running child and `active.through` for a settled child; with no
-  `active` interval it is `settledMs`. Formatting is language-neutral `m:ss`
-  or `h:mm:ss`.
+  `active` interval it is `settledMs`. If the value depends on `now` (a
+  running child, a missing/invalid `active.since`, or a non-running child with
+  a missing/invalid `active.through`), the compact row is `usesClock` and its
+  `ClockRow` subscribes to the panel's isolated clock; every other row
+  precomputes static elapsed milliseconds and has no clock subscription.
+  Formatting is language-neutral `m:ss` or `h:mm:ss`.
 - Tokens sum `uncachedInputTokens`, `outputTokens`, `cacheReadTokens`, and
   `cacheWriteTokens` when any is finite.
 - Rows are displayed Active, then Finished, then Inactive (external rows are
-  Inactive); order within a group is the pre-order walk.
+  Inactive); order within a group is the pre-order walk. Merged rows and all
+  three groups are built in one pass.
 - The displayed label prefers `label`, then `name`, then `title`, then
   `displayTitle`, then the Session id; it is rendered as React text children,
   never as HTML.
@@ -243,6 +256,16 @@ pre-order:
   `width: 100%` with `box-sizing: border-box`, so the trailing meta and open
   glyph stay inside the panel. An openable row's `aria-label` includes the
   label, state, elapsed time, and token total.
+
+The durable selector caches one compact row per reachable id keyed by the
+entry reference, parent/depth, and summary `title`, `displayTitle`, `running`,
+`projectionValues`, and `formatStatus`; it returns the previous view object
+when `phase`, `hasAddress`, and the selected row leaves are equal. Unrelated
+list emissions therefore do not reach the panel component. The status selector
+returns only running leaves for non-external rows in row order, so
+unread/failed/pending-interaction changes never reach it. `mergePanelRows`
+computes each row's `openable` flag once from the cached
+`chatPolicy.canOpen(address)` result.
 
 The panel renders the localized empty message when no row exists and the
 localized loading message while `sessions.phase` is not `ready` with no row.
@@ -259,9 +282,12 @@ All row-open behavior is behind `createChatPolicy({ isKindAvailable,
 openResource, beforeOpen? })`. Opening is independent of `allowSubagentChat`:
 the policy never reads the config and has no `enabled` or `isEnabled` surface.
 
-- `isKindAvailable(address)` calls `ctx.sidebarRightTabs.claim(address,
-  'subagentchat')` and treats a thrown error as unavailable. `canOpen` also
-  rejects empty addresses and catches the check's exceptions.
+- `isKindAvailable(address)` is backed by `createChatAvailability`: it calls
+  `ctx.sidebarRightTabs.claim(address, 'subagentchat')` at most once per
+  address, treats a thrown error as unavailable, invalidates the address cache
+  when `ctx.sidebarRightTabs.subscribe` reports a tab-registry change, and
+  exposes a revision source to the panel. `canOpen` also rejects empty
+  addresses and catches the check's exceptions.
 - `open(address)` re-checks `canOpen`, then calls the injected
   `ctx.sidebarRight.openResource(address, { kind: 'subagentchat',
   preferNewPane: false })` and catches a throw; it returns whether the call was
@@ -336,6 +362,14 @@ block applies in every sub-agent chat window wherever that Session's native
 `subagentchat` tab, and an agent-team Session all render `ConversationContent`,
 so this is not panel-only gating.
 
+- **Work budget.** Every list emission scans `byId` to maintain the ordered
+  sub-agent target set (the identity check is unavoidable). Per-target store
+  lookups, subscriptions, and reconciliation run only when that target set,
+  off/on state, localized reason, or a selected target block store changes.
+  A pre-opened unknown child is tracked as an extra owned id and released on
+  the next reconciliation or unload. This dedupe never skips target
+  add/remove/identity changes, locale reason updates, or the foreign-block
+  observation and reassertion path.
 - **Identity.** The candidate set is every key of
   `ctx.sessions.list.getSnapshot().byId` for which `origin === 'subagent'` or
   `projectionValues.subagent` is non-null. `byId` includes catalog-only and
@@ -407,6 +441,9 @@ so this is not panel-only gating.
 
 - Dictionaries: one `ctx.effect(() => ctx.locale.register(NS, { en, zh }), ...)`.
 - Tab type: one `ctx.effect(() => ctx.sidebarRightTabs.register({...}), ...)`.
+- Availability: one `ctx.effect` owns `createChatAvailability`, including its
+  `ctx.sidebarRightTabs.subscribe` invalidation listener; disposal drops the
+  listener, clears cached answers, and makes later notifications inert.
 - Body and title: `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab' ...))`
   and `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title' ...))`,
   keyed by the type id, like the shipped sidebar extensions.
@@ -414,18 +451,78 @@ so this is not panel-only gating.
   with the form resolved once from the row namespace.
 - Composer blocks: one `ctx.effect` subscribes to `chatSource`,
   `ctx.sessions.list`, `ctx.locale`, and each target Session's block store.
-  Every change reconciles the exact blocks the plugin owns: chat-on, identity
-  loss, Session removal, and cleanup release only objects still present in
-  those stores; foreign blocks remain and their stores are never forgotten.
+  List emissions scan the ordered target set; per-target reconciliation runs
+  only when that set, off/on state, reason, or a target block store changes.
+  Reconciliation releases only objects still present in those stores; chat-on,
+  identity loss, Session removal, and cleanup release only owned objects;
+  foreign blocks remain and their stores are never forgotten.
   The effect installs the best-effort pre-open hook and clears it on cleanup.
   Toggling on/off clears and reinstalls as needed; disposal unsubscribes every
   listener and makes later notifications inert.
 - The body's one-second timer is created in a `useEffect` only while a running
-  row exists; its cleanup calls `clearInterval`, and React unmount runs the
-  cleanup.
-- The settings cell's `form.subscribe` and the body's `chatSource.subscribe`
-  are React external-store subscriptions; their cleanup runs on unmount.
-- No `openTab`, `mounted` subscription, DOM listener, storage, or polling loop
-  exists in the bundle. The Host's settings interaction is limited to the
-  guarded `settings.configure` policy; it adds no tool, command, route, or
-  Session state.
+  row exists, `useTabInfo().tab.visible` is true, and the browser document is
+  not hidden; its cleanup calls `clearInterval`, and React unmount runs the
+  cleanup. The interval writes an isolated clock store observed only by
+  rows whose elapsed value depends on `now`; the panel root and static rows
+  are not subscribed. Revealing the tab or page refreshes the clock when the
+  tab or page is visible again.
+- The settings cell's `form.subscribe`, the body's `chatSource.subscribe`, and
+  its `chatAvailability.subscribe` are React external-store subscriptions;
+  their cleanup runs on unmount.
+- No `openTab`, `mounted` subscription, storage, or polling loop exists in the
+  bundle. The only DOM listener is the guarded, headless-safe
+  `visibilitychange` subscription used solely to pause/resume the elapsed
+  clock; it performs no DOM queries, click interception, or scroll/focus
+  writes and is removed on cleanup. The Host's settings interaction is limited
+  to the guarded `settings.configure` policy; it adds no tool, command, route,
+  or Session state.
+
+## 8. Performance and event budget
+
+The event-budget rules are normative; the timings below are illustrative, not
+a bound.
+
+- There is no polling loop, route, or plugin-owned Session store. The only
+  interval is the progress body's single one-second timer. It exists only
+  while running rows exist, the progress tab is visible
+  (`useTabInfo().tab.visible`), and the browser document is not hidden. Its
+  callback writes the isolated clock store; only `ClockRow` leaves whose
+  elapsed value reads `now` subscribe to that store. The panel root and static
+  rows do not rerender on a tick. Revealing the tab or document refreshes the
+  clock when visible again; hiding either clears the interval without
+  unmounting the panel. The visibility listener is headless-safe and removed
+  with the body.
+- List and status consumption uses stable selectors with leaf equality. The
+  durable selector reuses compact rows and returns the previous view when
+  display leaves are unchanged; the status selector selects only `.running`
+  leaves for non-external rows. Unrelated list/status emissions do not
+  rerender the panel. Chat-tab availability is cached per address and
+  invalidated by `ctx.sidebarRightTabs.subscribe`; `canOpen` does not re-claim
+  on each row render.
+- The composer-block effect scans `byId` on each list emission (the target
+  identity check), but per-target store lookup, subscription, and
+  reconciliation run only when the ordered target set, off/on state,
+  localized reason, or a selected target block store changes. Target stores
+  remain subscribed so foreign overwrites are observed and kept and the owned
+  block is reasserted after a foreign clear. It performs no debounce and never
+  skips target add/remove/identity changes or the observation path.
+- Costs outside the plugin remain: native Session-list/status rebuilds that
+  trigger emissions, React reconciliation, DOM/paint, and browser GC. The
+  unavoidable plugin-side cost is the `byId` identity scan per list emission
+  plus one elapsed-leaf update per row whose elapsed value depends on `now`
+  per visible tick.
+
+Independent same-harness before/after medians are shown below (plugin-side
+only; timer rows are ms/tick). A live browser profile was not available in
+this environment; they do not include native Session-list/status rebuilds,
+real React reconciliation, DOM/paint, or GC and are not a whole-page CPU
+claim:
+
+| Path | Before | After |
+| --- | --- | --- |
+| Root block effect, 2,104 Sessions / 1,375 sub-agents, unrelated list update | 0.283 ms/update; 1,375 target store lookups per emission | 0.134 ms/update; 0 target store lookups |
+| Panel, 1,000 Sessions / 100 rows, unrelated list update | 0.652 ms/update; 1 panel render; 100 claims | 0.073 ms/update; 0 panel renders; 0 claims |
+| Panel, same, unrelated status update | 0.575 ms/update; 1 panel render | 0.030 ms/update; 0 panel renders |
+| Panel, same, relevant child-token update | 0.627 ms/update; 1 panel render; 100 claims | 0.565 ms/update; 1 panel render; 0 claims |
+| Panel, same, timer tick, 10 running of 100 | 0.572 ms/tick | 0.049 ms/tick |
+| Panel, same, timer tick, 100 running | 0.600 ms/tick; 1 panel-root render per tick | 0.529 ms/tick; 0 panel-root renders; necessary running elapsed updates remain |

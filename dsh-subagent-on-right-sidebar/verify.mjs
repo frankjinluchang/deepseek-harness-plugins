@@ -93,10 +93,11 @@ function loadYaml() {
 /* ══ doubles ══════════════════════════════════════════════════════════════ */
 
 /**
- * Minimal React double: `createElement` produces render trees; `useState`,
- * `useEffect`, `useRef`, `useCallback`, and `useSyncExternalStore` drive
- * re-renders, live config subscription, and cleanup so the timer, the settings
- * switch, and the config-driven panel updates are observable.
+ * Minimal React double with enough component reconciliation to observe the
+ * real panel's selector hooks, clock-isolated running rows, effect cleanup,
+ * and nested row components. It intentionally renders function components
+ * faithfully (no memo bailouts) so ticks that rerender only a clock row are
+ * visible as a changed expanded tree while the parent panel stays untouched.
  * @returns the stub React object plus its mount helper.
  */
 function createReactStub() {
@@ -114,15 +115,20 @@ function createReactStub() {
   }
   const sameDeps = (left, right) => left.length === right.length
     && left.every((value, index) => Object.is(value, right[index]))
+  const keySegment = (node, index) => {
+    const key = node !== null && typeof node === 'object' && !Array.isArray(node) ? node.props?.key : undefined
+    return key === undefined || key === null ? `i:${index}` : `k:${String(key)}`
+  }
 
   const useState = initial => {
     const [inst, slot] = slotOf()
     if (inst.hooks[slot] === undefined) inst.hooks[slot] = typeof initial === 'function' ? initial() : initial
     const setState = next => {
+      if (!inst.mounted) return
       const value = typeof next === 'function' ? next(inst.hooks[slot]) : next
       if (Object.is(value, inst.hooks[slot])) return
       inst.hooks[slot] = value
-      render(inst)
+      renderInstance(inst)
     }
     return [inst.hooks[slot], setState]
   }
@@ -132,18 +138,21 @@ function createReactStub() {
     inst.effects.set(slot, { effect, deps })
   }
 
-  const useSyncExternalStore = (subscribe, getSnapshot) => {
+  const useMemo = (factory, deps) => {
     const [inst, slot] = slotOf()
-    inst.storeSlots.set(slot, { subscribe, getSnapshot })
-    return getSnapshot()
+    const previous = inst.hooks[slot]
+    const stable = Array.isArray(deps) && Array.isArray(previous?.deps) && sameDeps(previous.deps, deps)
+    if (previous !== undefined && stable) return previous.value
+    const value = factory()
+    inst.hooks[slot] = { value, deps: Array.isArray(deps) ? deps : undefined }
+    return value
   }
 
   const useCallback = (callback, deps) => {
     const [inst, slot] = slotOf()
     const previous = inst.hooks[slot]
-    if (previous === undefined || !sameDeps(previous.deps, deps ?? [])) {
-      inst.hooks[slot] = { callback, deps: deps ?? [] }
-    }
+    const stable = previous !== undefined && Array.isArray(previous.deps) && sameDeps(previous.deps, deps ?? [])
+    if (!stable) inst.hooks[slot] = { callback, deps: deps ?? [] }
     return inst.hooks[slot].callback
   }
 
@@ -153,6 +162,38 @@ function createReactStub() {
     return inst.refs[slot]
   }
 
+  /**
+   * Store hook core. A selector selection is cached across renders and only
+   * changes when equality rejects the new snapshot, matching the native
+   * `useSessions`/`useSessionStatus` selector behavior and keeping unrelated
+   * emissions from rerendering a component.
+   */
+  const useStoreValue = (subscribe, getSnapshot, selector, equality) => {
+    const [inst, slot] = slotOf()
+    inst.storeSlots.set(slot, { subscribe, getSnapshot, selector, equality })
+    const next = selector === undefined ? getSnapshot() : selector(getSnapshot())
+    const same = typeof equality === 'function' ? equality : Object.is
+    if (inst.storeSelections.has(slot) && same(inst.storeSelections.get(slot), next)) {
+      return inst.storeSelections.get(slot)
+    }
+    inst.storeSelections.set(slot, next)
+    return next
+  }
+
+  const useSyncExternalStore = (subscribe, getSnapshot) => useStoreValue(subscribe, getSnapshot, undefined, Object.is)
+  const useSyncExternalStoreWithSelector = (subscribe, getSnapshot, getServerSnapshot, selector, isEqual) =>
+    useStoreValue(subscribe, getSnapshot, selector, typeof isEqual === 'function' ? isEqual : Object.is)
+
+  const makeStoreListener = (inst, slot) => () => {
+    if (!inst.mounted) return
+    const wanted = inst.storeSlots.get(slot)
+    if (wanted === undefined) return
+    const next = wanted.selector === undefined ? wanted.getSnapshot() : wanted.selector(wanted.getSnapshot())
+    const same = typeof wanted.equality === 'function' ? wanted.equality : Object.is
+    if (inst.storeSelections.has(slot) && same(inst.storeSelections.get(slot), next)) return
+    renderInstance(inst)
+  }
+
   const commitStores = inst => {
     for (const [slot, active] of [...inst.stores]) {
       if (!inst.storeSlots.has(slot)) {
@@ -160,23 +201,27 @@ function createReactStub() {
         inst.stores.delete(slot)
       }
     }
+    for (const slot of [...inst.storeSelections.keys()]) {
+      if (!inst.storeSlots.has(slot)) inst.storeSelections.delete(slot)
+    }
     for (const [slot, wanted] of [...inst.storeSlots]) {
       const active = inst.stores.get(slot)
-      if (active !== undefined && active.subscribe === wanted.subscribe) {
-        active.getSnapshot = wanted.getSnapshot
-        continue
-      }
+      if (active !== undefined && active.subscribe === wanted.subscribe) continue
       if (active !== undefined) active.unsubscribe()
-      const unsubscribe = wanted.subscribe(() => { render(inst) })
+      const unsubscribe = wanted.subscribe(makeStoreListener(inst, slot))
       inst.stores.set(slot, {
         subscribe: wanted.subscribe,
-        getSnapshot: wanted.getSnapshot,
         unsubscribe: typeof unsubscribe === 'function' ? unsubscribe : () => {},
       })
     }
   }
 
   const commitEffects = inst => {
+    for (const [slot, previous] of [...inst.effectState]) {
+      if (inst.effects.has(slot)) continue
+      if (typeof previous.cleanup === 'function') previous.cleanup()
+      inst.effectState.delete(slot)
+    }
     for (const [slot, entry] of [...inst.effects]) {
       const previous = inst.effectState.get(slot)
       const unchanged = previous !== undefined
@@ -189,47 +234,144 @@ function createReactStub() {
     }
   }
 
-  const render = inst => {
+  const collectComponents = (node, path, result) => {
+    if (Array.isArray(node)) {
+      for (let index = 0; index < node.length; index += 1) {
+        collectComponents(node[index], `${path}/${keySegment(node[index], index)}`, result)
+      }
+      return
+    }
+    if (node === null || typeof node !== 'object') return
+    if (typeof node.type === 'function') {
+      result.push({ path, node })
+      return
+    }
+    const children = node.children ?? []
+    for (let index = 0; index < children.length; index += 1) {
+      collectComponents(children[index], `${path}/${keySegment(children[index], index)}`, result)
+    }
+  }
+
+  const expandNode = (node, childInstances, path) => {
+    if (Array.isArray(node)) {
+      return node.map((child, index) => expandNode(child, childInstances, `${path}/${keySegment(child, index)}`))
+    }
+    if (node === null || typeof node !== 'object') return node
+    if (typeof node.type === 'function') {
+      const child = childInstances.get(path)
+      return child === undefined ? node : expandInstance(child)
+    }
+    const children = node.children ?? []
+    return {
+      ...node,
+      children: children.map((child, index) => expandNode(child, childInstances, `${path}/${keySegment(child, index)}`)),
+    }
+  }
+
+  const expandInstance = inst => expandNode(inst.rawTree, inst.childInstances, 'r')
+
+  const reconcileChildren = inst => {
+    const seen = []
+    collectComponents(inst.rawTree, 'r', seen)
+    const oldInstances = inst.childInstances
+    const nextInstances = new Map()
+    for (const { path, node } of seen) {
+      if (nextInstances.has(path)) continue
+      let child = oldInstances.get(path)
+      if (child !== undefined && child.component !== node.type) {
+        unmountInstance(child)
+        oldInstances.delete(path)
+        child = undefined
+      }
+      if (child === undefined) child = makeInstance(node.type, node.props)
+      child.props = node.props
+      nextInstances.set(path, child)
+      renderInstance(child)
+    }
+    for (const [path, child] of oldInstances) {
+      if (!nextInstances.has(path)) unmountInstance(child)
+    }
+    inst.childInstances = nextInstances
+  }
+
+  const renderInstance = inst => {
+    if (!inst.mounted) return
     inst.hookIndex = 0
     inst.effects = new Map()
     inst.storeSlots = new Map()
+    const previousCurrent = current
     current = inst
+    let rawTree
     try {
-      inst.tree = inst.component(inst.props)
+      rawTree = inst.component(inst.props)
     } finally {
-      current = null
+      current = previousCurrent
     }
+    inst.rawTree = rawTree
+    reconcileChildren(inst)
     commitStores(inst)
     commitEffects(inst)
-    return inst.tree
+    return rawTree
   }
 
-  const mount = (component, props) => {
+  const makeInstance = (component, props) => {
     const inst = {
       component,
       props,
       hooks: [],
       hookIndex: 0,
-      tree: null,
       refs: [],
       effects: new Map(),
       effectState: new Map(),
       storeSlots: new Map(),
+      storeSelections: new Map(),
       stores: new Map(),
+      rawTree: null,
+      childInstances: new Map(),
+      mounted: true,
     }
-    inst.unmount = () => {
-      for (const previous of inst.effectState.values()) {
-        if (typeof previous.cleanup === 'function') previous.cleanup()
-      }
-      inst.effectState = new Map()
-      for (const active of inst.stores.values()) active.unsubscribe()
-      inst.stores = new Map()
-    }
-    render(inst)
+    Object.defineProperty(inst, 'tree', {
+      enumerable: true,
+      get() { return expandInstance(inst) },
+    })
+    inst.unmount = () => unmountInstance(inst)
     return inst
   }
 
-  return { React: { createElement, useCallback, useEffect, useRef, useState, useSyncExternalStore }, mount }
+  const unmountInstance = inst => {
+    if (!inst.mounted) return
+    inst.mounted = false
+    for (const previous of inst.effectState.values()) {
+      if (typeof previous.cleanup === 'function') previous.cleanup()
+    }
+    inst.effectState = new Map()
+    for (const active of inst.stores.values()) active.unsubscribe()
+    inst.stores = new Map()
+    inst.storeSlots = new Map()
+    inst.storeSelections = new Map()
+    for (const child of inst.childInstances.values()) unmountInstance(child)
+    inst.childInstances = new Map()
+  }
+
+  const mount = (component, props) => {
+    const inst = makeInstance(component, props)
+    renderInstance(inst)
+    return inst
+  }
+
+  return {
+    React: {
+      createElement,
+      useCallback,
+      useEffect,
+      useMemo,
+      useRef,
+      useState,
+      useSyncExternalStore,
+      useSyncExternalStoreWithSelector,
+    },
+    mount,
+  }
 }
 
 /** Depth-first walk over a rendered element tree. */
@@ -407,6 +549,51 @@ function fakeSessionList(initial) {
 }
 
 /**
+ * Fake live `SessionStatusSnapshot` store. Only a Map rebuild notifies; callers
+ * can replace the whole map so selectors see a new snapshot reference.
+ * @param {Map} initial - initial status snapshot.
+ * @returns {object} the store plus subscription inspection.
+ */
+function fakeStatusList(initial) {
+  let snapshot = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => snapshot,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next) {
+      snapshot = next
+      for (const listener of [...listeners]) listener()
+    },
+    listenerCount: () => listeners.size,
+  }
+}
+
+/**
+ * Tiny boolean observable used by the fake tab-info hook.
+ * @param {boolean} initial - initial visibility.
+ * @returns {object} the store.
+ */
+function fakeBooleanStore(initial) {
+  let value = initial
+  const listeners = new Set()
+  return {
+    getSnapshot: () => value,
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    set(next) {
+      if (value === next) return
+      value = next
+      for (const listener of [...listeners]) listener()
+    },
+  }
+}
+
+/**
  * Fake of the shipped per-Session composer-block registry: one reason-valued
  * block per Session, `set` no-ops on an equal reason, and `storeFor` returns
  * the same observable store for that Session. Calls and store subscriptions are
@@ -416,6 +603,7 @@ function fakeSessionList(initial) {
 function fakeComposerBlocks() {
   const stores = new Map()
   const calls = []
+  let storeForCalls = 0
   const makeStore = () => {
     let snapshot
     const listeners = new Set()
@@ -433,6 +621,7 @@ function fakeComposerBlocks() {
     }
   }
   const storeFor = id => {
+    storeForCalls += 1
     let store = stores.get(id)
     if (store === undefined) {
       store = makeStore()
@@ -442,6 +631,7 @@ function fakeComposerBlocks() {
   }
   return {
     calls,
+    storeForCalls: () => storeForCalls,
     set(id, block) {
       calls.push({ id, block })
       const store = storeFor(id)
@@ -507,6 +697,7 @@ function fakeClientContext(options = {}) {
   const sessionList = fakeSessionList(options.sessions ?? sessionsSnapshot(baseCatalogs(), baseSummaries()))
   const blocks = fakeComposerBlocks()
   const localeListeners = new Set()
+  const tabTypeListeners = new Set()
   const state = {
     language: options.language ?? 'en',
     hasSubagentChat: options.hasSubagentChat !== false,
@@ -523,6 +714,7 @@ function fakeClientContext(options = {}) {
     injectionEntries: [],
     sessionList,
     blocks,
+    tabTypeListenerCount: () => tabTypeListeners.size,
   }
   const ctx = {
     state,
@@ -532,6 +724,10 @@ function fakeClientContext(options = {}) {
     },
     setSessions(sessions) {
       sessionList.set(sessions)
+    },
+    setSubagentChatAvailability(available) {
+      state.hasSubagentChat = available
+      for (const listener of [...tabTypeListeners]) listener()
     },
     effect(callback, label) {
       state.effects.push(label)
@@ -588,6 +784,10 @@ function fakeClientContext(options = {}) {
         const entry = { definition, disposed: false }
         state.tabTypes.push(entry)
         return () => { entry.disposed = true }
+      },
+      subscribe(listener) {
+        tabTypeListeners.add(listener)
+        return () => { tabTypeListeners.delete(listener) }
       },
       claim(address, kind) {
         state.claimCalls.push({ address, kind })
@@ -783,13 +983,38 @@ function mount(options = {}) {
   const body = ctx.state.registered.find(item => item.options.name === 'sidebar.right.pane.tab')
   const face = body.options.inject()
   const t = ctx.locale.bind(body.options.locale)
-  const sessions = ctx.state.sessionList.getSnapshot()
+  const sessionList = ctx.state.sessionList
+  const sessions = sessionList.getSnapshot()
   const statuses = options.statuses ?? baseStatuses()
-  const instance = react.mount(body.component, {
+  const statusStore = fakeStatusList(statuses)
+  const tabVisibility = fakeBooleanStore(options.tabVisible ?? true)
+  const useTabInfo = () => {
+    const visible = react.React.useSyncExternalStore(tabVisibility.subscribe, tabVisibility.getSnapshot)
+    return { tab: { visible } }
+  }
+  let panelRenders = 0
+  const Panel = props => {
+    panelRenders += 1
+    return body.component(props)
+  }
+  const instance = react.mount(Panel, {
     ...face,
     sessionId: options.sessionId ?? ROOT,
-    useSessions: selector => selector(sessions),
-    useSessionStatus: selector => selector(statuses),
+    useSessions: (selector, equality) => react.React.useSyncExternalStoreWithSelector(
+      sessionList.subscribe,
+      sessionList.getSnapshot,
+      undefined,
+      typeof selector === 'function' ? selector : state => state,
+      equality,
+    ),
+    useSessionStatus: (selector, equality) => react.React.useSyncExternalStoreWithSelector(
+      statusStore.subscribe,
+      statusStore.getSnapshot,
+      undefined,
+      typeof selector === 'function' ? selector : state => state,
+      equality,
+    ),
+    useTabInfo,
     t,
   })
   const rows = () => findAll(instance.tree, node => node.props?.['data-dsors-row'] !== undefined)
@@ -801,10 +1026,13 @@ function mount(options = {}) {
     t,
     sessions,
     statuses,
+    statusStore,
+    tabVisibility,
     opened: ctx.state.openResources,
     config,
     chatRef: ctx.state.chatRef,
     instance,
+    panelRenders: () => panelRenders,
     tree: () => instance.tree,
     rows,
     row,
@@ -814,6 +1042,11 @@ function mount(options = {}) {
       const node = row(id)
       return node === undefined ? '' : renderedText(node)
     },
+    setSessions: next => ctx.setSessions(next),
+    setStatuses: next => statusStore.set(next),
+    setTabVisible: next => tabVisibility.set(next),
+    setSubagentChat: available => ctx.setSubagentChatAvailability(available),
+    setDocumentVisibility: state => setDocumentVisibility(state),
   }
 }
 
@@ -1070,10 +1303,27 @@ const clientSource = read('client.js')
 const react = createReactStub()
 const requested = []
 const clientWindow = { __reloads: 0 }
+const documentListeners = new Set()
+const fakeDocument = {
+  visibilityState: 'visible',
+  addEventListener(type, listener) {
+    if (type === 'visibilitychange') documentListeners.add(listener)
+  },
+  removeEventListener(type, listener) {
+    if (type === 'visibilitychange') documentListeners.delete(listener)
+  },
+}
+/** Drive the browser visibility source used by the existing client VM. */
+function setDocumentVisibility(state) {
+  if (fakeDocument.visibilityState === state) return
+  fakeDocument.visibilityState = state
+  for (const listener of [...documentListeners]) listener()
+}
 let captured
 clientWindow.__ModuleLoader__ = { load: options => { captured = options } }
 const clientVm = createContext({
   window: clientWindow,
+  document: fakeDocument,
   console,
   Date: TestDate,
   URLSearchParams,
@@ -1304,6 +1554,7 @@ await check('apply disposal removes the tab type, slots, composer blocks, and co
   assert.equal(ctx.state.injectionEntries.every(entry => entry.disposed), true, 'a slot injection survived teardown')
   assert.equal(ctx.state.chatRef.listenerCount(), 0, 'the config subscription survived teardown')
   assert.equal(ctx.state.sessionList.listenerCount(), 0, 'the Session-list subscription survived teardown')
+  assert.equal(ctx.state.tabTypeListenerCount(), 0, 'the chat-tab availability subscription survived teardown')
   for (const id of ['s-a', 's-b', 's-c', 's-d']) {
     assert.equal(ctx.state.blocks.getSnapshot(id), undefined, `owned block ${id} survived teardown`)
     assert.equal(ctx.state.blocks.subscriberCount(id), 0, `block-store subscription ${id} survived teardown`)
@@ -1609,6 +1860,163 @@ await check('a running row ticks elapsed time once per second and clears the int
   }
 })
 
+await check('panel selectors ignore unrelated list and status facts and update rows without re-claiming', () => {
+  const ui = mount()
+  try {
+    const initialRenders = ui.panelRenders()
+    const initialClaims = ui.ctx.state.claimCalls.length
+    assert.ok(initialClaims >= 4, 'the initial render must claim each local address once')
+
+    const unrelatedSummaries = baseSummaries()
+    unrelatedSummaries[ROOT] = summary(ROOT, {
+      title: 'Root conversation',
+      projectionValues: {
+        tokenUsage: { uncachedInputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4 },
+      },
+    })
+    ui.setSessions(sessionsSnapshot(baseCatalogs(), unrelatedSummaries))
+    assert.equal(ui.panelRenders(), initialRenders, 'an unrelated list emission must not rerender the panel')
+    assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'an unrelated list emission must not claim')
+
+    const unrelatedStatuses = new Map()
+    for (const [id, status] of ui.statuses) {
+      unrelatedStatuses.set(id, { ...status, completionUnread: true, completionFailed: true })
+    }
+    ui.setStatuses(unrelatedStatuses)
+    assert.equal(ui.panelRenders(), initialRenders, 'unrelated status facts must not rerender the panel')
+    assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'unrelated status facts must not claim')
+
+    const childSummaries = baseSummaries()
+    const child = childSummaries['s-a']
+    childSummaries['s-a'] = {
+      ...child,
+      projectionValues: {
+        ...child.projectionValues,
+        tokenUsage: { ...child.projectionValues.tokenUsage, outputTokens: 950 },
+      },
+    }
+    ui.setSessions(sessionsSnapshot(baseCatalogs(), childSummaries))
+    assert.ok(ui.panelRenders() > initialRenders, 'changed row content must rerender the panel')
+    assert.ok(ui.rowText('s-a').includes('1075 tokens'), `changed token total missing: ${ui.rowText('s-a')}`)
+    assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'a relevant rerender must reuse cached availability')
+
+    const relevantRenders = ui.panelRenders()
+    const stopped = new Map(ui.statusStore.getSnapshot())
+    stopped.set('s-a', { ...(stopped.get('s-a') ?? {}), running: false })
+    ui.setStatuses(stopped)
+    assert.ok(ui.panelRenders() > relevantRenders, 'a changed running leaf must rerender the panel')
+    assert.equal(ui.row('s-a').props['data-dsors-state'], 'idle')
+    assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'a status-only rerender must not claim')
+
+    const beforeCatalog = ui.ctx.state.claimCalls.length
+    const catalogs = baseCatalogs()
+    catalogs[ROOT].push(entry('s-new', { label: '' }))
+    const summaries = baseSummaries()
+    summaries['s-new'] = summary('s-new', { title: 'Fresh title', origin: 'subagent' })
+    const catalogRenders = ui.panelRenders()
+    ui.setSessions(sessionsSnapshot(catalogs, summaries))
+    assert.ok(ui.panelRenders() > catalogRenders, 'a new catalog row must rerender the panel')
+    assert.ok(ui.rowText('s-new').includes('Fresh title'), `new row label missing: ${ui.rowText('s-new')}`)
+    assert.equal(ui.ctx.state.claimCalls.length, beforeCatalog + 1,
+      'only a new row address should be claimed once')
+
+    const renamedSummaries = { ...summaries, 's-new': summary('s-new', { title: 'Renamed title', origin: 'subagent' }) }
+    const renameRenders = ui.panelRenders()
+    ui.setSessions(sessionsSnapshot(catalogs, renamedSummaries))
+    assert.ok(ui.panelRenders() > renameRenders, 'a changed summary title must rerender the panel')
+    assert.ok(ui.rowText('s-new').includes('Renamed title'), `renamed row label missing: ${ui.rowText('s-new')}`)
+    assert.equal(ui.ctx.state.claimCalls.length, beforeCatalog + 1,
+      'renaming an existing row must reuse its cached availability')
+  } finally {
+    ui.instance.unmount()
+  }
+})
+
+await check('the interval pauses while the progress tab or page is hidden and ticks only update clock rows', () => {
+  const saved = clock.now
+  let ui = null
+  try {
+    clock.now = NOW
+    const start = intervals.length
+    ui = mount({ tabVisible: false })
+    assert.equal(intervals.slice(start).length, 0, 'a hidden tab must not schedule an interval')
+    const hiddenRenders = ui.panelRenders()
+
+    ui.setTabVisible(true)
+    let scheduled = intervals.slice(start)
+    assert.equal(scheduled.length, 1, 'revealing the tab must start exactly one interval')
+    assert.equal(scheduled[0].ms, 1000)
+    const shownRenders = ui.panelRenders()
+    assert.ok(shownRenders > hiddenRenders, 'tab visibility must rerender the panel')
+
+    clock.now = NOW + 65000
+    scheduled[0].fn()
+    assert.ok(ui.rowText('s-a').includes('2:10'), `s-a elapsed did not update: ${ui.rowText('s-a')}`)
+    assert.equal(ui.panelRenders(), shownRenders, 'a clock tick must not rerender the panel root')
+
+    ui.setTabVisible(false)
+    assert.equal(scheduled[0].cleared, true, 'hiding the tab must clear the interval')
+    assert.equal(intervals.slice(start).length, 1, 'hiding the tab must not schedule another interval')
+
+    clock.now = NOW + 125000
+    ui.setTabVisible(true)
+    scheduled = intervals.slice(start)
+    assert.equal(scheduled.length, 2, 'revealing the tab again must start a new interval')
+    assert.ok(ui.rowText('s-a').includes('3:10'), `revealing the tab did not refresh elapsed: ${ui.rowText('s-a')}`)
+
+    ui.setDocumentVisibility('hidden')
+    assert.equal(scheduled[1].cleared, true, 'hiding the page must clear the interval')
+    const beforeShow = intervals.length
+    ui.setDocumentVisibility('visible')
+    const resumed = intervals.slice(beforeShow).filter(handle => handle.cleared === false)
+    assert.ok(resumed.length > 0, 'showing the page must start a new interval')
+    assert.ok(ui.rowText('s-a').includes('3:10'), 'showing the page must refresh elapsed immediately')
+
+    clock.now = NOW + 200000
+    const ours = resumed.find(handle => {
+      handle.fn()
+      return ui.rowText('s-a').includes('4:25')
+    })
+    assert.ok(ours !== undefined, 'this panel must resume its own interval after the page becomes visible')
+  } finally {
+    if (ui !== null) ui.instance.unmount()
+    setDocumentVisibility('visible')
+    clock.now = saved
+  }
+})
+
+await check('openability caches claims per address and invalidates when the chat-tab registry changes', () => {
+  const ui = mount()
+  try {
+    assert.ok(ui.buttons().length > 0, 'available chat rows must be openable')
+    const initialClaims = ui.ctx.state.claimCalls.length
+    const initialRenders = ui.panelRenders()
+    const stopped = new Map(ui.statusStore.getSnapshot())
+    stopped.set('s-a', { ...(stopped.get('s-a') ?? {}), running: false })
+    ui.setStatuses(stopped)
+    assert.ok(ui.panelRenders() > initialRenders)
+    assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'a status rerender must reuse cached availability')
+
+    ui.setSubagentChat(false)
+    assert.equal(ui.buttons().length, 0, 'rows must become read-only when the chat tab type disappears')
+    assert.ok(ui.rows().length > 0, 'rows must remain readable without the chat tab type')
+    assert.ok(ui.ctx.state.claimCalls.length > initialClaims, 'the registry change must invalidate cached claims')
+    const unavailableClaims = ui.ctx.state.claimCalls.length
+    const unavailableRenders = ui.panelRenders()
+    const started = new Map(ui.statusStore.getSnapshot())
+    started.set('s-a', { ...(started.get('s-a') ?? {}), running: true })
+    ui.setStatuses(started)
+    assert.ok(ui.panelRenders() > unavailableRenders)
+    assert.equal(ui.ctx.state.claimCalls.length, unavailableClaims, 'negative availability must be cached too')
+
+    ui.setSubagentChat(true)
+    assert.ok(ui.buttons().length > 0, 'rows must become openable when the chat tab type returns')
+    assert.ok(ui.ctx.state.claimCalls.length > unavailableClaims, 'returning availability must recheck claims')
+  } finally {
+    ui.instance.unmount()
+  }
+})
+
 await check('an empty Session shows the localized empty state and a pending catalog shows loading', () => {
   const emptySessions = sessionsSnapshot({ [ROOT]: [] }, { [ROOT]: summary(ROOT) })
   const empty = mount({ sessions: emptySessions, statuses: new Map() })
@@ -1883,16 +2291,63 @@ await check('a pre-existing foreign block is preserved and unload clears only ow
   assert.equal(ctx.state.blocks.getSnapshot('foreign').reason, 'Foreign reason')
 })
 
+await check('unrelated list emissions skip per-target block work while foreign overwrites still reassert', () => {
+  const sessions = blockList({
+    main: { title: 'Main' },
+    a: { title: 'A', origin: 'subagent' },
+    b: { title: 'B', origin: 'subagent' },
+    c: { title: 'C', origin: 'subagent' },
+  })
+  const ctx = freshClientContext({ sessions })
+  const initialCalls = ctx.state.blocks.calls.length
+  const initialStoreFor = ctx.state.blocks.storeForCalls()
+  assert.ok(initialStoreFor > 0, 'the initial pass must look up each target block store')
+
+  // Same ordered target set, same reason: new summaries and an unrelated main change only.
+  ctx.setSessions(blockList({
+    main: { title: 'Main changed', projectionValues: { tokenUsage: { outputTokens: 10 } } },
+    a: { title: 'A changed', origin: 'subagent' },
+    b: { title: 'B changed', origin: 'subagent' },
+    c: { title: 'C changed', origin: 'subagent' },
+  }))
+  assert.equal(ctx.state.blocks.storeForCalls(), initialStoreFor,
+    'an unchanged target set must not revisit per-target block stores')
+  assert.equal(ctx.state.blocks.calls.length, initialCalls,
+    'an unrelated list emission must not write any composer block')
+  for (const id of ['a', 'b', 'c']) {
+    assert.deepEqual(plain(ctx.state.blocks.getSnapshot(id)), { reason: BLOCK_REASON_EN })
+  }
+
+  // A foreign overwrite must still trigger a recheck without being overwritten.
+  const beforeForeign = ctx.state.blocks.storeForCalls()
+  ctx.state.blocks.set('a', { reason: 'Foreign reason' })
+  assert.equal(ctx.state.blocks.getSnapshot('a').reason, 'Foreign reason')
+  assert.ok(ctx.state.blocks.storeForCalls() > beforeForeign, 'a foreign overwrite must recheck target stores')
+  ctx.state.blocks.set('a', undefined)
+  assert.deepEqual(plain(ctx.state.blocks.getSnapshot('a')), { reason: BLOCK_REASON_EN },
+    'the owned block must return when the foreign block clears')
+  assert.equal(ctx.state.blocks.calls.some(call => call.forget === true), false,
+    'the plugin must never forget another owner\'s block store')
+  for (const dispose of ctx.state.disposers) dispose()
+})
+
 /* ══ 7. source hygiene and documentation ══════════════════════════════════ */
 
-await check('the client bundle has no DOM hacks, polling, or click interception', () => {
+await check('the client bundle has no DOM hacks, polling, or click interception beyond guarded page visibility', () => {
   for (const needle of [
-    'document.', 'addEventListener', 'querySelector', 'innerHTML', 'outerHTML',
+    'document.', 'querySelector', 'innerHTML', 'outerHTML',
     'dangerouslySetInnerHTML', 'fetch(', 'XMLHttpRequest', 'openSession', '.openTab(',
     'sidebarRight.mounted', 'setTimeout(',
   ]) {
     assert.equal(clientSource.includes(needle), false, `client.js must not contain ${needle}`)
   }
+  assert.equal((clientSource.match(/\.addEventListener\(/g) ?? []).length, 1,
+    'only the guarded visibilitychange listener may attach a DOM event')
+  assert.equal((clientSource.match(/\.removeEventListener\(/g) ?? []).length, 1,
+    'the visibility listener must be removed on cleanup')
+  assert.match(clientSource, /\.addEventListener\('visibilitychange', listener\)/)
+  assert.match(clientSource, /\.removeEventListener\('visibilitychange', listener\)/)
+  assert.match(clientSource, /typeof document === 'undefined'/, 'the visibility source must be headless-safe')
   assert.equal((clientSource.match(/setInterval\(/g) ?? []).length, 1, 'exactly one interval is created')
   assert.equal((clientSource.match(/clearInterval\(/g) ?? []).length, 1, 'exactly one cleanup clears it')
   assert.match(clientSource, /clearInterval\(timer\)/)
@@ -1916,6 +2371,8 @@ await check('README files and metadata describe the progress tab, native compose
     'foreign block', 'forget', 'placeholder', 'no replacement composer',
     'localized block reason', 'never hidden or rewritten', 'Opening from this panel',
     'pre-blocks the decoded child Session', 'best-effort bridge',
+    'Performance', 'no polling loop', 'useTabInfo().tab.visible', 'visibilitychange',
+    'ctx.sidebarRightTabs.subscribe', 'clock-isolated ticks',
   ]) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
@@ -1931,6 +2388,8 @@ await check('README files and metadata describe the progress tab, native compose
     'projectionValues.subagent', 'byId', '外部屏蔽', '插件从不调用', '占位',
     '替代输入框', '本地化屏蔽原因', '不会被隐藏或改写', '从本面板打开子会话',
     '预屏蔽原生输入框', '尽力桥接',
+    '性能', '轮询循环', 'useTabInfo().tab.visible', 'visibilitychange',
+    'ctx.sidebarRightTabs.subscribe', '时钟隔离',
   ]) {
     assert.ok(readmeZh.includes(needle), `README.zh.md is missing "${needle}"`)
   }
@@ -1992,6 +2451,9 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and nati
     'priority `1`', 'priority `-10`', 'foreign block', 'placeholder',
     'byId', "origin === 'subagent'", "origin === 'side'", 'projectionValues.subagent',
     'beforeOpen', 'pre-open hook', 'best-effort',
+    'Performance and event budget', 'useTabInfo', 'chatAvailability', 'visibilitychange',
+    'sidebarRightTabs.subscribe', 'sameSessionView', 'createSessionViewSelector',
+    'createChatAvailability', 'ClockRow', 'usesClock',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }
@@ -1999,7 +2461,7 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and nati
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */
 
-const passed = checks - failures.length - skips
+const passed = checks - failures.length - skips.length
 if (failures.length > 0) {
   process.stdout.write(`\n${passed} of ${checks} checks passed${skips.length > 0 ? `, ${skips.length} skipped` : ''}; failed checks:\n`)
   for (const failure of failures) process.stdout.write(`  - ${failure.label}: ${failure.message}\n`)

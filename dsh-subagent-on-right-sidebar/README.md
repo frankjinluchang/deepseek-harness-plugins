@@ -63,9 +63,11 @@ intercept its row clicks or register a Session-panel activity.
 - **Elapsed time.** The row shows `subagentTiming.settledMs` plus the open-turn
   time (`active.since` to `now` while running; `active.through` otherwise), or
   `settledMs` alone when no turn is active. Values are computed from the
-  snapshot without mutating it. While a running row exists, the panel refreshes
-  its clock once per second; the interval is cleared when the tab unmounts and
-  when no running row remains.
+  snapshot without mutating it. While the progress tab is visible and a running
+  row exists, the panel refreshes live elapsed leaves once per second; the
+  interval also pauses while the browser document is hidden, is cleared on
+  unmount, and only rows whose elapsed display depends on the current time
+  rerender on a tick.
 - **Tokens.** The row sums the four durable provider-usage buckets
   (`uncachedInputTokens`, `outputTokens`, `cacheReadTokens`,
   `cacheWriteTokens`) when the child's summary carries `tokenUsage`.
@@ -79,6 +81,51 @@ intercept its row clicks or register a Session-panel activity.
 - **Text safety.** Labels are model- or user-written strings rendered as React
   text children, never as HTML. An openable row's `aria-label` includes the
   label, state, elapsed time, and token total.
+
+## Performance
+
+The bundle owns no polling loop, route, or plugin-owned Session store. Its work
+is event-driven:
+
+- **Selective subscriptions.** The panel consumes `useSessions` through a stable
+  selector and leaf equality. It selects only display-relevant row fields and
+  `.running` status leaves, reuses compact row objects when their inputs are
+  unchanged, and ignores unrelated list/status emissions. Chat-tab availability
+  is cached per address and invalidated by `ctx.sidebarRightTabs.subscribe`, so
+  row renders do not re-`claim` each address.
+- **Clock isolation and visibility.** The single one-second interval exists only
+  while the progress tab is visible (`useTabInfo().tab.visible`), the browser
+  document is not hidden, and a running row exists. It writes an isolated clock
+  store; only rows whose elapsed value depends on `now` subscribe to it. Static
+  rows and the panel root do not rerender on ticks. Revealing the tab or page
+  refreshes elapsed when visible again; hiding either clears the interval without
+  unmounting the panel, so scroll and focus are preserved. The only DOM listener
+  is the guarded, headless-safe `visibilitychange` subscription used for this.
+- **Block-effect dedupe.** The composer-block effect still scans
+  `ctx.sessions.list.byId` on each list emission (the target identity check),
+  but reconciles per-target block stores only when the ordered target set,
+  off/on state, localized reason, or a target block store changes. Target
+  block stores stay subscribed so foreign overwrites are observed and kept,
+  and the plugin's block is reasserted after a foreign clear.
+- **Outside the bundle.** Native Session-list/status rebuilds that trigger
+  emissions, React reconciliation, DOM/paint, and browser GC remain outside the
+  plugin's control. The figures below are plugin-side only from a hermetic Node
+  VM with a React double; a live browser profile was not available in this
+  environment, so they are not a whole-page CPU claim.
+
+Independent same-harness before/after medians are shown below (plugin-side
+only; timer rows are ms/tick). They do not include a live browser profile,
+native Session-list/status rebuilds, real React reconciliation, DOM/paint, or
+browser GC, and are not a whole-page CPU claim.
+
+| Path | Before | After |
+| --- | --- | --- |
+| Root block effect, 2,104 Sessions / 1,375 sub-agents, unrelated list update | 0.283 ms/update; 1,375 target store lookups per emission | 0.134 ms/update; 0 target store lookups |
+| Panel, 1,000 Sessions / 100 rows, unrelated list update | 0.652 ms/update; 1 panel render; 100 claims | 0.073 ms/update; 0 panel renders; 0 claims |
+| Panel, same, unrelated status update | 0.575 ms/update; 1 panel render | 0.030 ms/update; 0 panel renders |
+| Panel, same, relevant child-token update | 0.627 ms/update; 1 panel render; 100 claims | 0.565 ms/update; 1 panel render; 0 claims |
+| Panel, same, timer tick, 10 running of 100 | 0.572 ms/tick | 0.049 ms/tick |
+| Panel, same, timer tick, 100 running | 0.600 ms/tick; 1 panel-root render per tick | 0.529 ms/tick; 0 panel-root renders; necessary running elapsed updates remain |
 
 ## Sub-agent chat lock (default off)
 
@@ -188,11 +235,14 @@ when the sub-agent chat view is available, whether chat is on or off.
   active docked right-Sidebar pane. The progress tab stays open, and no new pane
   or column is requested. The bundle does not pass `replaceTab`, `paneId`,
   `destination`, or `revealIfOpened: false`.
-- Availability is checked before a row becomes a button, through
-  `ctx.sidebarRightTabs.claim(address, 'subagentchat')`. When the shipped
-  sub-agent chat type is unavailable, local rows stay plain read-only rows and no
-  open call is made; when it is available they are buttons regardless of the
-  **Allow sub-agent chat** setting.
+- Availability is checked through
+  `ctx.sidebarRightTabs.claim(address, 'subagentchat')` before a row can become
+  a button, cached per address, and invalidated when
+  `ctx.sidebarRightTabs.subscribe` reports a tab-registry change. A row
+  rerender for token/status data therefore reuses the cached answer; when the
+  shipped sub-agent chat type is unavailable, local rows stay plain read-only
+  rows and no open call is made; when it is available they are buttons
+  regardless of the **Allow sub-agent chat** setting.
 - External sub-agents have no local Session and no address: they are always
   listed read-only.
 - The policy is isolated from the progress data and the renderer, so the live
@@ -224,11 +274,13 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-subagent-on-right-sideba
 The suite is hermetic: it parses the manifest, the bundle patch (with the
 checkout's js-yaml), the locale files, the Host/Client identity pair, the
 schemastery Config, and the contract; it mounts the real `client.js` in a VM
-with a fake `window.__ModuleLoader__`, a React stub, fake Session/status
-snapshots, a fake native composer-block registry with per-Session stores and
-subscriptions, a live Session-list store, locale subscription, config reference,
+with a fake `window.__ModuleLoader__`, a React stub, fake live Session-list and
+status stores, a fake native composer-block registry with per-Session stores and
+subscriptions, locale subscription, config reference,
 and a settings-form double. It drives the recursive active/finished/inactive
-data, elapsed computation, the one-second timer and its cleanup, the exact
+data, elapsed computation, selector equality for unrelated list/status facts,
+the one-second timer, its tab/document visibility pause/resume and cleanup,
+clock-isolated ticks, cached availability invalidation, the exact
 child-chat address and tab-opening options (`preferNewPane: false`, no new
 pane), row opening while chat is off plus the unavailable-sub-agent-chat-view
 notice guard, the best-effort pre-open child block (including a foreign block
@@ -238,7 +290,8 @@ accepted/refused/failed saves, and the native composer blocks: identity from
 list origin and descriptor projection (including team members, one-shot
 children, main/side Sessions, and null identities), chat-on clearing, foreign
 blocks preserved across overwrite, Session removal and unload, Session-list
-additions/removals/identity changes, live config and locale updates, and the
+additions/removals/identity changes, the no-op path for unrelated list
+emissions while foreign blocks still reassert, live config and locale updates, and the
 structural check that the bundle registers no composer, history, content, input
 dock, or footer slot and no custom composer/footer component. A live Host,
 profile installation, and browser rendering are the installer's checks, not
@@ -294,7 +347,8 @@ this file's.
 - External sub-agents have no local Session: no elapsed time, tokens, or open
   action is shown for them.
 - The clock labels are language-neutral `m:ss` / `h:mm:ss`; elapsed precision is
-  one second and only advances while a panel with a running row is mounted.
+  one second and only advances while a panel with a running row is mounted and
+  both the progress tab and the page are visible.
 - There is no persisted expansion, filtering, or search; DSH owns saved
   right-Sidebar layout per Session.
 - Opening a child chat depends only on the shipped `subagentchat` tab type being

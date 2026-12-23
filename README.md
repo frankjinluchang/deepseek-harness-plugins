@@ -118,7 +118,7 @@ node dsh-global-tps/verify.mjs                 # 64 checks passed
 node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
 node dsh-llm-api-call-tuning/verify.mjs        # 169 passed, 0 failed, 0 skipped (169 checks)
 node dsh-session-archiver/verify.mjs           # 55 checks passed
-node dsh-subagent-on-right-sidebar/verify.mjs  # 52 checks passed
+node dsh-subagent-on-right-sidebar/verify.mjs  # 56 checks passed
 node dsh-use-repo-tmp/verify.mjs               # 14 checks passed
 ```
 

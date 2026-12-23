@@ -62,7 +62,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
+    const { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } = React;
 
     /** Dictionary namespace: the bundle row id. */
     const NS = 'subagent-on-right-sidebar';
@@ -76,6 +76,64 @@ window.__ModuleLoader__.load({
     /** Shipped ui-subagent resource kind and address; this bundle opens it, never registers it. */
     const CHAT_KIND = 'subagentchat';
     const CHAT_ADDRESS_PREFIX = 'dsh-resource://subagentchat/session/';
+
+    /** Shared empty status selection so a rowless panel never allocates a new one. */
+    const EMPTY_STATUS_VALUES = [];
+    /** No-op availability source for a bare mount that omits the injected face. */
+    const NO_AVAILABILITY_SOURCE = {
+      subscribe: () => () => {},
+      getSnapshot: () => 0,
+    };
+    /** Fallback reader when a bare mount omits the slot framework's tab-info hook. */
+    function readNoTabInfo() { return undefined; }
+
+    /**
+     * Browser visibility source. Headless/VM contexts have no document, so the
+     * source is always visible and its subscribe is a no-op. A single guarded
+     * visibilitychange listener keeps the 1s clock paused while the page is
+     * hidden; there are no DOM queries, click handlers, or scroll/focus writes.
+     * @param {() => void} listener - invalidation callback.
+     * @returns {() => void} unsubscribe callback.
+     */
+    function subscribeDocumentVisibility(listener) {
+      if (typeof document === 'undefined') return () => {};
+      const doc = document;
+      if (typeof doc.addEventListener !== 'function') return () => {};
+      doc.addEventListener('visibilitychange', listener);
+      return () => {
+        if (typeof doc.removeEventListener === 'function') doc.removeEventListener('visibilitychange', listener);
+      };
+    }
+
+    /** @returns {boolean} whether the browser document is not hidden. */
+    function getDocumentVisibility() {
+      if (typeof document === 'undefined') return true;
+      const doc = document;
+      return doc.visibilityState !== 'hidden';
+    }
+
+    /**
+     * Tiny isolated clock store: the panel interval writes it, only rows that
+     * need live elapsed time subscribe, and static rows never re-render.
+     * @param {number} initial - initial epoch ms.
+     * @returns {{ getSnapshot: () => number, subscribe: (listener: () => void) => () => void, setNow: (next: number) => void }} the clock store.
+     */
+    function createClockStore(initial) {
+      let now = initial;
+      const listeners = new Set();
+      return {
+        getSnapshot: () => now,
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+        setNow(next) {
+          if (next === now) return;
+          now = next;
+          for (const listener of [...listeners]) listener();
+        },
+      };
+    }
 
     /** English dictionary; locale/en.json carries the same keys. */
     const en = {
@@ -213,24 +271,35 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     };
 
     /**
-     * Elapsed milliseconds of one child from its durable timing projection.
-     * Running children add the open-turn time since `active.since` up to `now`;
-     * settled children stop at `active.through` or use `settledMs` alone. Reads
-     * the object without mutating it.
-     * @param {object | undefined} timing - the child's `subagentTiming` value.
-     * @param {boolean} running - whether the child is running now.
-     * @param {number} now - epoch ms used for a running child.
-     * @returns {number | undefined} elapsed ms, or undefined without a timing value.
+     * Elapsed milliseconds of one compact row. Rows with a closed timing
+     * window and non-running rows with a bounded active window never read
+     * `now`; only live rows marked `usesClock` are recomputed by the clock.
+     * @param {object} row - compact static row with timing leaf fields.
+     * @param {boolean} running - whether the child runs now.
+     * @param {number} now - epoch ms used only for live elapsed rows.
+     * @returns {number | undefined} elapsed ms, or undefined without timing.
      */
-    function elapsedOf(timing, running, now) {
-      if (timing === undefined || timing === null) return undefined;
-      const settled = Number.isFinite(timing.settledMs) ? timing.settledMs : 0;
-      if (timing.active === undefined || timing.active === null) return settled;
-      const since = Number.isFinite(timing.active.since) ? timing.active.since : now;
+    function elapsedFromRow(row, running, now) {
+      if (!row.hasTiming) return undefined;
+      if (!row.hasActive) return row.settledMs;
+      const since = row.activeSince !== undefined ? row.activeSince : now;
       const end = running
         ? now
-        : (Number.isFinite(timing.active.through) ? timing.active.through : now);
-      return settled + Math.max(0, end - since);
+        : (row.activeThrough !== undefined ? row.activeThrough : now);
+      return row.settledMs + Math.max(0, end - since);
+    }
+
+    /**
+     * Whether a row's elapsed value depends on the current time. Both live
+     * open-turn rows and malformed windows that fall back to `now` subscribe
+     * to the isolated clock; every other row stays static.
+     * @param {object} row - compact static row.
+     * @param {boolean} running - whether the child runs now.
+     * @returns {boolean} whether the row needs clock ticks.
+     */
+    function rowUsesClock(row, running) {
+      if (!row.hasTiming || !row.hasActive) return false;
+      return row.activeSince === undefined || running || row.activeThrough === undefined;
     }
 
     /**
@@ -255,20 +324,13 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      */
     function tokenTotal(usage) {
       if (usage === undefined || usage === null) return undefined;
-      const buckets = [usage.uncachedInputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens];
-      if (!buckets.some(value => Number.isFinite(value))) return undefined;
-      return buckets.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
-    }
-
-    /**
-     * Live running state: the status table first, then the Session-list row,
-     * matching the shipped subagent catalog's rule.
-     * @param {object | undefined} summary - the child's Session summary.
-     * @param {object | undefined} status - the child's live status entry.
-     * @returns {boolean} whether the child runs now.
-     */
-    function isRunning(summary, status) {
-      return (status?.running ?? summary?.running) === true;
+      let total = 0;
+      let present = false;
+      if (Number.isFinite(usage.uncachedInputTokens)) { total += usage.uncachedInputTokens; present = true; }
+      if (Number.isFinite(usage.outputTokens)) { total += usage.outputTokens; present = true; }
+      if (Number.isFinite(usage.cacheReadTokens)) { total += usage.cacheReadTokens; present = true; }
+      if (Number.isFinite(usage.cacheWriteTokens)) { total += usage.cacheWriteTokens; present = true; }
+      return present ? total : undefined;
     }
 
     /**
@@ -279,9 +341,10 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      * @returns {string} the display label.
      */
     function labelOf(entry, summary) {
-      for (const candidate of [entry.label, entry.name, summary?.title, summary?.displayTitle]) {
-        if (typeof candidate === 'string' && candidate.trim() !== '') return candidate;
-      }
+      if (typeof entry.label === 'string' && entry.label.trim() !== '') return entry.label;
+      if (typeof entry.name === 'string' && entry.name.trim() !== '') return entry.name;
+      if (typeof summary?.title === 'string' && summary.title.trim() !== '') return summary.title;
+      if (typeof summary?.displayTitle === 'string' && summary.displayTitle.trim() !== '') return summary.displayTitle;
       return entry.id;
     }
 
@@ -420,6 +483,88 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
+     * Address-keyed availability cache for the shipped chat tab type. The tab
+     * registry changes rarely; subscribing to it invalidates negative/positive
+     * answers so rows become openable (or read-only) without per-row claims.
+     * The returned revision source lets the panel re-render when availability
+     * changes. A failed registry subscribe degrades to unchecked cache entries
+     * rather than breaking row rendering.
+     * @param {{ check?: (address: string) => boolean, subscribeRegistry?: (listener: () => void) => (() => void) | void }} [options]
+     * @returns {{ isAvailable: (address: string) => boolean, getSnapshot: () => number, subscribe: (listener: () => void) => () => void, dispose: () => void }} availability source.
+     */
+    function createChatAvailability(options = {}) {
+      const check = typeof options.check === 'function' ? options.check : undefined;
+      const subscribeRegistry = typeof options.subscribeRegistry === 'function' ? options.subscribeRegistry : undefined;
+      const cache = new Map();
+      const listeners = new Set();
+      let revision = 0;
+      let disposed = false;
+      let stopRegistry = null;
+
+      /** Notify panel subscribers without letting one failure break the rest. */
+      function notify() {
+        for (const listener of [...listeners]) {
+          try { listener(); } catch (_unavailable) {}
+        }
+      }
+
+      /** Tab types changed: drop cached claims and signal a re-render. */
+      function invalidate() {
+        if (disposed) return;
+        cache.clear();
+        revision += 1;
+        notify();
+      }
+
+      if (subscribeRegistry !== undefined) {
+        try {
+          const stop = subscribeRegistry(invalidate);
+          stopRegistry = typeof stop === 'function' ? stop : null;
+        } catch (_unavailable) {
+          stopRegistry = null;
+        }
+      }
+
+      return {
+        /**
+         * @param {string} address - chat resource address.
+         * @returns {boolean} whether the shipped chat type can be claimed.
+         */
+        isAvailable(address) {
+          if (typeof address !== 'string' || address === '') return false;
+          if (cache.has(address)) return cache.get(address);
+          let available = false;
+          if (check !== undefined) {
+            try { available = check(address) === true; } catch (_unavailable) { available = false; }
+          }
+          cache.set(address, available);
+          return available;
+        },
+        /** @returns {number} monotonic revision for useSyncExternalStore. */
+        getSnapshot: () => revision,
+        /**
+         * @param {() => void} listener - invalidation callback.
+         * @returns {() => void} unsubscribe callback.
+         */
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => { listeners.delete(listener); };
+        },
+        /** Drop the tab-registry subscription, cache, and panel listeners. */
+        dispose() {
+          if (disposed) return;
+          disposed = true;
+          if (stopRegistry !== null) {
+            try { stopRegistry(); } catch (_unavailable) {}
+          }
+          stopRegistry = null;
+          cache.clear();
+          listeners.clear();
+        },
+      };
+    }
+
+    /**
      * Whether one Session list row identifies a sub-agent Session. The list's
      * durable `origin` and the descriptor-backed `projectionValues.subagent`
      * identity both count; side chats are explicitly excluded so they remain
@@ -436,65 +581,274 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
-     * Pre-order walk over the held subagent catalogs, stopping at external
-     * leaves, `error`/`migration-required` child projections, summaries whose
-     * `formatStatus` is `migration-required`, and cycles. Pure: reads snapshots
-     * only.
-     * @param {object} sessions - `SessionListState` snapshot.
-     * @param {Map | undefined} statuses - `SessionStatusSnapshot` by Session id.
-     * @param {string} rootId - the panel's bound Session.
-     * @param {number} now - epoch ms for running elapsed time.
-     * @returns {object[]} flat rows in pre-order.
+     * Build the compact static row for one catalog entry. Timing leaves,
+     * tokens, label, and address are primitive/string fields so unrelated
+     * list updates can reuse an unchanged row object and equality can compare
+     * cheap leaves instead of whole projection objects.
+     * @param {object} entry - catalog entry.
+     * @param {string} parentId - immediate parent Session id.
+     * @param {number} depth - row nesting depth.
+     * @param {object | undefined} summary - child Session summary.
+     * @returns {object} compact row without live status.
      */
-    function collectRows(sessions, statuses, rootId, now) {
-      const rows = [];
-      const projections = sessions?.projectionsBySession ?? {};
-      const summaries = sessions?.byId ?? {};
-      const visited = new Set([rootId]);
-      /** @param {string} parentId - catalog owner. @param {number} depth - nesting depth. */
-      const visit = (parentId, depth) => {
-        const snapshot = projections[parentId];
-        if (snapshot === undefined || snapshot === null) return;
-        const entries = snapshot.values?.subagentCatalog;
-        if (!Array.isArray(entries)) return;
-        for (const entry of entries) {
-          if (entry === undefined || entry === null || typeof entry.id !== 'string' || entry.id === '') continue;
-          if (visited.has(entry.id)) continue;
-          visited.add(entry.id);
-          const summary = summaries[entry.id];
-          const status = typeof statuses?.get === 'function' ? statuses.get(entry.id) : undefined;
-          const external = entry.mode === 'external';
-          const running = external ? false : isRunning(summary, status);
-          const timing = external ? undefined : summary?.projectionValues?.subagentTiming;
-          const done = external ? false : timing?.lastTurnCompleted === true;
-          const elapsed = external || timing === undefined || timing === null
-            ? undefined
-            : elapsedOf(timing, running, now);
-          const tokens = external ? undefined : tokenTotal(summary?.projectionValues?.tokenUsage);
-          rows.push({
-            id: entry.id,
-            parentId,
-            depth,
-            label: labelOf(entry, summary),
-            mode: typeof entry.mode === 'string' ? entry.mode : 'unknown',
-            external,
-            running,
-            done,
-            state: external ? 'external' : running ? 'running' : done ? 'done' : 'idle',
-            elapsed,
-            tokens,
-            address: addressOf(parentId, entry),
-          });
-          if (external) continue;
-          if (summary?.formatStatus === 'migration-required') continue;
-          const childSnapshot = projections[entry.id];
-          if (childSnapshot === undefined || childSnapshot === null) continue;
-          if (childSnapshot.state === 'error' || childSnapshot.state === 'migration-required') continue;
-          visit(entry.id, depth + 1);
-        }
+    function staticRowOf(entry, parentId, depth, summary) {
+      const external = entry.mode === 'external';
+      const projectionValues = summary?.projectionValues;
+      const timing = external ? undefined : projectionValues?.subagentTiming;
+      const hasTiming = timing !== undefined && timing !== null;
+      const active = hasTiming ? timing.active : undefined;
+      const hasActive = active !== undefined && active !== null;
+      return {
+        id: entry.id,
+        parentId,
+        depth,
+        label: labelOf(entry, summary),
+        mode: typeof entry.mode === 'string' ? entry.mode : 'unknown',
+        external,
+        done: hasTiming && timing.lastTurnCompleted === true,
+        summaryRunning: external ? false : summary?.running,
+        tokens: external ? undefined : tokenTotal(projectionValues?.tokenUsage),
+        hasTiming,
+        settledMs: hasTiming && Number.isFinite(timing.settledMs) ? timing.settledMs : 0,
+        hasActive,
+        activeSince: hasActive && Number.isFinite(active.since) ? active.since : undefined,
+        activeThrough: hasActive && Number.isFinite(active.through) ? active.through : undefined,
+        address: addressOf(parentId, entry),
       };
-      visit(rootId, 0);
-      return rows;
+    }
+
+    /**
+     * Whether a cached compact row still matches the entry, position, and
+     * summary inputs it was derived from. The summary wrapper itself may be
+     * rebuilt on every emission, so compare the fields the row reads.
+     * @param {object | undefined} cached - cached row input record.
+     * @param {object} entry - current catalog entry.
+     * @param {string} parentId - current parent id.
+     * @param {number} depth - current depth.
+     * @param {object | undefined} summary - current summary.
+     * @returns {boolean} true when the cached row can be reused.
+     */
+    function staticRowInputsMatch(cached, entry, parentId, depth, summary) {
+      return cached !== undefined
+        && cached.entry === entry
+        && cached.parentId === parentId
+        && cached.depth === depth
+        && cached.title === summary?.title
+        && cached.displayTitle === summary?.displayTitle
+        && cached.summaryRunning === summary?.running
+        && cached.projectionValues === summary?.projectionValues
+        && cached.formatStatus === summary?.formatStatus;
+    }
+
+    /**
+     * Leaf equality for two compact static rows.
+     * @param {object} a - first row.
+     * @param {object} b - second row.
+     * @returns {boolean} whether the rows display the same durable state.
+     */
+    function sameStaticRow(a, b) {
+      if (a === b) return true;
+      if (a === null || a === undefined || b === null || b === undefined) return false;
+      return a.id === b.id
+        && a.parentId === b.parentId
+        && a.depth === b.depth
+        && a.label === b.label
+        && a.mode === b.mode
+        && a.external === b.external
+        && a.done === b.done
+        && a.summaryRunning === b.summaryRunning
+        && a.tokens === b.tokens
+        && a.hasTiming === b.hasTiming
+        && a.settledMs === b.settledMs
+        && a.hasActive === b.hasActive
+        && a.activeSince === b.activeSince
+        && a.activeThrough === b.activeThrough
+        && a.address === b.address;
+    }
+
+    /**
+     * Equality for a selected live view. `statusIds` and `hasAddress` are
+     * derived from rows; phase is the only non-row display input.
+     * @param {object | null} a - previous selected view.
+     * @param {object} b - next selected view.
+     * @returns {boolean} whether the panel needs no re-render.
+     */
+    function sameSessionView(a, b) {
+      if (a === b) return true;
+      if (a === null || a === undefined) return false;
+      if (a.rootId !== b.rootId || a.phase !== b.phase || a.hasAddress !== b.hasAddress) return false;
+      if (a.rows.length !== b.rows.length) return false;
+      for (let index = 0; index < a.rows.length; index += 1) {
+        if (!sameStaticRow(a.rows[index], b.rows[index])) return false;
+      }
+      return true;
+    }
+
+    /**
+     * Create a cached selector for one panel root. It walks held catalogs
+     * pre-order with the same boundaries as before, reuses unchanged compact
+     * rows, and returns the previous view object when leaf equality holds.
+     * @param {string} rootId - the panel's bound Session.
+     * @returns {{ selector: (sessions: object) => object, equality: (a: object, b: object) => boolean }} selector pair.
+     */
+    function createSessionViewSelector(rootId) {
+      let cachedView = null;
+      /** @type {Map<string, object>} */
+      const rowCache = new Map();
+
+      /**
+       * @param {object} sessions - `SessionListState` snapshot.
+       * @returns {object} selected compact view.
+       */
+      function selector(sessions) {
+        const projections = sessions?.projectionsBySession ?? {};
+        const summaries = sessions?.byId ?? {};
+        const rows = [];
+        const statusIds = [];
+        const visited = new Set([rootId]);
+        let hasAddress = false;
+
+        /**
+         * @param {string} parentId - catalog owner.
+         * @param {number} depth - nesting depth.
+         */
+        const visit = (parentId, depth) => {
+          const snapshot = projections[parentId];
+          if (snapshot === undefined || snapshot === null) return;
+          const entries = snapshot.values?.subagentCatalog;
+          if (!Array.isArray(entries)) return;
+          for (const entry of entries) {
+            if (entry === undefined || entry === null || typeof entry.id !== 'string' || entry.id === '') continue;
+            if (visited.has(entry.id)) continue;
+            visited.add(entry.id);
+            const summary = summaries[entry.id];
+            const cached = rowCache.get(entry.id);
+            let row;
+            if (staticRowInputsMatch(cached, entry, parentId, depth, summary)) {
+              row = cached.row;
+            } else {
+              row = staticRowOf(entry, parentId, depth, summary);
+              rowCache.set(entry.id, {
+                entry,
+                parentId,
+                depth,
+                title: summary?.title,
+                displayTitle: summary?.displayTitle,
+                summaryRunning: summary?.running,
+                projectionValues: summary?.projectionValues,
+                formatStatus: summary?.formatStatus,
+                row,
+              });
+            }
+            rows.push(row);
+            if (row.address !== undefined) hasAddress = true;
+            if (!row.external) statusIds.push(row.id);
+            if (row.external) continue;
+            if (summary?.formatStatus === 'migration-required') continue;
+            const childSnapshot = projections[entry.id];
+            if (childSnapshot === undefined || childSnapshot === null) continue;
+            if (childSnapshot.state === 'error' || childSnapshot.state === 'migration-required') continue;
+            visit(entry.id, depth + 1);
+          }
+        };
+        visit(rootId, 0);
+
+        const nextView = {
+          rootId,
+          phase: sessions?.phase,
+          rows,
+          statusIds,
+          hasAddress,
+        };
+        if (cachedView !== null && sameSessionView(cachedView, nextView)) return cachedView;
+        cachedView = nextView;
+        for (const id of rowCache.keys()) {
+          if (!visited.has(id)) rowCache.delete(id);
+        }
+        return nextView;
+      }
+
+      return { selector, equality: sameSessionView };
+    }
+
+    /**
+     * Compare selected status values element by element.
+     * @param {Array} a - previous values.
+     * @param {Array} b - next values.
+     * @returns {boolean} whether both arrays carry the same running leaves.
+     */
+    function sameStatusValues(a, b) {
+      if (a === b) return true;
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      for (let index = 0; index < a.length; index += 1) {
+        if (!Object.is(a[index], b[index])) return false;
+      }
+      return true;
+    }
+
+    /**
+     * Create a selector for only the `.running` leaf of non-external rows, in
+     * row order. Unrelated status fields (unread/failed/interaction) never
+     * reach the panel.
+     * @param {string[]} statusIds - non-external row ids in row order.
+     * @returns {{ selector: (statuses: Map | undefined) => Array, equality: (a: Array, b: Array) => boolean }} selector pair.
+     */
+    function createStatusViewSelector(statusIds) {
+      if (statusIds.length === 0) {
+        return { selector: () => EMPTY_STATUS_VALUES, equality: sameStatusValues };
+      }
+      let cached = null;
+      /**
+       * @param {Map | undefined} statuses - `SessionStatusSnapshot`.
+       * @returns {Array} running leaves.
+       */
+      function selector(statuses) {
+        const values = new Array(statusIds.length);
+        const canGet = statuses !== null && statuses !== undefined && typeof statuses.get === 'function';
+        for (let index = 0; index < statusIds.length; index += 1) {
+          const status = canGet ? statuses.get(statusIds[index]) : undefined;
+          values[index] = status?.running;
+        }
+        if (cached !== null && sameStatusValues(cached, values)) return cached;
+        cached = values;
+        return values;
+      }
+      return { selector, equality: sameStatusValues };
+    }
+
+    /**
+     * Combine one selected durable view with live running leaves into merged
+     * rows and one-pass groups. Each openability check uses the availability
+     * cache behind `chatPolicy.canOpen`, so no row render re-claims.
+     * @param {object} sessionView - selected durable view.
+     * @param {Array} statusView - selected running leaves in statusIds order.
+     * @param {object} chatPolicy - row-open policy.
+     * @returns {{ rows: object[], active: object[], finished: object[], idle: object[] }} merged rows and groups.
+     */
+    function mergePanelRows(sessionView, statusView, chatPolicy) {
+      const rows = new Array(sessionView.rows.length);
+      const active = [];
+      const finished = [];
+      const idle = [];
+      let statusIndex = 0;
+      for (let index = 0; index < sessionView.rows.length; index += 1) {
+        const base = sessionView.rows[index];
+        const statusRunning = base.external ? undefined : statusView[statusIndex++];
+        const running = base.external ? false : (statusRunning ?? base.summaryRunning) === true;
+        const usesClock = !base.external && rowUsesClock(base, running);
+        const elapsed = usesClock ? undefined : elapsedFromRow(base, running, 0);
+        const state = base.external ? 'external' : running ? 'running' : base.done ? 'done' : 'idle';
+        const openable = base.address !== undefined
+          && chatPolicy !== undefined
+          && typeof chatPolicy.canOpen === 'function'
+          && chatPolicy.canOpen(base.address) === true;
+        const row = { ...base, running, usesClock, elapsed, state, openable };
+        rows[index] = row;
+        if (state === 'running') active.push(row);
+        else if (state === 'done') finished.push(row);
+        else if (state === 'idle' || state === 'external') idle.push(row);
+      }
+      return { rows, active, finished, idle };
     }
 
     /** Own 16px glyph for the right-Sidebar guide entry; follows currentColor. */
@@ -522,18 +876,19 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      * Render one progress row. A local child with an available chat type is a
      * button regardless of the chat setting; otherwise (external child or chat
      * type unavailable) the same row renders as plain read-only content.
-     * @param {object} row - collected row.
+     * @param {object} row - merged row with cached openability.
      * @param {object} chatPolicy - row-open policy.
      * @param {Function} t - namespace translator.
+     * @param {number} [now] - current epoch ms for rows that subscribe to the clock.
      * @returns {object} a React element.
      */
-    function renderRow(row, chatPolicy, t) {
-      const openable = row.address !== undefined
-        && chatPolicy !== undefined
-        && typeof chatPolicy.canOpen === 'function'
-        && chatPolicy.canOpen(row.address) === true;
+    function renderRow(row, chatPolicy, t, now) {
+      const openable = row.openable === true;
       const stateLabel = t(STATE_KEYS[row.state] ?? 'state.idle');
-      const elapsedLabel = row.elapsed === undefined ? undefined : formatElapsed(row.elapsed);
+      const elapsedValue = row.usesClock
+        ? elapsedFromRow(row, row.running, typeof now === 'number' ? now : Date.now())
+        : row.elapsed;
+      const elapsedLabel = elapsedValue === undefined ? undefined : formatElapsed(elapsedValue);
       const tokensLabel = row.tokens === undefined ? undefined : t('row.tokens', { n: row.tokens });
       const metaParts = [t(MODE_KEYS[row.mode] ?? 'mode.unknown')];
       if (elapsedLabel !== undefined) metaParts.push(elapsedLabel);
@@ -569,37 +924,77 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
     }
 
     /**
+     * Live elapsed leaf. Only this component subscribes to the panel clock;
+     * ticks re-render running rows' elapsed labels/aria and never rerender the
+     * parent panel or static rows.
+     * @param {{ row: object, chatPolicy: object, t: Function, clock: object }} props - row, policy, translator, and clock source.
+     * @returns {object} the row element at the clock's current time.
+     */
+    function ClockRow({ row, chatPolicy, t, clock }) {
+      const now = useSyncExternalStore(clock.subscribe, clock.getSnapshot);
+      return renderRow(row, chatPolicy, t, now);
+    }
+
+    /**
      * The progress page body. Standard props come from the slot framework; the
      * injected `chatPolicy` is the only action face and is not gated by the chat
      * setting; `chatSource` keeps the panel notice live without a remount.
+     * `useSessions`/`useSessionStatus` receive stable selectors and leaf
+     * equality, so only relevant list/status changes reach this component.
+     * `useTabInfo().tab.visible` and browser visibility pause the 1s interval;
+     * the panel stays mounted and only clock-subscribed rows update on ticks.
      * @param {object} props - composed `sidebar.right.pane.tab` props.
      * @returns {object} the page element tree.
      */
-    function SubagentPanel({ useSessions, useSessionStatus, sessionId, chatPolicy, chatSource, t }) {
-      const sessions = useSessions(state => state);
-      const statuses = useSessionStatus(state => state);
-      const [now, setNow] = useState(() => Date.now());
+    function SubagentPanel({
+      useSessions,
+      useSessionStatus,
+      useTabInfo,
+      sessionId,
+      chatPolicy,
+      chatSource,
+      chatAvailability,
+      t,
+    }) {
+      const sessionSelection = useMemo(() => createSessionViewSelector(sessionId), [sessionId]);
+      const sessionView = useSessions(sessionSelection.selector, sessionSelection.equality);
+      const statusSelection = useMemo(() => createStatusViewSelector(sessionView.statusIds), [sessionView]);
+      const statusView = useSessionStatus(statusSelection.selector, statusSelection.equality);
       const chatEnabled = useSyncExternalStore(chatSource.subscribe, chatSource.getSnapshot);
-      const rows = collectRows(sessions, statuses, sessionId, now);
-      const active = rows.filter(row => row.state === 'running');
-      const finished = rows.filter(row => row.state === 'done');
-      const idle = rows.filter(row => row.state === 'idle' || row.state === 'external');
+      const availability = chatAvailability ?? NO_AVAILABILITY_SOURCE;
+      const availabilityRevision = useSyncExternalStore(availability.subscribe, availability.getSnapshot);
+      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : readNoTabInfo;
+      const tabInfo = readTabInfo();
+      const tabVisible = tabInfo?.tab?.visible !== false;
+      const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisibility);
+      const clock = useMemo(() => createClockStore(Date.now()), []);
+      const merged = useMemo(
+        () => mergePanelRows(sessionView, statusView, chatPolicy),
+        [sessionView, statusView, chatPolicy, availabilityRevision],
+      );
+      const { rows, active, finished, idle } = merged;
       const hasRunning = active.length > 0;
 
       useEffect(() => {
-        if (!hasRunning) return undefined;
-        const timer = setInterval(() => { setNow(Date.now()); }, 1000);
+        if (!hasRunning || !tabVisible || !documentVisible) return undefined;
+        clock.setNow(Date.now());
+        const timer = setInterval(() => { clock.setNow(Date.now()); }, 1000);
         return () => { clearInterval(timer); };
-      }, [hasRunning]);
+      }, [hasRunning, tabVisible, documentVisible, clock]);
 
       const groups = [];
       if (active.length > 0) groups.push({ key: 'active', title: t('group.active'), rows: active });
       if (finished.length > 0) groups.push({ key: 'finished', title: t('group.finished'), rows: finished });
       if (idle.length > 0) groups.push({ key: 'idle', title: t('group.idle'), rows: idle });
-      const pending = sessions?.phase !== undefined && sessions.phase !== 'ready';
-      const notice = !chatEnabled && rows.some(row => row.address !== undefined)
+      const pending = sessionView.phase !== undefined && sessionView.phase !== 'ready';
+      const notice = !chatEnabled && sessionView.hasAddress
         ? h('p', { className: 'dsors-notice', role: 'note', 'data-dsors-chat-off': '' }, t('chat.disabled.notice'))
         : null;
+      /** @param {object} row - merged row. @returns {object} a static host row or clock-isolated running row. */
+      function rowElement(row) {
+        if (row.usesClock) return h(ClockRow, { key: row.id, row, chatPolicy, t, clock });
+        return renderRow(row, chatPolicy, t);
+      }
 
       return h('div', { className: 'dsors-panel', 'aria-label': t('panel.aria'), 'data-dsors-panel': '' },
         h('style', null, STYLE_TEXT),
@@ -609,7 +1004,7 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
           ? h('p', { className: 'dsors-empty', role: 'status' }, pending ? t('loading') : t('empty'))
           : groups.map(group => h('section', { key: group.key, className: 'dsors-group', 'aria-label': group.title },
             h('h3', { className: 'dsors-group-title' }, group.title),
-            group.rows.map(row => renderRow(row, chatPolicy, t)))),
+            group.rows.map(rowElement))),
       );
     }
 
@@ -710,7 +1105,8 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       /**
        * Register dictionaries, the unique tab type with its guide entry, the
        * native-composer block effect, and the keyed body/title/settings slots.
-       * No auto-open, no polling, no DOM listener.
+       * No auto-open, polling loop, or DOM input interception; the body adds
+       * one guarded visibilitychange listener solely to pause its elapsed clock.
        * @param {object} ctx - the client root context.
        * @param {object} [config] - the row's shared Config refs; `allowSubagentChat`
        *   is a live SyncedConfigRef<boolean | undefined>, absent/undefined meaning
@@ -738,11 +1134,18 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         const chatSource = createBooleanSource(allowChatRef);
         /** @type {((address: string) => void) | null} pre-open block hook; installed by the block effect. */
         let preblockChild = null;
-        const chatPolicy = createChatPolicy({
-          isKindAvailable: (address) => {
+        const chatAvailability = createChatAvailability({
+          check: (address) => {
             const claim = ctx.sidebarRightTabs.claim(address, CHAT_KIND);
             return claim !== undefined && claim !== null;
           },
+          subscribeRegistry: typeof ctx.sidebarRightTabs.subscribe === 'function'
+            ? (listener) => ctx.sidebarRightTabs.subscribe(listener)
+            : undefined,
+        });
+        ctx.effect(() => () => chatAvailability.dispose(), 'dsh-subagent-on-right-sidebar: chat availability');
+        const chatPolicy = createChatPolicy({
+          isKindAvailable: (address) => chatAvailability.isAvailable(address),
           openResource: (address, options) => { ctx.sidebarRight.openResource(address, options); },
           beforeOpen: (address) => {
             if (preblockChild !== null) preblockChild(address);
@@ -752,31 +1155,35 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         // The lock is a native composer block, not a slot takeover. It follows
         // the shared Session list (including catalog-only and retained sub-agent
         // rows), the live config, and the locale, and never overwrites a foreign
-        // composer block. Every owned block is cleared when chat is enabled, the
-        // Session leaves the list or stops being a sub-agent, or the plugin unloads.
+        // composer block. The target list is scanned on list emissions, but the
+        // per-target store reconciliation only runs when the target set, off/on
+        // state, reason, or a target block store actually changes.
         ctx.effect(() => {
           const blocks = ctx.conversation.blocks;
           /** @type {Map<string, object>} exact block objects this plugin currently owns. */
           const owned = new Map();
           /** @type {Map<string, () => void>} per-Session block-store subscriptions. */
           const followed = new Map();
+          /** @type {Set<string>} pre-opened owned ids not yet in the scanned target set. */
+          const extraOwned = new Set();
+          let targetList = [];
+          let scratchTargets = [];
+          let targetSet = new Set();
           let active = true;
           let syncing = false;
           let dirty = false;
+          let listDirty = false;
+          let blockDirty = false;
+          let lastOff = null;
+          let lastReason = null;
 
           /** @returns {string} localized reason shown by the native disabled composer. */
           function reasonText() { return t('composer.blocked.reason'); }
 
-          /** @returns {Set<string>} sub-agent Session ids that need a block right now. */
-          function targetIds() {
-            if (chatSource.getSnapshot()) return new Set();
-            const list = ctx.sessions.list.getSnapshot();
-            const byId = list?.byId ?? {};
-            const target = new Set();
-            for (const id of Object.keys(byId)) {
-              if (isSubagentSummary(byId[id])) target.add(id);
-            }
-            return target;
+          /** Mark a list emission and schedule one coalesced reconciliation. */
+          function scheduleList() {
+            listDirty = true;
+            schedule();
           }
 
           /** Drop one block-store subscription. @param {string} id - Session id. */
@@ -800,20 +1207,70 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             owned.delete(id);
           }
 
-          /** Align every block this plugin owns with the current setting and Session list. */
-          function reconcile() {
-            const target = targetIds();
+          /** A followed target block store changed; recheck ownership on the next pass. */
+          function onBlockStoreChange() {
+            if (!active) return;
+            blockDirty = true;
+            schedule();
+          }
+
+          /**
+           * Scan the current list for sub-agent summaries. Reuse the previous
+           * array when the ordered target set is unchanged, so the ordinary
+           * unrelated emission performs no per-target store work.
+           * @returns {boolean} whether the ordered target list changed.
+           */
+          function scanTargets() {
+            const list = ctx.sessions.list.getSnapshot();
+            const byId = list?.byId ?? {};
+            scratchTargets.length = 0;
+            for (const id of Object.keys(byId)) {
+              if (isSubagentSummary(byId[id])) scratchTargets.push(id);
+            }
+            const previous = targetList;
+            const changed = scratchTargets.length !== previous.length
+              || scratchTargets.some((id, index) => id !== previous[index]);
+            if (changed) {
+              targetList = scratchTargets;
+              scratchTargets = previous;
+              targetSet = new Set(targetList);
+            }
+            return changed;
+          }
+
+          /** Release any owned block for an id outside the current target set. */
+          function releaseExtras() {
+            if (extraOwned.size === 0) return;
+            for (const id of [...extraOwned]) {
+              if (!targetSet.has(id)) release(id);
+            }
+            extraOwned.clear();
+          }
+
+          /** Unfollow every target and clear every block this plugin owns. */
+          function clearOwned() {
+            for (const id of [...followed.keys()]) unfollow(id);
+            for (const id of [...owned.keys()]) release(id);
+            extraOwned.clear();
+          }
+
+          /**
+           * Align all target blocks when the target set, setting, reason, or a
+           * target store actually changed. Foreign blocks are never overwritten.
+           * @param {string} reason - current localized reason.
+           */
+          function reconcileTargets(reason) {
+            releaseExtras();
             for (const id of [...owned.keys()]) {
-              if (!target.has(id)) release(id);
+              if (!targetSet.has(id)) release(id);
             }
             for (const id of [...followed.keys()]) {
-              if (!target.has(id)) unfollow(id);
+              if (!targetSet.has(id)) unfollow(id);
             }
-            const reason = reasonText();
-            for (const id of target) {
+            for (const id of targetList) {
               const store = blocks.storeFor(id);
               if (!followed.has(id)) {
-                followed.set(id, store.subscribe(() => { if (active) schedule(); }));
+                followed.set(id, store.subscribe(onBlockStoreChange));
               }
               const current = store.getSnapshot();
               const block = owned.get(id);
@@ -833,7 +1290,31 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             }
           }
 
-          /** Run reconcile, collapsing the store notifications our own writes trigger. */
+          /** One coalesced pass; all flags are cleared at the start. */
+          function process() {
+            const listChanged = listDirty;
+            listDirty = false;
+            const storeChanged = blockDirty;
+            blockDirty = false;
+            const off = !chatSource.getSnapshot();
+            if (!off) {
+              if (lastOff !== false || owned.size > 0 || followed.size > 0 || extraOwned.size > 0) clearOwned();
+              lastOff = false;
+              return;
+            }
+            const reason = reasonText();
+            const wasOn = lastOff !== true;
+            let full = wasOn || lastReason !== reason;
+            if (wasOn || listChanged) {
+              if (scanTargets()) full = true;
+            }
+            if (full || storeChanged) reconcileTargets(reason);
+            else releaseExtras();
+            lastOff = true;
+            lastReason = reason;
+          }
+
+          /** Run process, collapsing notifications that arrive while we write. */
           function schedule() {
             if (!active) return;
             if (syncing) {
@@ -844,7 +1325,7 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             try {
               do {
                 dirty = false;
-                reconcile();
+                process();
               } while (dirty);
             } finally {
               syncing = false;
@@ -875,12 +1356,13 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             const next = { reason: reasonText() };
             owned.set(id, next);
             blocks.set(id, next);
+            if (!targetSet.has(id)) extraOwned.add(id);
           }
 
           preblockChild = preblock;
           const stops = [
             chatSource.subscribe(schedule),
-            ctx.sessions.list.subscribe(schedule),
+            ctx.sessions.list.subscribe(scheduleList),
             ctx.locale.subscribe(schedule),
           ];
           schedule();
@@ -893,6 +1375,10 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             }
             for (const id of [...followed.keys()]) unfollow(id);
             for (const id of [...owned.keys()]) release(id);
+            extraOwned.clear();
+            targetList = [];
+            scratchTargets = [];
+            targetSet = new Set();
           };
         }, 'dsh-subagent-on-right-sidebar: composer blocks');
 
@@ -900,7 +1386,7 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
           name: 'sidebar.right.pane.tab',
           key: MODULE_ID,
           locale: NS,
-          inject: () => ({ chatPolicy, chatSource }),
+          inject: () => ({ chatPolicy, chatSource, chatAvailability }),
         }, SubagentPanel)), 'dsh-subagent-on-right-sidebar: body');
 
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
