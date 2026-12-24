@@ -6,8 +6,10 @@ Host half: `index.js`. Client half: `client.js`. Mount patch: `cordis.patch.yml`
 ## Why this exists
 
 A profile may declare several `@deepseek-ai/dsh-agent-preset` rows, and each one carries its own
-`compaction-basic` child with its own policy — `thresholdRatio`, `headroomTokens`, `retainRatio`,
-`retainTokens`, `summarizationProvider`, `summarizationModel`, `maxTokens`, `compactionRetries`,
+`compaction-basic` child with its own policy — `thresholdRatio`, `headroomTokens`, `retainTail`,
+`retainRatio`, `retainTokens`, `quoteRatio`, `quoteTokens`, `quoteBeforeSummary`,
+`includeFailedToolCalls`, `summarizationProvider`, `summarizationModel`, `maxTokens`,
+`minSummaryTokens`, `maxSummaryOmissions`, `summaryToolResultLimits`, `maxPressureFailures`,
 `maxOverflowRetries`, `modelPolicies`, and `auto`. Tuning them by hand means editing the same values in
 every preset patch, and forgetting one preset leaves it on different compaction behaviour. This plugin
 owns the full key set in its **own** row, renders it as one page on the plugin's own Plugins detail page, and projects it into every
@@ -29,63 +31,72 @@ symbol is authoritative, and `verify.mjs` pins behaviour rather than line number
 | Loader entry id | `compaction-tuner` — the row `id` in the profile's `cordis.patch.yml` |
 | Settings namespace | `compaction-tuner` — the same id, read with `ctx.configForms.get('compaction-tuner')` |
 | Locale namespace | `compaction-tuner` |
-| Host `name` export | `compaction-tuner` (`name` `index.js:318`) |
-| Client module id | `dsh-compaction-tuner` — the exact package name (`__ModuleLoader__.load` `client.js:55`) |
-| Client plugin `name` | `dsh-compaction-tuner` (`name` `client.js:1448`) |
-| Host ↔ Client wire | **No RPC channel of its own.** The tuner's values travel over the ui-settings form mirror: `configForms.get('compaction-tuner')` whose `mutate()` calls the Host's `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:134`). The restart action separately calls a sibling-owned channel — see *Restart action (soft dependency)*. |
-| Host `inject` | `['loader']` (`inject` `index.js:321`) |
-| Client `inject` | `['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1449`) |
+| Host `name` export | `compaction-tuner` (`name` `index.js:434`) |
+| Client module id | `dsh-compaction-tuner` — the exact package name (`__ModuleLoader__.load` `client.js:56`) |
+| Client plugin `name` | `dsh-compaction-tuner` (`name` `client.js:1839`) |
+| Host ↔ Client wire | **No RPC channel of its own.** The tuner's values travel over the ui-settings form mirror: `configForms.get('compaction-tuner')` whose `mutate()` calls the Host's `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:128`). The restart action separately calls a sibling-owned channel — see *Restart action (soft dependency)*. |
+| Host `inject` | `['loader']` (`inject` `index.js:437`) |
+| Client `inject` | `['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1840`) |
 | Restart channel | `/backend-restart`, owned by `dsh-backend-restart`, called through `ctx.get('connection').rpc.call('/backend-restart', endpoint, payload, signal)` |
-| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-compaction-tuner'` (the exact package name the page dispatches), `locale: 'compaction-tuner'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`ctx.slots.register` `client.js:1493`) |
+| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-compaction-tuner'` (the exact package name the page dispatches), `locale: 'compaction-tuner'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`ctx.slots.register` `client.js:1886`) |
 
 The two halves never import each other's values. The Host owns the numbers; the Client reads and
 writes them only through the config-form service.
 
 ## Config fields (the one namespace, `index.js` `OPTION_SPECS` → `Config`)
 
-Eleven `.volatile()` fields, one per owned option. The root must stay a plain schemastery object:
+Nineteen `.volatile()` fields, one per owned option. The root must stay a plain schemastery object:
 `volatileForm()` only descends `type === 'object'` (`packages/settings/settings/src/schema.ts:37-47`),
 so a transform/refine/intersect/union node anywhere at the root would yield **no settings form at
-all**. The `modelPolicies` field is a volatile **array**; that is still supported, because
-`volatileForm()` returns a volatile node before it ever looks at `type`.
+all**. The `modelPolicies` field is a volatile **array** and `summaryToolResultLimits` a volatile
+**object**; both are still supported, because `volatileForm()` returns a volatile node before it ever
+looks at `type`.
 
 The *Code default* column is the upstream `compaction-basic` resolution fallback
-(`packages/compaction/compaction-basic/src/config.ts:20,23,75-76,102-103,105-108,244-245`); the
+(`packages/compaction/compaction-basic/src/config.ts:21,24,27,30,32,33,103,106,147-160,340,342`); the
 *Range (enforced by)* column is the load-time assert. **Precisely:** upstream's own `Config` declares
 **no `.max()`** and leaves the two ratio nodes bare `z.number()`
-(`packages/compaction/compaction-basic/src/index.ts:105,107,141,143`), so the `(0, 1]` ratio bound lives
-ONLY in `assertRatio`; the token/count nodes do carry `.min(0)`/`.min(1)` (`index.ts:106,108,111-113`).
+(`z.number()` `packages/compaction/compaction-basic/src/index.ts:107,110,112`), so the `(0, 1]` ratio bound lives
+ONLY in `assertRatio`; the token/count nodes do carry `.min(0)`/`.min(1)` (`.min(1)` `index.ts:118-119,126`).
 **Nothing is seeded.** `cordis.patch.yml` inserts the row with no `config`, so the *Code default* column
 is also the value a fresh install runs, and a preset that omits the keys is already in tune.
 
 | Field | Schemastery shape | Code default | Range (enforced by) |
 | --- | --- | --- | --- |
-| `thresholdRatio` | `number().step(0.01).min(0.01).max(1).default(0.8).volatile()` | `0.8` | ratio in (0, 1], step 0.01 (upstream `assertRatio`, `config.ts:358-361`); upstream accepts any finite `(0, 1]`, the tuner schema narrows it to 0.01-multiples |
-| `headroomTokens` | `number().step(1).min(0).default(65536).volatile()` | `65536` | integer >= 0 (`assertNonNegativeInteger` `config.ts:352-356`) |
-| `retainRatio` | `number().step(0.01).min(0.01).max(1).volatile()` — **no default** | `0.16` | ratio in (0, 1], step 0.01 **and below the resolved `thresholdRatio`** (`config.ts:230-241`); mutually exclusive with `retainTokens` (`config.ts:292-294`) |
-| `retainTokens` | `number().step(1).min(0).volatile()` — **no default** | unset (the retainRatio default 0.16 governs) | integer `>= 0`; mutually exclusive with `retainRatio`; the resolved value must stay below the target `thresholdTokens` (`config.ts:198-204`, capacity-dependent) |
-| `summarizationProvider` | `string().default('').volatile()` | `''` (inherit the routed target) | any string; must be set together with `summarizationModel` as an empty or non-empty pair (`config.ts:306-327`) |
+| `thresholdRatio` | `number().step(0.01).min(0.01).max(1).default(0.8).volatile()` | `0.8` | ratio in (0, 1], step 0.01 (upstream `assertRatio`, `config.ts:512-516`); upstream accepts any finite `(0, 1]`, the tuner schema narrows it to 0.01-multiples |
+| `headroomTokens` | `number().step(1).min(0).default(65536).volatile()` | `65536` | integer >= 0 (`assertNonNegativeInteger` `config.ts:498-502`) |
+| `retainTail` | `boolean().default(false).volatile()` | `false` | true or false (`assertBoolean` `config.ts:504-510`); when false, `retainRatio`/`retainTokens` are ignored and the checkpoint quotes recent dialogue |
+| `retainRatio` | `number().step(0.01).min(0.01).max(1).volatile()` — **no default** | `0.16` | ratio in (0, 1], step 0.01; **below the resolved `thresholdRatio` only when `retainTail` is true** (`validateRatioRetention` `config.ts:301-312`); mutually exclusive with `retainTokens` (`config.ts:397-399`) |
+| `retainTokens` | `number().step(1).min(0).volatile()` — **no default** | unset (the retainRatio default 0.16 governs) | integer `>= 0`; mutually exclusive with `retainRatio`; when `retainTail` is true the resolved value must stay below the target `thresholdTokens` (`config.ts:256-268`, capacity-dependent) |
+| `quoteRatio` | `number().step(0.01).min(0.01).max(1).default(0.16).volatile()` | `0.16` | ratio in (0, 1], step 0.01 (`assertRatio` `config.ts:512-516`); without `retainTail`, the smaller of this and `quoteTokens` caps the checkpoint's quoted dialogue |
+| `quoteTokens` | `number().step(1).min(0).default(32768).volatile()` | `32768` | integer >= 0; `0` omits the quoted dialogue (`assertNonNegativeInteger` `config.ts:498-502`) |
+| `quoteBeforeSummary` | `boolean().default(false).volatile()` | `false` | true or false (`assertBoolean` `config.ts:504-510`) |
+| `includeFailedToolCalls` | `boolean().default(false).volatile()` | `false` | true or false (`assertBoolean` `config.ts:504-510`) |
+| `summarizationProvider` | `string().default('').volatile()` | `''` (inherit the routed target) | any string; must be set together with `summarizationModel` as an empty or non-empty pair (`validateSummarizationPair` `config.ts:431-451`) |
 | `summarizationModel` | `string().default('').volatile()` | `''` (inherit the routed target) | any string; same pair rule |
-| `maxTokens` | `number().step(1).min(1).volatile()` — **no default** | unset (derives from headroomTokens: 65536) — **DERIVED** `config.maxTokens ?? headroomTokens` (`config.ts:76`), from the TUNER row's headroom | integer >= 1 on the resolved value (`assertPositiveInteger` `config.ts:346-350`) |
-| `compactionRetries` | `natural().default(1).volatile()` (= `number().step(1).min(0)`) | `1` | integer >= 0 (`compactionRetries` `config.ts:296-298`) |
-| `maxOverflowRetries` | `number().step(1).min(0).default(1).volatile()` | `1` | integer >= 0; 0 disables overflow recovery (`maxOverflowRetries` `config.ts:299-301`) |
-| `modelPolicies` | `array(object({provider, model, + the nine policy keys})).default([]).volatile()` | `[]` | array of `{provider, model, ...policy}`; each entry an object with non-empty `provider`/`model`, no unknown keys, duplicate `provider\0model` rejected (`resolveModelPolicies` `config.ts:243-274`, `assertNonEmptyString` `config.ts:340-344`); per-entry policy fields and the entry's RESOLVED cap obey the top-level rules (`policy.maxTokens` `config.ts:83-90`) |
-| `auto` | `boolean().default(true).volatile()` | `true` | true or false (`auto` `config.ts:71-73`) |
+| `maxTokens` | `number().step(1).min(1).volatile()` — **no default** | unset (derives from headroomTokens: 65536) — **DERIVED** `config.maxTokens ?? headroomTokens` (`config.ts:103`), from the TUNER row's headroom | integer >= 1 on the resolved value (`assertPositiveInteger` `config.ts:492-496`) |
+| `minSummaryTokens` | `number().step(1).min(1).volatile()` — **no default** | unset (derives min(16384, resolved maxTokens)) — **DERIVED** (`resolveMinSummaryTokens` `config.ts:329-337`); an explicit value must not exceed the resolved `maxTokens` of its scope | integer >= 1 (`assertPositiveInteger` `config.ts:492-496`); per-model entries inherit the top-level explicit value and are checked against their own resolved cap |
+| `maxSummaryOmissions` | `number().step(1).min(0).default(3).volatile()` | `3` | integer >= 0 (`assertNonNegativeInteger` `config.ts:498-502`); `0` never drops messages |
+| `summaryToolResultLimits` | `object({thresholdChars, headChars, tailChars}).default({thresholdChars: 2048, headChars: 1536, tailChars: 448}).volatile()` | thresholdChars 2048, headChars 1536, tailChars 448 | object {thresholdChars integer >= 1, headChars integer >= 0, tailChars integer >= 0}; headChars + 39 + tailChars <= thresholdChars (`summaryToolResultLimits` `config.ts:409-421`, `mergeToolResultLimits` `config.ts:474-480`, `assertToolResultLimitsFit` `config.ts:464-472`, marker length `PRUNE_MARKER_CHARS` `config.ts:42`); unknown subkeys refused by the tuner |
+| `maxPressureFailures` | `number().step(1).min(1).default(3).volatile()` | `3` | integer >= 1 (`assertPositiveInteger` `config.ts:492-496`) |
+| `maxOverflowRetries` | `number().step(1).min(0).default(1).volatile()` | `1` | integer >= 0; 0 disables overflow recovery (`maxOverflowRetries` `config.ts:423-425`) |
+| `modelPolicies` | `array(object({provider, model, + the seventeen policy keys})).default([]).volatile()` | `[]` | array of `{provider, model, ...policy}`; each entry an object with non-empty `provider`/`model`, no unknown keys, duplicate `provider\0model` rejected (`resolveModelPolicies` `config.ts:340-370`, `assertNonEmptyString` `config.ts:486-490`); per-entry policy fields and the entry's RESOLVED cap obey the top-level rules (`policy.maxTokens` `config.ts:115-123`) |
+| `auto` | `boolean().default(true).volatile()` | `true` | true or false (`auto` `config.ts:98-100`) |
 
 The accepted `modelPolicies` table, as the page's picker and the Host both check it:
 
 ```json
 [
   { "provider": "openai", "model": "gpt-5", "thresholdRatio": 0.7 },
-  { "provider": "anthropic", "model": "claude-sonnet-4", "retainTokens": 4096, "compactionRetries": 3 }
+  { "provider": "anthropic", "model": "claude-sonnet-4", "retainTail": true, "retainTokens": 4096, "quoteTokens": 8192 }
 ]
 ```
 
 The page never accepts or emits JSON text: the provider and model come from `<select>` elements
 populated by the deployment's own model catalog, and each override card carries one labelled input per
-policy key. Exactly those eleven key names are accepted per entry (`provider`, `model`, plus the nine
+policy key. Exactly those nineteen key names are accepted per entry (`provider`, `model`, plus the seventeen
 policy keys); an unknown key, a missing or empty `provider`/`model`, a duplicate pair, or an
-out-of-range entry field is refused before any write. An override whose nine boxes are all empty is
+out-of-range entry field is refused before any write. An override whose seventeen boxes are all empty is
 **dropped on save** (a provider/model-only entry would make the table managed while changing nothing),
 so a table with no filled override is submitted as `unset`.
 
@@ -96,12 +107,14 @@ behaviour*. The volatile-array field rides the same path: `equalExceptVolatile` 
 the volatile flag before any type check (`schema?.meta?.volatile` `vendor/loader/src/config/diff.ts:18`), and
 `volatileEntries` finds the wrapper at its own path (`vendor/cosmokit/src/volatile.ts:62-76`).
 
-**Why `retainRatio`, `retainTokens` and `maxTokens` carry no `.default()`.** A schemastery default is
+**Why `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` carry no `.default()`.** A schemastery default is
 materialized into the running config by `resolveConfig`. If `retainRatio` had a default it would
 always be present next to an explicit `retainTokens`, the XOR could never be observed, and every token
 retention tune would refuse itself. `maxTokens` deliberately stays absent so it can derive from the
-headroom exactly like upstream. The page submits a blank optional field as an `unset` op
-(`packages/settings/settings/src/index.ts:83,86-110`); adding a `.default()` to any of the three
+headroom exactly like upstream, and `minSummaryTokens` stays absent so upstream can derive it per scope;
+a materialized top-level value would be inherited by a per-model entry whose smaller cap cannot hold
+it. The page submits a blank optional field as an `unset` op
+(`packages/settings/settings/src/index.ts:83,86-110`); adding a `.default()` to any of the four
 silently breaks that contract, and `verify.mjs` asserts the absence. Because `retainRatio` is therefore
 blank while its effective value is `0.16`, the page shows `0.16` as the input's placeholder; the blank
 value still submits `unset`.
@@ -113,14 +126,14 @@ retainRatio passes the page's local check and is refused by the Host schema on t
 `0.005` entry ratio inside `modelPolicies` is refused by the tuner's schema the same way. See "Honest
 limits".
 
-`DEFAULT_TUNE` is the eleven-key upstream code-default set derived from `OPTION_SPECS`; `TUNE_KEYS` is
+`DEFAULT_TUNE` is the nineteen-key upstream code-default set derived from `OPTION_SPECS`; `TUNE_KEYS` is
 the key order; `TUNE_OPTIONS` is the public metadata (key, kind, default, default text, range). The
 mount patch seeds nothing, so the page note states that a fresh install runs the code defaults rather
 than repeating a seed; `verify.mjs` checks the note against that rule.
 
 ## Persistence rule
 
-The eleven values live in the **tuner row's `config`** — `compaction-tuner` — in the active profile's
+The nineteen values live in the **tuner row's `config`** — `compaction-tuner` — in the active profile's
 `cordis.patch.yml`. The bundle mount patch seeds nothing, so a fresh install stores no values and the
 tuner runs the upstream code defaults; the first save writes the edited values into the profile's own
 patch file, which is `PROFILE_PATCH_FILENAME = 'cordis.patch.yml'` (`packages/boot/app-boot/src/profile.ts:29`).
@@ -140,9 +153,9 @@ is **no automatic migration** (see *Install behaviour change* and *Reset to syst
 ### Reset to system defaults (explicit, manual)
 
 The page's secondary **Reset to system defaults** action clears the row explicitly, and only on the
-user's Save. It blanks the whole draft (all eleven keys, per-model table included) and writes nothing
-itself; Save then emits the same one atomic mutate with an **`unset` op for all eleven managed keys**.
-That is required because the page otherwise always sets the eight materialized code defaults, which is
+user's Save. It blanks the whole draft (all nineteen keys, per-model table included) and writes nothing
+itself; Save then emits the same one atomic mutate with an **`unset` op for all nineteen managed keys**.
+That is required because the page otherwise always sets the fifteen materialized code defaults, which is
 what keeps a legacy row alive. `settings.mutate` resolves each unset against the `inherited` layer and
 applies either the deletion or a set of the inherited value
 (`packages/settings/settings/src/index.ts:375-376`); the write then calls `configEditor.edit`
@@ -156,7 +169,7 @@ The save's `loader/volatile-update` then schedules an apply pass, which resolves
 values. The profile patch's preset rows are untouched: the behaviour becomes the defaults, the file is
 not edited. There is no automatic migration and no seed heuristic.
 
-### Install behaviour change (the ten projected keys)
+### Install behaviour change (the eighteen projected keys)
 
 The tuner owns every `compaction-basic` option and applies its stored tune **in memory** to every
 mounted entry. On a fresh install that stored tune **is** the upstream code defaults, so the install is
@@ -168,17 +181,25 @@ is uninstalled. Nothing is persisted into the profile's `cordis.patch.yml`.
 | --- | --- |
 | `thresholdRatio` | overridden in memory with the tuner's value (the code default is `0.8` on a fresh install) |
 | `headroomTokens` | overridden with the tuner's value (`65536` when unset, so `1234 → 65536`) |
+| `retainTail` | overridden with the tuner's value (`false` when unset; selects the quote form over the verbatim tail) |
 | `retainRatio` | applied when the tuner is on the ratio form; a stale `retainTokens` is removed |
 | `retainTokens` | applied when the tuner is on the token form; a stale `retainRatio` is removed |
+| `quoteRatio` | overridden with the tuner's value (`0.16` on a fresh install) |
+| `quoteTokens` | overridden with the tuner's value (`32768` on a fresh install; `0` omits the quoted dialogue) |
+| `quoteBeforeSummary` | overridden with the tuner's value (`false` when unset) |
+| `includeFailedToolCalls` | overridden with the tuner's value (`false` when unset) |
 | `summarizationProvider` | overridden with the tuner's string; `''` clears a preset's local summarizer route (`"local" → ""`) |
 | `summarizationModel` | overridden with the tuner's string, as the other half of the pair |
 | `maxTokens` | overridden with the tuner's resolved cap (`maxTokens ?? headroomTokens`) |
-| `compactionRetries` | overridden with the tuner's value (the code default is `1` on a fresh install) |
+| `minSummaryTokens` | overridden with the tuner's explicit value; when unset the key is removed so upstream derives `min(16384, resolved maxTokens)` per scope |
+| `maxSummaryOmissions` | overridden with the tuner's value (`3` on a fresh install; `0` never drops messages) |
+| `summaryToolResultLimits` | overridden with the tuner's full object (defaults `2048 / 1536 / 448`) |
+| `maxPressureFailures` | overridden with the tuner's value (`3` on a fresh install) |
 | `maxOverflowRetries` | overridden with the tuner's value (`1` when unset, so a preset's `0` is re-enabled: `0 → 1`) |
 | `auto` | overridden with the tuner's value (`true` when unset, so a manual-only preset is re-enabled: `false → true`) |
 
 **Legacy seed, no migration.** A profile that installed an earlier revision stored
-`thresholdRatio: 0.5`, `retainRatio: 0.15`, `compactionRetries: 2` in its own `cordis.patch.yml` (or a
+`thresholdRatio: 0.5`, `retainRatio: 0.15` in its own `cordis.patch.yml` (or a
 `--patch` overlay), and already-projected preset children carry those values. The tuner row's stored
 values still drive the in-memory tune; the old preset values are inert while installed, and reappear if
 the plugin is uninstalled. The profile moves onto the code defaults only when the user clears the tuner
@@ -198,7 +219,7 @@ differs calls `entry.update({ config }, false)`; `compaction-basic`'s options ar
 that call disposes and re-creates the plugin instance with the new policy. There is no configuration
 editor in this path and no profile write.
 
-Measured on a real DSH 0.3.0-rc.1 headless boot: five preset `compaction-basic` entries were discovered
+Measured on a real DSH headless boot on an earlier release: five preset `compaction-basic` entries were discovered
 through `loader/entry-init`, each was updated to the tuner's tune (`0.8 → 0.3`, `0.16 → 0.1`, the tuner's
 `modelPolicies` table), a second pass skipped all of them, and the profile patch hash and line count were
 unchanged. The old "live save does not propagate" failure was a property of the profile-editor path;
@@ -221,15 +242,19 @@ Host. `apply(ctx, config)` discovers targets and schedules passes.
    the XOR rule has to see that the key was not actually set. If `tuneProblem()` reports anything, the
    pass **updates nothing at all**, logs the reason, and returns; there is never a partial apply. The
    rules it enforces: every per-field bound, each an integer within the SAFE range
-   (`SAFE_INTEGER_MAX` `index.js:509`, enforced by `isNonNegativeInteger` `index.js:520`) rather than
-   merely `Number.isInteger`; `retainRatio` XOR `retainTokens`; `retainRatio` below `thresholdRatio`;
-   the summarization pair; resolved `maxTokens = maxTokens ?? headroomTokens` a positive safe integer;
-   and the `modelPolicies` table rules (array, non-empty unique provider/model, no unknown keys,
-   per-entry policy fields, and each entry's RESOLVED cap positive — mirroring `resolveConfig()`'s
-   per-entry resolution (`policy.maxTokens` `config.ts:83-90`).
+   (`SAFE_INTEGER_MAX` `index.js:651`, enforced by `isNonNegativeInteger` `index.js:662`) rather than
+   merely `Number.isInteger`; `retainRatio` XOR `retainTokens`; `retainRatio` below `thresholdRatio`
+   only when `retainTail` is effective (`validateRatioRetention` `config.ts:301-312`); the summarization pair; resolved
+   `maxTokens = maxTokens ?? headroomTokens` a positive safe integer; explicit `minSummaryTokens <=
+   resolved maxTokens` for the top level and for each per-model entry (inheriting the top-level
+   explicit value); the `summaryToolResultLimits` fit for the top level and each entry; and the
+   `modelPolicies` table rules (array, non-empty unique provider/model, no unknown keys, per-entry
+   policy fields, and each entry's RESOLVED cap positive — mirroring `resolveConfig()`'s per-entry
+   resolution (`policy.maxTokens` `config.ts:115-123`).
 2. **Compare-and-skip.** An entry whose raw config, run through `projectedTune()`, already equals the
    live tune is **skipped with no `update()` call**. A stale `retainTokens` the projection would have
-   to delete counts as out of tune. An **unmanaged** `modelPolicies` is always equal (the projection
+   to delete counts as out of tune, as does a stale `minSummaryTokens` while the tune leaves it unset
+   or a stale key removed upstream. An **unmanaged** `modelPolicies` is always equal (the projection
    omits the key), so an entry whose only difference is its own per-model table is skipped.
 3. **Target schema before update.** The merged raw config is checked with the target entry's own
    `fiber.resolveConfig()` before `entry.update()`. A per-field violation is logged, the entry is left
@@ -265,29 +290,31 @@ boot), because the bundle ships its own page.
 ## Client contract
 
 Module artifact: one `window.__ModuleLoader__.load({ id: 'dsh-compaction-tuner', factory })`
-closure (`__ModuleLoader__.load` `client.js:55`). The factory requests exactly one module-table entry, `react`
-(`React` `client.js:58`), and returns `{ name, inject, apply }` with
-`inject = ['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1449`).
+closure (`__ModuleLoader__.load` `client.js:56`). The factory requests exactly one module-table entry, `react`
+(`React` `client.js:59`), and returns `{ name, inject, apply }` with
+`inject = ['slots', 'locale', 'configForms', 'connection', 'remote']` (`inject` `client.js:1840`).
 `remote` is the client Remote parent service; the plugin resolves the nested models catalog through
-`ctx.get('remote.models')` rather than `ctx.get('remote').models`, which cordis rejects with
-`cannot get property "remote.models" without inject`.
+the associated service key `ctx.get('remote:models')` rather than property access off the parent
+proxy (`ctx.get('remote').models`/`ctx.remote.models`), which cordis rejects with
+`cannot get property "remote.models" without inject`. Cordis associated service keys use `:`; the
+dotted property path itself stays dotted.
 
 `apply(ctx)`:
 
 1. `ctx.effect(() => ctx.locale.register('compaction-tuner', { en, zh }), ...)` registers the
-   complete English + Chinese dictionary (`ctx.locale.register` `client.js:1458`).
-2. `const form = ctx.configForms.get('compaction-tuner')` (`ctx.configForms.get` `client.js:1459`).
-3. Resolves the restart caller lazily (`callBackend`, `client.js:1461`): it reads
+   complete English + Chinese dictionary (`ctx.locale.register` `client.js:1849`).
+2. `const form = ctx.configForms.get('compaction-tuner')` (`ctx.configForms.get` `client.js:1850`).
+3. Resolves the restart caller lazily (`callBackend`, `client.js:1852`): it reads
    `ctx.get('connection')` on every call and rejects when the service or `connection.rpc.call` is
    absent, so a composition without the connection service still registers the page.
-4. Wraps the model-catalog read lazily (`readCatalog`, `client.js:1477`): it reads
-   `ctx.get('remote.models')` and resolves a refusal envelope when `models.catalog` is absent,
+4. Wraps the model-catalog read lazily (`readCatalog`, `client.js:1868`): it reads
+   `ctx.get('remote:models')` and resolves a refusal envelope when `models.catalog` is absent,
    so a composition without the Remote models service still registers the page and renders the
    "catalog not available" note.
 5. Registers the page in the bundle's own `plugins.bundle.config` cell with
    `key: 'dsh-compaction-tuner'` (the exact package name the page dispatches), `locale:
    'compaction-tuner'`, no `id`/`order`/`label` (a keyed cell has none), and an inject face
-   exposing `{ form, t, callBackend, readCatalog }` (`ctx.slots.register` `client.js:1493`).
+   exposing `{ form, t, callBackend, readCatalog }` (`ctx.slots.register` `client.js:1886`).
    The page dispatches the cell only for this bundle's own package, so `TunerSection` needs no
    subject gate and accepts the owner's `view: 'page'` payload unchanged.
 
@@ -296,12 +323,15 @@ The page (`TunerSection`):
 - State comes from `React.useSyncExternalStore(form.subscribe, form.getSnapshot)`, with the two
   methods memoized per form so the subscribe identity is stable.
 - `status === 'loading'` renders the localized loading text; `status === 'unavailable'` renders the
-  localized note with **all eleven fields** disabled and **never attempts a write**; `ready` renders
+  localized note with **all nineteen fields** disabled and **never attempts a write**; `ready` renders
   one labelled control per owned option, seeded from `snapshot.value` (`seedDraft()`): a numeric input
-  for `ratio`/`integer`, a text input for `string`, a checkbox for `auto`, and the composite per-model
-  editor for `modelPolicies` (a provider/model picker plus one labelled input per policy key of each
-  override card). `retainRatio`, `retainTokens` and `maxTokens` render **blank** when the snapshot
-  omits them, because "unset" is a real state the Host schema does not default away. `retainRatio`
+  for `ratio`/`integer`, a text input for `string`, a checkbox for every `boolean` field
+  (`retainTail`, `quoteBeforeSummary`, `includeFailedToolCalls`, `auto`), three number boxes for
+  `summaryToolResultLimits`, and the composite per-model editor for `modelPolicies` (a provider/model
+  picker plus one labelled box per policy key, with three small boxes for a per-entry
+  `summaryToolResultLimits` and checkboxes for per-entry booleans). `retainRatio`, `retainTokens`,
+  `maxTokens` and `minSummaryTokens` render **blank** when the snapshot omits them, because "unset" is
+  a real state the Host schema does not default away. `retainRatio`
   additionally carries its effective code default (`0.16`) as the input's `placeholder`, so the empty
   field and the value in force are both visible without materializing the key into the config.
 - The per-model editor reads the catalog once per mount through the injected Remote caller
@@ -314,10 +344,11 @@ The page (`TunerSection`):
   code default** is shown beside its description, and the bundle seeds nothing, so those code defaults
   are what a fresh install runs until the user edits a value.
 - **One atomic write.** The draft is validated locally first (`validateDraft()`): each ratio in
-  `(0, 1]`, `retainRatio` XOR `retainTokens`, the effective tail below `thresholdRatio`, the
-  summarization pair, resolved `maxTokens = maxTokens ?? headroomTokens >= 1`, both retry counts
-  non-negative integers, and each `modelPolicies` entry's raw box text normalized (decimal-only
-  numbers, safe integers) and checked against the upstream entry rules — an all-empty entry dropped
+  `(0, 1]`, `retainRatio` XOR `retainTokens`, the effective tail below `thresholdRatio` only under
+  `retainTail`, the summarization pair, resolved `maxTokens = maxTokens ?? headroomTokens >= 1`,
+  `minSummaryTokens <= resolved maxTokens`, the merged `summaryToolResultLimits` fit, each boolean
+  field, and each `modelPolicies` entry's raw box text normalized (decimal-only numbers, safe
+  integers) and checked against the upstream entry rules — an all-empty entry dropped
   first, an unknown stored key preserved so it is still refused. On failure the page shows the matching
   localized message and calls **no** Host method. On
   success it calls `form.mutate(ops, snapshot.revision)` **once**, where `ops` is one op per owned
@@ -328,18 +359,19 @@ The page (`TunerSection`):
   the draft equals the snapshot.
 - **Reset to system defaults** is a secondary `.dct-outline` button in the same `.dct-actions` row,
   disabled on exactly the Save rule (not-ready/not-writable or a write in flight) and never on
-  `!dirty`. Its click stages a blank text for every `FIELDS` entry (`'[]'` for `modelPolicies`) and
+  `!dirty`. Its click stages a blank text for every `FIELDS` entry (`'[]'` for `modelPolicies`, blank
+  for the three `summaryToolResultLimits` boxes) and
   records the snapshot it was staged against; it calls **no** Host method. The reset mode is scoped to
   that snapshot, so a recovery read drops it. While it is active, `validateDraft(draft, true)` accepts a
   blank field of ANY key as `unset` (the cross-field checks resolve a blank threshold/headroom to the
   code defaults `0.8`/`65536`), and Save emits one atomic mutate with `{ op: 'unset', path: [key] }` for
-  all eleven `FIELDS` in order. The i18n'd `note.resetDefaults` beside the action states that it writes
+  all nineteen `FIELDS` in order. The i18n'd `note.resetDefaults` beside the action states that it writes
   nothing until Save, that presets follow on the next pass, and that there is no automatic migration and
   no undo from the page.
 - `mutate` resolving `true` shows no separate confirmation line: the live-apply notice below the
   Save button IS the post-save message. Resolving `false` (or rejecting) shows the localized refused copy
   in a `role="alert"`, and the draft is re-seeded from whatever the Host reports next — the controller
-  performs its own recovery read (`mutate` `packages/client/ui-settings/src/client/config-form.ts:129-148`).
+  performs its own recovery read (`mutate` `packages/client/ui-settings/src/client/config-form.ts:123-143`).
   The stored values are accurate for the tuner's own namespace only; they are not a promise that the
   preset rows of a running profile follow, and the presets pick the values up at the next Host start (see *Live save behaviour*).
 - Accessibility: real `htmlFor`/`id` pairs via `React.useId()` (one id per field, allocated in a
@@ -352,42 +384,42 @@ The page (`TunerSection`):
 ### Restart contract (Client)
 
 - **Bold notice in every state.** The live-apply fact renders as a real `<strong>`
-  (`strongNote` `client.js:1187`, class `dct-restart-note`) inside `restartBlock`, returned in the
-  `confirming`, `timeout`, and default (ready/manual/restarting) states alike (`restartBlock` `client.js:1215`),
-  part of the `loading` return (`loading` `client.js:1235`), and — in the main render — the last child of
-  `dct-page` (`dct-page` `client.js:1415`), directly below the Save button; a successful save adds no
+  (`strongNote` `client.js:1510`, class `dct-restart-note`) inside `restartBlock`, returned in the
+  `confirming`, `timeout`, and default (ready/manual/restarting) states alike (`restartBlock` `client.js:1538`),
+  part of the `loading` return (`loading` `client.js:1558`), and — in the main render — the last child of
+  `dct-page` (`dct-page` `client.js:1806`), directly below the Save button; a successful save adds no
   separate confirmation line, so this notice is the post-save message. The English copy is `restart.note` —
-  "Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values." (`restart.note` `client.js:225`); the Chinese copy is `restart.note` `client.js:325`.
-- **Availability probe.** On mount an effect owns an `AbortController` (`client.js:923`) and calls
-  `probeRestartable()` (`client.js:797`): `status` on `/backend-restart`, retried up to
-  `STATUS_ATTEMPTS` (`client.js:174`, `= 3`) times at `STATUS_RETRY_MS` (`client.js:175`, `= 1000` ms) on a
-  transport miss only. A resolved reply is judged by `statusOutcome()` (`client.js:758`): only
+  "Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values." (`restart.note` `client.js:283`); the Chinese copy is `restart.note` `client.js:426`.
+- **Availability probe.** On mount an effect owns an `AbortController` (`client.js:1215`) and calls
+  `probeRestartable()` (`client.js:1089`): `status` on `/backend-restart`, retried up to
+  `STATUS_ATTEMPTS` (`client.js:200`, `= 3`) times at `STATUS_RETRY_MS` (`client.js:201`, `= 1000` ms) on a
+  transport miss only. A resolved reply is judged by `statusOutcome()` (`client.js:1050`): only
   `ok:true` with `value.restartable === true` yields `ready`; anything else yields `manual`, and the
-  action is disabled with the localized manual copy beside it (`restart.manual`, `client.js:227`;
-  rendered by `manualNote` `client.js:1197`).
+  action is disabled with the localized manual copy beside it (`restart.manual`, `client.js:285`;
+  rendered by `manualNote` `client.js:1520`).
 - **Inline confirmation.** The action opens a `role="group"` confirm block
-  (`confirmBlock` `client.js:1200`); no native dialog is used. Cancel leaves the channel untouched
-  (`cancelRestart()`, `client.js:1134`).
-- **Exactly one `restart` call.** Confirm (`confirmRestart()`, `client.js:1158`) calls `restart`
+  (`confirmBlock` `client.js:1523`); no native dialog is used. Cancel leaves the channel untouched
+  (`cancelRestart()`, `client.js:1457`).
+- **Exactly one `restart` call.** Confirm (`confirmRestart()`, `client.js:1481`) calls `restart`
   once on `/backend-restart` with the mount controller's signal.
-- **Refusals are localized, diagnostics never rendered.** `restartFailureKey()` (`client.js:744`)
+- **Refusals are localized, diagnostics never rendered.** `restartFailureKey()` (`client.js:1036`)
   maps `backend-restart/busy`, `.../unsupported`, `.../spawn-failed` to their copy and everything else
   to a generic message; the channel's `message` field is never product text. The refusal renders in a
-  `role="alert"` (`restartAlert` `client.js:1188-1190`).
+  `role="alert"` (`restartAlert` `client.js:1511-1513`).
 - **Transport rejection means possibly-restarting.** A rejected `restart` call enters recovery rather
-  than reporting failure (`recover` `client.js:1146`), because the process may exit before its reply arrives —
+  than reporting failure (`recover` `client.js:1469`), because the process may exit before its reply arrives —
   the rule (`transport rejection` `dsh-backend-restart/CONTRACT.md:60`) sets for that channel's own client.
-- **Bounded recovery.** `recover()` (`client.js:1146`) runs `awaitSuccessor()` (`client.js:844`):
-  poll the document root (`probeRoot()`, `client.js:816`; GET, `cache:'no-store'`, same-origin, 5 s
+- **Bounded recovery.** `recover()` (`client.js:1469`) runs `awaitSuccessor()` (`client.js:1136`):
+  poll the document root (`probeRoot()`, `client.js:1108`; GET, `cache:'no-store'`, same-origin, 5 s
   probe timeout) until the old listener stops answering, for up to `DOWN_BUDGET_MS = 20000`
-  (`DOWN_BUDGET_MS` `client.js:167`), then until the successor answers, for up to `UP_BUDGET_MS = 60000`
-  (`UP_BUDGET_MS` `client.js:168`), at `POLL_INTERVAL_MS = 500` (`POLL_INTERVAL_MS` `client.js:169`). `ready` calls
-  `window.location.reload()` (`reloadPage` `client.js:1139`); `timeout` renders the manual **Reload page** block
-  (`timeoutBlock` `client.js:1209`).
-- **Unmount aborts.** The mount effect's cleanup aborts the controller (`controller.abort()` `client.js:932`), and every
+  (`DOWN_BUDGET_MS` `client.js:193`), then until the successor answers, for up to `UP_BUDGET_MS = 60000`
+  (`UP_BUDGET_MS` `client.js:194`), at `POLL_INTERVAL_MS = 500` (`POLL_INTERVAL_MS` `client.js:195`). `ready` calls
+  `window.location.reload()` (`reloadPage` `client.js:1462`); `timeout` renders the manual **Reload page** block
+  (`timeoutBlock` `client.js:1532`).
+- **Unmount aborts.** The mount effect's cleanup aborts the controller (`controller.abort()` `client.js:1224`), and every
   call and poll rides that signal: `delay()` and `probeRoot()` forward the abort
-  (`delay()` `client.js:770`, `probeRoot()` `client.js:816`), and `recover()` ignores a result after an abort
-  (`signal.aborted` `client.js:1148`).
+  (`delay()` `client.js:1062`, `probeRoot()` `client.js:1108`), and `recover()` ignores a result after an abort
+  (`signal.aborted` `client.js:1471`).
 
 ## Restart action (soft dependency)
 
@@ -397,7 +429,7 @@ in that package's CONTRACT.md (`status` / `restart`). This is a **soft runtime d
 required one**: nothing is imported from that package, the host half never references it, this plugin
 loads and its page renders without it, and only the restart action degrades — to the localized manual
 copy with the action disabled. The manifest declares the connection client in `dsh.client.inject`
-(`package.json`) and the client half injects `connection` (`inject` `client.js:1449`).
+(`package.json`) and the client half injects `connection` (`inject` `client.js:1840`).
 
 ## Honest limits
 
@@ -413,8 +445,9 @@ copy with the action disabled. The manifest declares the connection client in `d
   that a plugin cannot enumerate from the profile Loader, so the event is the discovery seam. A preset
   tree mounted before this plugin activates, with no later mount or tune change, would not be seen; the
   normal boot attaches before the preset trees mount.
-- **The cross-field rules are not in the schema.** `retainRatio < thresholdRatio`, `retainRatio` XOR
-  `retainTokens`, the summarization pair, the derived `maxTokens` bound and the `modelPolicies` table
+- **The cross-field rules are not in the schema.** `retainRatio < thresholdRatio` only under
+  `retainTail`, `retainRatio` XOR `retainTokens`, the summarization pair, the derived `maxTokens` and
+  `minSummaryTokens` bounds, the `summaryToolResultLimits` marker fit and the `modelPolicies` table
   rules cannot be expressed in schemastery without breaking the settings form, because `volatileForm()`
   only descends a plain object root (`packages/settings/settings/src/schema.ts:37-47`). They are
   enforced by the page before it writes and by `tuneProblem()` before the tuner applies. A direct
@@ -425,16 +458,31 @@ copy with the action disabled. The manifest declares the connection client in `d
   entries still receive the tune. The next tune change retries the refused entry.
 - **The retention form is a single switch, not two knobs.** Applying `retainTokens` deletes
   `retainRatio` from the entry (and the reverse), because upstream rejects the two together
-  (`config.ts:292-294`). An entry that declares its own `retainTokens` therefore moves to the ratio
+  (`config.ts:397-399`). An entry that declares its own `retainTokens` therefore moves to the ratio
   form unless the tuner's `retainTokens` is set.
+- **`retainTail` selects whether the retention or quote family is active.** With `retainTail: false`
+  (the default) upstream ignores `retainRatio`/`retainTokens` and quotes recent dialogue; with
+  `retainTail: true` it keeps the verbatim tail and ignores `quoteRatio`/`quoteTokens`/
+  `quoteBeforeSummary`/`includeFailedToolCalls`. The tuner still validates the shape of both families.
 - **The retention capacity rule cannot be checked before a turn.** "Resolved `retainTokens` must stay
-  below the target `thresholdTokens`" (`config.ts:198-204`) needs the routed model's context window.
+  below the target `thresholdTokens`" (`config.ts:256-268`) needs the routed model's context window.
+- **`minSummaryTokens` is derived and inherited per scope.** Upstream defaults it to
+  `min(16384, resolved maxTokens)` and validates an explicit value against the resolved cap of its
+  scope. The tuner checks the top level and each `modelPolicies` entry against its own cap, and omits
+  the key from the projection while unset so a per-model entry with a smaller cap still loads.
+- **`summaryToolResultLimits` is a managed full object, and unknown subkeys are refused.** The tuner
+  merges a stored partial value over the defaults before checking
+  `headChars + 39 + tailChars <= thresholdChars`, and rejects an unknown subkey rather than ignoring it
+  as upstream does; valid budgets the upstream loader accepts still load.
 - **`modelPolicies` is unmanaged while empty and a whole-table override when not.** An empty live table
   leaves every entry's own per-model table untouched; a non-empty table replaces it. There is
   deliberately no "clear every entry's table" expression. The page checks the picker's box values
   (including each entry's resolved cap), and `tuneProblem()` re-checks it Host-side before any apply,
-  mirroring `resolveConfig()`'s per-entry cap resolution (`policy.maxTokens` `config.ts:83-90`), so an
+  mirroring `resolveConfig()`'s per-entry cap resolution (`policy.maxTokens` `config.ts:115-123`), so an
   accepted table cannot abort `compaction-basic`'s load at runtime.
+- **Each `modelPolicies` entry accepts exactly `provider`, `model` and the seventeen policy keys.**
+  Unknown keys (including keys removed upstream) are refused by both the page and `tuneProblem()`;
+  an all-empty override is dropped on save, and a non-empty table replaces every entry's table.
 - **The integer range is narrower than upstream's.** Every integer field, and the DERIVED `maxTokens`
   value, is checked with `Number.isSafeInteger` Host-side and page-side, so `9007199254740993` and `1e21`
   are refused instead of being silently rounded, and the page requires decimal text (`0x10` is not read
@@ -444,9 +492,11 @@ copy with the action disabled. The manifest declares the connection client in `d
 - **The page's pre-check is coarser than the Host schema.** It accepts any ratio in `(0, 1]`, while the
   schema requires `0.01`–`1` on a `0.01` step; an out-of-step value survives the local check and is
   refused by the Host with the generic refused copy. That narrowing is the tuner's own schema:
-  `compaction-basic` accepts any finite ratio in `(0, 1]` (`config.ts:358-361`), so the tuner can refuse
+  `compaction-basic` accepts any finite ratio in `(0, 1]` (`config.ts:512-516`), so the tuner can refuse
   a value the upstream loader would take.
 - **The `compaction-basic` surface is complete; the sibling pruner is a recommended FOLLOW-UP.**
+  The `compaction-basic` surface is all nineteen keys, including `summaryToolResultLimits` (which is
+  compaction-basic's own summary-request budget, not a pruner option).
   `@deepseek-ai/dsh-compaction-tool-result-pruner` (`thresholdChars`, `headChars`, `tailChars`, defaults
   `8192` / `4096` / `1024`, with `headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`)
   is a different plugin with its own `Config`; shipped presets already set those values
@@ -468,7 +518,7 @@ copy with the action disabled. The manifest declares the connection client in `d
   recovery sequencing and the abort contract are pinned by the hermetic stub suite, but no real browser
   render, no real process restart and no real `location.reload()` have been exercised on a live profile.
   Tune changes do not need the restart action.
-- **Live verification is headless.** A real DSH 0.3.0-rc.1 headless boot discovered and updated all five
+- **Live verification is headless.** A real DSH headless boot on an earlier release discovered and updated all five
   preset entries in memory, skipped them on a second pass, and left the profile patch byte-identical.
   The browser/GUI path and a page-driven live save remain stub-verified only.
 - **No `node_modules`.** If `@deepseek-ai/schemastery` resolves from none of the three anchors,

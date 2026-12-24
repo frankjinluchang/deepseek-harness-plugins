@@ -246,10 +246,10 @@ class BoundForm {
 
 /**
  * The `ctx.get('remote')` double. The real Remote service is a tracked proxy:
- * reading a nested namespace off it (`remote.models`) resolves the dotted
- * service `'remote.models'` through the context, which throws unless the
+ * reading a nested namespace off it (`remote.models`) resolves the associated
+ * service `'remote:models'` through the context, which throws unless the
  * plugin injected that exact key. Exposing a plain nested object here is what
- * let the missing `'remote.models'` inject pass the suite and ship the dead
+ * let the missing `'remote:models'` inject pass the suite and ship the dead
  * model picker.
  * @returns the Remote namespace double, whose `.models` access throws.
  */
@@ -275,7 +275,7 @@ function fakeClientContext() {
     formRequests: [],
     connection: undefined,
     remote: undefined,
-    /** The dotted `'remote.models'` service, seeded by `mountSection`. */
+    /** The associated `'remote:models'` service, seeded by `mountSection`. */
     remoteModels: undefined,
     /** Every service key `ctx.get()` was asked for, in call order. */
     serviceReads: [],
@@ -292,7 +292,7 @@ function fakeClientContext() {
       state.serviceReads.push(name)
       if (name === 'connection') return state.connection
       if (name === 'remote') return state.remote
-      if (name === 'remote.models') return state.remoteModels
+      if (name === 'remote:models') return state.remoteModels
       return undefined
     },
     on(event, listener) {
@@ -377,14 +377,16 @@ function renderedText(tree) {
 }
 
 /**
- * The eleven owned keys in the order both halves render and write them. The
+ * The nineteen owned keys in the order both halves render and write them. The
  * client `FIELDS` table cannot be imported (separate closure), so this is the
  * order the parity checks below assert the page renders.
  */
 const TUNE_ORDER = [
-  'thresholdRatio', 'headroomTokens', 'retainRatio', 'retainTokens',
-  'summarizationProvider', 'summarizationModel', 'maxTokens',
-  'compactionRetries', 'maxOverflowRetries', 'modelPolicies', 'auto',
+  'thresholdRatio', 'headroomTokens', 'retainTail', 'retainRatio', 'retainTokens',
+  'quoteRatio', 'quoteTokens', 'quoteBeforeSummary', 'includeFailedToolCalls',
+  'summarizationProvider', 'summarizationModel', 'maxTokens', 'minSummaryTokens',
+  'maxSummaryOmissions', 'summaryToolResultLimits', 'maxPressureFailures',
+  'maxOverflowRetries', 'modelPolicies', 'auto',
 ]
 
 /**
@@ -394,12 +396,20 @@ const TUNE_ORDER = [
 const UPSTREAM_DEFAULTS = {
   thresholdRatio: 0.8,
   headroomTokens: 65_536,
+  retainTail: false,
   retainRatio: 0.16,
   retainTokens: undefined,
+  quoteRatio: 0.16,
+  quoteTokens: 32_768,
+  quoteBeforeSummary: false,
+  includeFailedToolCalls: false,
   summarizationProvider: '',
   summarizationModel: '',
   maxTokens: undefined,
-  compactionRetries: 1,
+  minSummaryTokens: undefined,
+  maxSummaryOmissions: 3,
+  summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
+  maxPressureFailures: 3,
   maxOverflowRetries: 1,
   modelPolicies: [],
   auto: true,
@@ -411,7 +421,7 @@ const UPSTREAM_DEFAULTS = {
  * the seed was removed still store `0.5 / 0.15 / 2`, and those stored values must
  * keep being projected exactly as before.
  */
-const LEGACY_SEED = { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 }
+const LEGACY_SEED = { thresholdRatio: 0.5, retainRatio: 0.15 }
 
 /**
  * One realistic stored snapshot value: the legacy install seed for the three keys
@@ -422,10 +432,17 @@ function storedValue(overrides = {}) {
   return {
     thresholdRatio: LEGACY_SEED.thresholdRatio,
     headroomTokens: UPSTREAM_DEFAULTS.headroomTokens,
+    retainTail: UPSTREAM_DEFAULTS.retainTail,
     retainRatio: LEGACY_SEED.retainRatio,
+    quoteRatio: UPSTREAM_DEFAULTS.quoteRatio,
+    quoteTokens: UPSTREAM_DEFAULTS.quoteTokens,
+    quoteBeforeSummary: UPSTREAM_DEFAULTS.quoteBeforeSummary,
+    includeFailedToolCalls: UPSTREAM_DEFAULTS.includeFailedToolCalls,
     summarizationProvider: '',
     summarizationModel: '',
-    compactionRetries: LEGACY_SEED.compactionRetries,
+    maxSummaryOmissions: UPSTREAM_DEFAULTS.maxSummaryOmissions,
+    summaryToolResultLimits: { ...UPSTREAM_DEFAULTS.summaryToolResultLimits },
+    maxPressureFailures: UPSTREAM_DEFAULTS.maxPressureFailures,
     maxOverflowRetries: UPSTREAM_DEFAULTS.maxOverflowRetries,
     modelPolicies: [],
     auto: true,
@@ -485,6 +502,27 @@ function perModelBox(ui, index, key) {
   return findAll(ui.tree(), node => node.type === 'input' && node.props.id === id)[0]
 }
 
+/** One of the three summary-tool-result sub-boxes of one override card. */
+function perModelLimitBox(ui, index, key) {
+  const id = `${perModelId(ui, String(index))}-summaryToolResultLimits-${key}`
+  return findAll(ui.tree(), node => node.type === 'input' && node.props.id === id)[0]
+}
+
+/** One of the three top-level summary-tool-result sub-boxes. */
+function summaryLimitBox(ui, key) {
+  const label = fieldLabelOf(ui, 'summaryToolResultLimits')
+  if (label === undefined) throw new Error('the summaryToolResultLimits field label is not rendered')
+  const id = `${label.props.htmlFor}-${key}`
+  return findAll(ui.tree(), node => node.type === 'input' && node.props.id === id)[0]
+}
+
+/** Type text into one top-level summary-tool-result sub-box. */
+function setSummaryLimit(ui, key, text) {
+  const box = summaryLimitBox(ui, key)
+  if (box === undefined) throw new Error(`no rendered summary limit box for "${key}"`)
+  box.props.onChange({ target: { value: text } })
+}
+
 /** The Add-override button. */
 function perModelAdd(ui) {
   return findAll(ui.tree(), node => node.type === 'button' && directText(node) === enCopy('perModel.add'))[0]
@@ -504,6 +542,14 @@ function perModelRemove(ui, index) {
 function setPolicyBox(ui, index, key, text) {
   const box = perModelBox(ui, index, key)
   if (box === undefined) throw new Error(`no rendered per-model box for entry ${String(index)} key "${key}"`)
+  if (box.props.type === 'checkbox') box.props.onChange({ target: { checked: text === 'true' } })
+  else box.props.onChange({ target: { value: text } })
+}
+
+/** Type text into one per-model summary-tool-result sub-box. */
+function setPolicyLimitBox(ui, index, key, text) {
+  const box = perModelLimitBox(ui, index, key)
+  if (box === undefined) throw new Error(`no rendered per-model limit box for entry ${String(index)} key "${key}"`)
   box.props.onChange({ target: { value: text } })
 }
 
@@ -608,10 +654,10 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
       },
     },
   }
-  // Real cordis semantics: `remote.models` is a dotted service resolved
-  // through the context, so only `ctx.get('remote.models')` reaches it; the
+  // Real cordis semantics: `remote:models` is an associated service resolved
+  // through the context, so only `ctx.get('remote:models')` reaches it; the
   // injected `remote` object's own `.models` access throws. The namespace is
-  // seeded under the dotted key, never as a nested property of the double.
+  // seeded under the associated key, never as a nested property of the double.
   if (!remoteUnavailable) {
     ctx.state.remote = remoteNamespaceDouble()
     ctx.state.remoteModels = {
@@ -656,8 +702,8 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-compaction-tuner', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.3.0-rc.4', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.3.0-rc.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.version, '0.4.0-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
@@ -754,7 +800,7 @@ await check('the host half has no default export and exposes the frozen named su
   assert.equal(host.COMPACTION_PLUGIN, '@deepseek-ai/dsh-compaction-basic', 'COMPACTION_PLUGIN drifted')
 })
 
-await check('DEFAULT_TUNE is exactly the eleven upstream code defaults', () => {
+await check('DEFAULT_TUNE is exactly the nineteen upstream code defaults', () => {
   assert.deepEqual([...host.TUNE_KEYS], TUNE_ORDER, `TUNE_KEYS drifted: ${JSON.stringify([...host.TUNE_KEYS])}`)
   assert.equal(Object.isFrozen(host.DEFAULT_TUNE), true, 'DEFAULT_TUNE must stay frozen')
   assert.deepEqual(
@@ -774,10 +820,10 @@ await check('DEFAULT_TUNE is exactly the eleven upstream code defaults', () => {
 await check('TUNE_OPTIONS states a default text and an allowed range for every key', () => {
   assert.deepEqual(host.TUNE_OPTIONS.map(option => option.key), TUNE_ORDER, 'TUNE_OPTIONS is not one entry per owned key, in order')
   for (const option of host.TUNE_OPTIONS) {
-    assert.ok(['ratio', 'nonNegativeInteger', 'positiveInteger', 'string', 'boolean', 'modelPolicies'].includes(option.kind), `${option.key} has the unknown kind ${String(option.kind)}`)
+    assert.ok(['ratio', 'nonNegativeInteger', 'positiveInteger', 'string', 'boolean', 'modelPolicies', 'toolResultLimits'].includes(option.kind), `${option.key} has the unknown kind ${String(option.kind)}`)
     assert.ok(typeof option.defaultText === 'string' && option.defaultText.length > 0, `${option.key} has no defaultText`)
     assert.ok(typeof option.range === 'string' && option.range.length > 0, `${option.key} has no range text`)
-    assert.ok(option.range.includes('>=') || option.range.includes('(0, 1]') || option.range.includes('true or false') || option.range.includes('string') || option.range.includes('array'), `${option.key} range text advertises nothing: ${option.range}`)
+    assert.ok(option.range.includes('>=') || option.range.includes('(0, 1]') || option.range.includes('true or false') || option.range.includes('string') || option.range.includes('array') || option.range.includes('object'), `${option.key} range text advertises nothing: ${option.range}`)
     assert.deepEqual(option.default, UPSTREAM_DEFAULTS[option.key], `${option.key} default drifted from upstream`)
   }
 })
@@ -794,7 +840,7 @@ await check('the config cell key, settings namespace, locale NS, and both halves
 
 /* ══ 2b. docs, and the volatile-array seam the page depends on ════════════ */
 
-await check('README and CONTRACT document all eleven options and the code defaults', () => {
+await check('README and CONTRACT document all nineteen options and the code defaults', () => {
   const readme = read('README.md')
   const contract = read('CONTRACT.md')
   for (const option of host.TUNE_OPTIONS) {
@@ -1008,6 +1054,8 @@ await check('the README and CONTRACT option tables carry the host defaults and r
       const rangeCell = plainCell(row[rangeColumn] ?? '')
       if (option.kind === 'modelPolicies') {
         assert.ok(/array/i.test(rangeCell), `${file} range cell for ${option.key} is not an array range: ${rangeCell}`)
+      } else if (option.kind === 'toolResultLimits') {
+        assert.ok(/object/i.test(rangeCell), `${file} range cell for ${option.key} is not an object range: ${rangeCell}`)
       } else {
         const coreRange = plainCell(option.range.split(';')[0].replace(/\s*\(.*\)$/, ''))
         assert.ok(
@@ -1073,20 +1121,28 @@ await check('Config is a real schemastery object root, not a transform, refine, 
   assert.deepEqual(
     Object.keys(host.Config.dict ?? {}).sort(),
     [...TUNE_ORDER].sort(),
-    `Config.dict is not exactly the eleven owned options: ${JSON.stringify(Object.keys(host.Config.dict ?? {}))}`,
+    `Config.dict is not exactly the nineteen owned options: ${JSON.stringify(Object.keys(host.Config.dict ?? {}))}`,
   )
 })
 
-await check('Config declares all eleven options as volatile fields with the frozen shapes', () => {
+await check('Config declares all nineteen options as volatile fields with the frozen shapes', () => {
   const expected = {
     thresholdRatio: { step: 0.01, min: 0.01, max: 1, default: 0.8 },
     headroomTokens: { step: 1, min: 0, default: 65_536 },
+    retainTail: { default: false },
     retainRatio: { step: 0.01, min: 0.01, max: 1 },
     retainTokens: { step: 1, min: 0 },
+    quoteRatio: { step: 0.01, min: 0.01, max: 1, default: 0.16 },
+    quoteTokens: { step: 1, min: 0, default: 32_768 },
+    quoteBeforeSummary: { default: false },
+    includeFailedToolCalls: { default: false },
     summarizationProvider: { default: '' },
     summarizationModel: { default: '' },
     maxTokens: { step: 1, min: 1 },
-    compactionRetries: { step: 1, min: 0, default: 1 },
+    minSummaryTokens: { step: 1, min: 1 },
+    maxSummaryOmissions: { step: 1, min: 0, default: 3 },
+    summaryToolResultLimits: { type: 'object' },
+    maxPressureFailures: { step: 1, min: 1, default: 3 },
     maxOverflowRetries: { step: 1, min: 0, default: 1 },
     modelPolicies: { type: 'array' },
     auto: { default: true },
@@ -1102,14 +1158,27 @@ await check('Config declares all eleven options as volatile fields with the froz
         assert.equal(node.type, value, `${field} is a ${String(node.type)} field, expected ${String(value)}`)
         continue
       }
+      if (key === 'default' && value !== null && typeof value === 'object') {
+        assert.deepEqual(node.meta?.[key], value, `${field}.${key} drifted: expected ${JSON.stringify(value)}, got ${JSON.stringify(node.meta?.[key])}`)
+        continue
+      }
       assert.equal(node.meta?.[key], value, `${field}.${key} drifted: expected ${String(value)}, got ${String(node.meta?.[key])}`)
     }
   }
-  // The three optional keys carry NO schema default on purpose: a schemastery
+  // The optional keys carry NO schema default on purpose: a schemastery
   // default is materialized into the running config, which would make the
-  // retainRatio XOR retainTokens rule undetectable.
-  for (const field of ['retainRatio', 'retainTokens', 'maxTokens']) {
+  // retainRatio XOR retainTokens rule undetectable and give per-model entries
+  // an explicit minSummaryTokens that can exceed their own cap.
+  for (const field of ['retainRatio', 'retainTokens', 'maxTokens', 'minSummaryTokens']) {
     assert.equal(host.Config.dict[field].meta?.default, undefined, `${field} must not carry a schema default`)
+  }
+  assert.deepEqual(
+    Object.keys(host.Config.dict.summaryToolResultLimits.dict ?? {}).sort(),
+    ['headChars', 'tailChars', 'thresholdChars'],
+    'summaryToolResultLimits must be an object of thresholdChars/headChars/tailChars',
+  )
+  for (const field of ['retainTail', 'quoteRatio', 'quoteTokens', 'quoteBeforeSummary', 'includeFailedToolCalls', 'minSummaryTokens', 'maxSummaryOmissions', 'summaryToolResultLimits', 'maxPressureFailures']) {
+    assert.ok(host.Config.dict[field] !== undefined, `Config has no "${field}" field`)
   }
 })
 
@@ -1117,7 +1186,14 @@ await check('Config({thresholdRatio: 0.5}) fills the code defaults and leaves th
   const parsed = host.Config({ thresholdRatio: 0.5 })
   assert.equal(host.volatileValue(parsed.thresholdRatio), 0.5, 'thresholdRatio was not parsed to 0.5')
   assert.equal(host.volatileValue(parsed.headroomTokens), 65_536, 'headroomTokens default drifted')
-  assert.equal(host.volatileValue(parsed.compactionRetries), 1, `compactionRetries default drifted to ${String(host.volatileValue(parsed.compactionRetries))}`)
+  assert.equal(host.volatileValue(parsed.retainTail), false, 'retainTail default drifted')
+  assert.equal(host.volatileValue(parsed.quoteRatio), 0.16, 'quoteRatio default drifted')
+  assert.equal(host.volatileValue(parsed.quoteTokens), 32_768, 'quoteTokens default drifted')
+  assert.equal(host.volatileValue(parsed.quoteBeforeSummary), false, 'quoteBeforeSummary default drifted')
+  assert.equal(host.volatileValue(parsed.includeFailedToolCalls), false, 'includeFailedToolCalls default drifted')
+  assert.equal(host.volatileValue(parsed.maxSummaryOmissions), 3, 'maxSummaryOmissions default drifted')
+  assert.deepEqual(host.volatileValue(parsed.summaryToolResultLimits), { thresholdChars: 2048, headChars: 1536, tailChars: 448 }, 'summaryToolResultLimits default drifted')
+  assert.equal(host.volatileValue(parsed.maxPressureFailures), 3, 'maxPressureFailures default drifted')
   assert.equal(host.volatileValue(parsed.maxOverflowRetries), 1, 'maxOverflowRetries default drifted')
   assert.equal(host.volatileValue(parsed.summarizationProvider), '', 'summarizationProvider default drifted')
   assert.equal(host.volatileValue(parsed.summarizationModel), '', 'summarizationModel default drifted')
@@ -1126,6 +1202,7 @@ await check('Config({thresholdRatio: 0.5}) fills the code defaults and leaves th
   assert.equal(host.volatileValue(parsed.retainRatio), undefined, 'retainRatio must stay unset: a default would break the retention XOR')
   assert.equal(host.volatileValue(parsed.retainTokens), undefined, 'retainTokens must stay unset')
   assert.equal(host.volatileValue(parsed.maxTokens), undefined, 'maxTokens must stay unset so it can derive from headroomTokens')
+  assert.equal(host.volatileValue(parsed.minSummaryTokens), undefined, 'minSummaryTokens must stay unset so it can derive per scope')
   assert.deepEqual(host.liveTune(parsed), { ...host.DEFAULT_TUNE, thresholdRatio: 0.5 }, 'liveTune did not resolve the unset keys to the code defaults')
 })
 
@@ -1138,8 +1215,22 @@ await check('the schema refuses every out-of-shape per-field value before the pr
     ['headroomTokens: 1.5', { headroomTokens: 1.5 }],
     ['retainTokens: 1.5', { retainTokens: 1.5 }],
     ['maxTokens: 0', { maxTokens: 0 }],
-    ['compactionRetries: -1', { compactionRetries: -1 }],
-    ['compactionRetries: 1.5', { compactionRetries: 1.5 }],
+    ['retainTail: "yes"', { retainTail: 'yes' }],
+    ['quoteRatio: 0', { quoteRatio: 0 }],
+    ['quoteRatio: 1.2', { quoteRatio: 1.2 }],
+    ['quoteTokens: -1', { quoteTokens: -1 }],
+    ['quoteTokens: 1.5', { quoteTokens: 1.5 }],
+    ['quoteBeforeSummary: "yes"', { quoteBeforeSummary: 'yes' }],
+    ['includeFailedToolCalls: "yes"', { includeFailedToolCalls: 'yes' }],
+    ['minSummaryTokens: 0', { minSummaryTokens: 0 }],
+    ['minSummaryTokens: 1.5', { minSummaryTokens: 1.5 }],
+    ['maxSummaryOmissions: -1', { maxSummaryOmissions: -1 }],
+    ['maxSummaryOmissions: 1.5', { maxSummaryOmissions: 1.5 }],
+    ['summaryToolResultLimits: []', { summaryToolResultLimits: [] }],
+    ['summaryToolResultLimits thresholdChars: 0', { summaryToolResultLimits: { thresholdChars: 0 } }],
+    ['summaryToolResultLimits headChars: -1', { summaryToolResultLimits: { headChars: -1 } }],
+    ['maxPressureFailures: 0', { maxPressureFailures: 0 }],
+    ['maxPressureFailures: 1.5', { maxPressureFailures: 1.5 }],
     ['maxOverflowRetries: -1', { maxOverflowRetries: -1 }],
     ['auto: "yes"', { auto: 'yes' }],
     ['modelPolicies: {}', { modelPolicies: {} }],
@@ -1155,28 +1246,49 @@ await check('the schema cannot express retainRatio < thresholdRatio, and tunePro
   // accepts it: that is exactly why the root has to stay a plain object and why
   // tuneProblem() is the guard. A "throws" expectation here would contradict the
   // frozen host contract.
-  const pair = { thresholdRatio: 0.01, retainRatio: 0.02 }
+  const pair = { retainTail: true, thresholdRatio: 0.01, retainRatio: 0.02 }
   const parsed = host.Config(pair)
+  assert.equal(host.volatileValue(parsed.retainTail), true, 'the schema did not accept retainTail')
   assert.equal(host.volatileValue(parsed.thresholdRatio), 0.01, 'the schema did not accept the in-range thresholdRatio')
   assert.equal(host.volatileValue(parsed.retainRatio), 0.02, 'the schema did not accept the in-range retainRatio')
   assert.match(String(host.tuneProblem(pair)), /smaller than thresholdRatio/, 'tuneProblem must refuse the cross-field pair the schema cannot')
+  assert.equal(host.tuneProblem({ thresholdRatio: 0.01, retainRatio: 0.02 }), undefined, 'without retainTail the retained ratio is ignored and must load')
 })
 
 await check('tuneProblem refuses every cross-field rule the schema cannot express', () => {
   assert.equal(host.tuneProblem({}), undefined, 'the code defaults must be a usable tune')
-  assert.equal(host.tuneProblem({ thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 3 }), undefined, 'a usable tune must not be refused')
-  assert.equal(host.tuneProblem({ thresholdRatio: 0.6, retainTokens: 1024 }), undefined, 'the token retention form must be usable')
+  assert.equal(host.tuneProblem({ thresholdRatio: 0.6, retainTail: true, retainRatio: 0.2 }), undefined, 'a usable tail tune must not be refused')
+  assert.equal(host.tuneProblem({ thresholdRatio: 0.6, retainTail: true, retainTokens: 1024 }), undefined, 'the token retention form must be usable')
+  assert.equal(host.tuneProblem({ thresholdRatio: 0.6, quoteRatio: 0.3, quoteTokens: 0 }), undefined, 'quoteRatio and quoteTokens=0 must be usable')
+  assert.equal(host.tuneProblem({ thresholdRatio: 0.1, retainRatio: 0.5 }), undefined, 'without retainTail a ratio above the threshold must be accepted')
   assert.equal(host.tuneProblem({ thresholdRatio: 0.6, maxTokens: 2048, headroomTokens: 0 }), undefined, 'an explicit maxTokens must make a zero headroom usable')
+  assert.equal(host.tuneProblem({ maxTokens: 100, minSummaryTokens: 50 }), undefined, 'an explicit minSummaryTokens within the cap must be usable')
+  assert.equal(host.tuneProblem({ summaryToolResultLimits: { thresholdChars: 3000, headChars: 1000, tailChars: 500 } }), undefined, 'fitted summaryToolResultLimits must be usable')
   for (const [label, input, pattern] of [
-    ['retainRatio above thresholdRatio', { thresholdRatio: 0.2, retainRatio: 0.3, compactionRetries: 1 }, /smaller than thresholdRatio/],
-    ['retainRatio equal to thresholdRatio', { thresholdRatio: 0.2, retainRatio: 0.2, compactionRetries: 1 }, /smaller than thresholdRatio/],
-    ['thresholdRatio out of range', { thresholdRatio: 0, retainRatio: 0, compactionRetries: 1 }, /thresholdRatio must be/],
-    ['compactionRetries fractional', { thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 1.5 }, /compactionRetries must be a non-negative integer/],
+    ['retainRatio above thresholdRatio under retainTail', { retainTail: true, thresholdRatio: 0.2, retainRatio: 0.3 }, /smaller than thresholdRatio/],
+    ['retainRatio equal to thresholdRatio under retainTail', { retainTail: true, thresholdRatio: 0.2, retainRatio: 0.2 }, /smaller than thresholdRatio/],
+    ['default retainRatio above a low threshold under retainTail', { retainTail: true, thresholdRatio: 0.1 }, /smaller than thresholdRatio/],
+    ['thresholdRatio out of range', { thresholdRatio: 0 }, /thresholdRatio must be/],
+    ['retainRatio out of range', { retainRatio: 1.5 }, /retainRatio must be a finite number in \(0, 1\]/],
+    ['retainTail not a boolean', { retainTail: 'yes' }, /retainTail must be a boolean/],
+    ['quoteRatio out of range', { quoteRatio: 1.5 }, /quoteRatio must be a finite number in \(0, 1\]/],
+    ['quoteTokens negative', { quoteTokens: -1 }, /quoteTokens must be a non-negative integer/],
+    ['quoteTokens fractional', { quoteTokens: 1.5 }, /quoteTokens must be a non-negative integer/],
+    ['quoteBeforeSummary not a boolean', { quoteBeforeSummary: 'yes' }, /quoteBeforeSummary must be a boolean/],
+    ['includeFailedToolCalls not a boolean', { includeFailedToolCalls: 'yes' }, /includeFailedToolCalls must be a boolean/],
     ['retainRatio and retainTokens together', { thresholdRatio: 0.6, retainRatio: 0.2, retainTokens: 1024 }, /mutually exclusive/],
     ['headroomTokens negative', { headroomTokens: -1 }, /headroomTokens must be a non-negative integer/],
     ['retainTokens fractional', { retainTokens: 1.5 }, /retainTokens must be a non-negative integer/],
     ['headroomTokens 0 with no maxTokens', { headroomTokens: 0 }, /maxTokens must resolve to a positive integer/],
+    ['maxSummaryOmissions fractional', { maxSummaryOmissions: 1.5 }, /maxSummaryOmissions must be a non-negative integer/],
+    ['maxPressureFailures zero', { maxPressureFailures: 0 }, /maxPressureFailures must be a positive integer/],
     ['maxOverflowRetries fractional', { maxOverflowRetries: 0.5 }, /maxOverflowRetries must be a non-negative integer/],
+    ['minSummaryTokens zero', { minSummaryTokens: 0 }, /minSummaryTokens must be a positive integer/],
+    ['minSummaryTokens above maxTokens', { maxTokens: 100, minSummaryTokens: 200 }, /minSummaryTokens \(200\) must not exceed maxTokens \(100\)/],
+    ['summaryToolResultLimits not an object', { summaryToolResultLimits: [] }, /summaryToolResultLimits must be an object/],
+    ['summaryToolResultLimits unknown key', { summaryToolResultLimits: { bogus: 1 } }, /summaryToolResultLimits: unknown key "bogus"/],
+    ['summaryToolResultLimits thresholdChars zero', { summaryToolResultLimits: { thresholdChars: 0 } }, /thresholdChars must be a positive integer/],
+    ['summaryToolResultLimits does not fit', { summaryToolResultLimits: { thresholdChars: 100 } }, /headChars \+ marker \+ tailChars/],
     ['summarizationProvider without its model', { summarizationProvider: 'openai' }, /must be set together/],
     ['summarizationModel without its provider', { summarizationModel: 'gpt-5' }, /must be set together/],
     ['auto not a boolean', { auto: 'yes' }, /auto must be a boolean/],
@@ -1185,12 +1297,24 @@ await check('tuneProblem refuses every cross-field rule the schema cannot expres
     ['modelPolicies entry without a model', { modelPolicies: [{ provider: 'openai' }] }, /model must be a non-empty string/],
     ['duplicate modelPolicies target', { modelPolicies: [{ provider: 'openai', model: 'gpt-5' }, { provider: 'openai', model: 'gpt-5' }] }, /duplicate model policy/],
     ['unknown modelPolicies key', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', bogus: 1 }] }, /unknown key "bogus"/],
-    ['modelPolicies entry retainRatio above its threshold', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }, /smaller than the resolved thresholdRatio/],
+    ['removed compactionRetries is an unknown modelPolicies key', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', compactionRetries: 1 }] }, /unknown key "compactionRetries"/],
+    ['modelPolicies entry retainRatio above its threshold under retainTail', { retainTail: true, modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }, /smaller than the resolved thresholdRatio/],
+    ['modelPolicies entry inherits top-level retainTail', { retainTail: true, modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }, /smaller than the resolved thresholdRatio/],
     ['modelPolicies entry with both retention forms', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', retainRatio: 0.2, retainTokens: 100 }] }, /mutually exclusive/],
     ['modelPolicies entry maxTokens 0', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 0 }] }, /maxTokens must be a positive integer/],
+    ['modelPolicies entry quoteRatio out of range', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', quoteRatio: 1.5 }] }, /quoteRatio must be a finite number/],
+    ['modelPolicies entry maxSummaryOmissions negative', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxSummaryOmissions: -1 }] }, /maxSummaryOmissions must be a non-negative integer/],
+    ['modelPolicies entry maxPressureFailures zero', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxPressureFailures: 0 }] }, /maxPressureFailures must be a positive integer/],
+    ['modelPolicies entry minSummaryTokens above its cap', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100, minSummaryTokens: 200 }] }, /modelPolicies\[0\]\.minSummaryTokens \(200\) must not exceed maxTokens \(100\)/],
+    ['modelPolicies entry inherits top-level minSummaryTokens', { minSummaryTokens: 200, modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100 }] }, /modelPolicies\[0\]\.minSummaryTokens \(200\) must not exceed maxTokens \(100\)/],
+    ['modelPolicies entry summaryToolResultLimits does not fit', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', summaryToolResultLimits: { thresholdChars: 100 } }] }, /summaryToolResultLimits: headChars \+ marker \+ tailChars/],
+    ['modelPolicies entry summaryToolResultLimits unknown key', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', summaryToolResultLimits: { bogus: 1 } }] }, /unknown key "bogus"/],
   ]) {
     assert.match(String(host.tuneProblem(input)), pattern, `tuneProblem missed: ${label}`)
   }
+  assert.equal(host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }), undefined, 'without retainTail a modelPolicies ratio above its threshold must load')
+  assert.equal(host.tuneProblem({ minSummaryTokens: 50, modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100 }] }), undefined, 'an inherited minSummaryTokens within the entry cap must load')
+  assert.equal(host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', minSummaryTokens: 50 }] }), undefined, 'an entry minSummaryTokens within its cap must load')
 })
 
 await check('tuneProblem refuses integers outside the safe range at every layer, and normalizes -0', () => {
@@ -1200,8 +1324,12 @@ await check('tuneProblem refuses integers outside the safe range at every layer,
     ['headroomTokens 1e21', { headroomTokens: 1e21 }],
     ['headroomTokens 9007199254740993', { headroomTokens: 9_007_199_254_740_993 }],
     ['retainTokens 1e21', { retainTokens: 1e21 }],
-    ['compactionRetries 1e21 with a valid headroom', { headroomTokens: 100, compactionRetries: 1e21 }],
+    ['quoteTokens 1e21 with a valid headroom', { headroomTokens: 100, quoteTokens: 1e21 }],
+    ['maxSummaryOmissions 1e21 with a valid headroom', { headroomTokens: 100, maxSummaryOmissions: 1e21 }],
+    ['maxPressureFailures 1e21 with a valid headroom', { headroomTokens: 100, maxPressureFailures: 1e21 }],
     ['maxOverflowRetries 1e21 with a valid headroom', { headroomTokens: 100, maxOverflowRetries: 1e21 }],
+    ['summaryToolResultLimits headChars 1e21', { summaryToolResultLimits: { headChars: 1e21, thresholdChars: 1e21 } }],
+    ['minSummaryTokens 1e21', { headroomTokens: 100, minSummaryTokens: 1e21 }],
     ['modelPolicies entry headroomTokens 1e21', { headroomTokens: 100, modelPolicies: [{ provider: 'o', model: 'm', headroomTokens: 1e21 }] }],
     ['derived maxTokens 1e21 (headroom only)', { headroomTokens: 1e21 }],
   ]) {
@@ -1215,10 +1343,11 @@ await check('tuneProblem refuses integers outside the safe range at every layer,
   // An ABSENT optional field must never be materialized by that normalization.
   assert.equal(Object.hasOwn(host.projectedTune({}), 'retainTokens'), false, '-0 normalization materialized an absent retainTokens')
   assert.equal(Object.hasOwn(host.projectedTune({}), 'retainRatio'), true, 'the ratio form must still be projected')
+  assert.equal(Object.hasOwn(host.projectedTune({}), 'compactionRetries'), false, 'the removed compactionRetries must never be projected')
   assert.match(String(host.tuneProblem({ headroomTokens: -0 })), /maxTokens must resolve to a positive integer.*got -0/, 'a -0 headroom with no cap must be refused and rendered as -0, matching upstream')
 })
 
-await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config.ts:83-90)', () => {
+await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config.ts:115-123)', () => {
   // Upstream mutates an entry's cap to its own headroomTokens when the TOP LEVEL
   // leaves maxTokens unset, so an entry with headroomTokens 0 throws at load.
   // The tuner must refuse it rather than rely on projectedTune happening to emit
@@ -1244,6 +1373,13 @@ await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config
     undefined,
     'a positive entry headroom is the entry cap when the top level leaves maxTokens unset',
   )
+  assert.equal(
+    host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100 }] }),
+    undefined,
+    'an entry maxTokens of 100 with no explicit minSummaryTokens derives a fitting min(16384, 100)',
+  )
+  const topLimit = host.tuneProblem({ minSummaryTokens: 200, modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100 }] })
+  assert.match(String(topLimit), /modelPolicies\[0\]\.minSummaryTokens \(200\) must not exceed maxTokens \(100\)/, 'a top-level explicit minSummaryTokens inherited by a smaller entry must be refused')
 })
 
 await check('projectedTune projects the derived maxTokens and exactly one retention form', () => {
@@ -1251,15 +1387,26 @@ await check('projectedTune projects the derived maxTokens and exactly one retent
   assert.deepEqual(defaults, {
     thresholdRatio: 0.8,
     headroomTokens: 65_536,
+    retainTail: false,
+    quoteRatio: 0.16,
+    quoteTokens: 32_768,
+    quoteBeforeSummary: false,
+    includeFailedToolCalls: false,
     summarizationProvider: '',
     summarizationModel: '',
     maxTokens: 65_536,
-    compactionRetries: 1,
+    maxSummaryOmissions: 3,
+    summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
+    maxPressureFailures: 3,
     maxOverflowRetries: 1,
     auto: true,
     retainRatio: 0.16,
   }, `the default projection drifted: ${JSON.stringify(defaults)}`)
+  assert.equal(Object.hasOwn(defaults, 'minSummaryTokens'), false, 'an unset minSummaryTokens must be omitted so upstream derives it per scope')
+  assert.equal(host.projectedTune({ minSummaryTokens: 1024 }).minSummaryTokens, 1024, 'an explicit minSummaryTokens must be projected')
+  assert.deepEqual(host.projectedTune({ summaryToolResultLimits: { headChars: 100 } }).summaryToolResultLimits, { thresholdChars: 2048, headChars: 100, tailChars: 448 }, 'a partial summaryToolResultLimits must be projected merged over the defaults')
   assert.equal(Object.hasOwn(defaults, 'modelPolicies'), false, 'an empty modelPolicies table must NOT be projected (it is unmanaged)')
+  assert.equal(Object.hasOwn(defaults, 'compactionRetries'), false, 'the removed compactionRetries must not be projected')
   assert.equal(host.managesModelPolicies({}), false, 'an empty table must read as unmanaged')
   assert.equal(host.managesModelPolicies({ modelPolicies: [{ provider: 'o', model: 'm' }] }), true, 'a non-empty table must read as managed')
   assert.deepEqual(host.projectedTune({ modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies, [{ provider: 'o', model: 'm' }], 'a non-empty table must be projected')
@@ -1270,6 +1417,10 @@ await check('projectedTune projects the derived maxTokens and exactly one retent
   assert.equal(tokenForm.retainTokens, 1024, 'the token retention form was not projected')
   assert.equal(Object.hasOwn(tokenForm, 'retainRatio'), false, 'both retention keys were projected, which upstream rejects')
   assert.equal(Object.hasOwn(defaults, 'retainTokens'), false, 'the ratio retention form must not carry retainTokens')
+  const cleaned = host.tunedChildConfig({ compactionRetries: 2, minSummaryTokens: 2048, headroomTokens: 100 }, {})
+  assert.equal(Object.hasOwn(cleaned, 'compactionRetries'), false, 'a stale compactionRetries must be removed from the child config')
+  assert.equal(Object.hasOwn(cleaned, 'minSummaryTokens'), false, 'a stale explicit minSummaryTokens must be removed when the tune leaves it unset')
+  assert.equal(host.tunedChildConfig({}, { minSummaryTokens: 1024 }).minSummaryTokens, 1024, 'an explicit tune minSummaryTokens must be installed')
 })
 
 /* ══ 4. the in-memory host mechanism ══════════════════════════════════════ */
@@ -1311,7 +1462,7 @@ function makeEntry({ id = 'compaction-basic', config = {}, state = 2, validate }
 }
 
 /** A tune with one non-default value per family, plus an unmanaged default table. */
-const NEW_TUNE = { thresholdRatio: 0.6, retainRatio: 0.2, compactionRetries: 3 }
+const NEW_TUNE = { thresholdRatio: 0.6, retainTail: true, retainRatio: 0.2, quoteTokens: 16_384 }
 
 /** Start a host double with a mutable live row config and recorded triggers. */
 function mountHost({ entries = [], config = {}, fiber } = {}) {
@@ -1371,6 +1522,8 @@ await check('an initial entry is applied in memory and an already-tuned entry is
   assert.equal(entry.updates.length, 1, `the initial pass performed ${entry.updates.length} update(s), expected 1`)
   assert.equal(entry.options.config.thresholdRatio, 0.6, 'the initial pass did not install the tune')
   assert.equal(entry.options.config.retainRatio, 0.2, 'the retention ratio was not installed')
+  assert.equal(entry.options.config.retainTail, true, 'the retainTail switch was not installed')
+  assert.equal(entry.options.config.quoteTokens, 16_384, 'the quoted dialogue token cap was not installed')
   assert.equal(Object.hasOwn(entry.options.config, 'retainTokens'), false, 'the projection left retainTokens behind')
   // A second trigger at the same values must not remount the engine.
   ui.emit('loader/volatile-update')
@@ -1380,21 +1533,22 @@ await check('an initial entry is applied in memory and an already-tuned entry is
 
 await check('a live save re-applies from the fiber config without any editor', async () => {
   const entry = makeEntry()
-  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.5, retainRatio: 0.15, quoteTokens: 4096 } })
   await settleHost()
   const before = entry.updates.length
-  ui.ctx.fiber.config = { thresholdRatio: 0.62, retainRatio: 0.21, compactionRetries: 4 }
+  ui.ctx.fiber.config = { thresholdRatio: 0.62, retainTail: true, retainRatio: 0.21, quoteTokens: 8192 }
   ui.emit('loader/volatile-update')
   await settleHost()
   assert.equal(entry.updates.length, before + 1, 'the live save did not update the mounted entry')
   assert.equal(entry.options.config.thresholdRatio, 0.62, `the live save installed ${String(entry.options.config.thresholdRatio)}`)
   assert.equal(entry.options.config.retainRatio, 0.21, 'the live save did not install the new retention ratio')
-  assert.equal(entry.options.config.compactionRetries, 4, 'the live save did not install the new retry count')
+  assert.equal(entry.options.config.retainTail, true, 'the live save did not install retainTail')
+  assert.equal(entry.options.config.quoteTokens, 8192, 'the live save did not install the new quoted dialogue token cap')
 })
 
 await check('a new preset generation is discovered through loader/entry-init', async () => {
   const ui = mountHost({ config: NEW_TUNE })
-  const generation = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, compactionRetries: 1 } })
+  const generation = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, quoteTokens: 1024 } })
   ui.emit('loader/entry-init', generation)
   await settleHost()
   assert.equal(generation.updates.length, 1, 'a later generation was not tuned')
@@ -1402,8 +1556,8 @@ await check('a new preset generation is discovered through loader/entry-init', a
 })
 
 await check('a removed generation is dropped and never updated again', async () => {
-  const removed = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, compactionRetries: 1 } })
-  const ui = mountHost({ entries: [removed], config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  const removed = makeEntry({ config: { thresholdRatio: 0.9, retainRatio: 0.4, quoteTokens: 1024 } })
+  const ui = mountHost({ entries: [removed], config: { thresholdRatio: 0.5, retainRatio: 0.15, quoteTokens: 4096 } })
   removed.parent.data.length = 0
   ui.emit('loader/volatile-update')
   ui.ctx.fiber.config = NEW_TUNE
@@ -1414,7 +1568,7 @@ await check('a removed generation is dropped and never updated again', async () 
 
 await check('a tune the schema refuses changes no entry', async () => {
   const entry = makeEntry()
-  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.2, retainRatio: 0.3, compactionRetries: 1 } })
+  const ui = mountHost({ entries: [entry], config: { thresholdRatio: 0.2, retainTail: true, retainRatio: 0.3 } })
   await settleHost()
   assert.equal(entry.updates.length, 0, 'an invalid tune reached an entry')
   assert.ok(ui.warnings.some(message => message.includes('smaller than thresholdRatio')), `the refusal was not warned: ${JSON.stringify(ui.warnings)}`)
@@ -1524,11 +1678,14 @@ await check('apply registers one dictionary under the entry id carrying both en 
     'perModel.add', 'perModel.remove', 'perModel.none', 'perModel.loading',
     'perModel.unavailable', 'perModel.error', 'perModel.empty', 'perModel.outOfCatalog',
     'action.save', 'action.saving', 'status.loading', 'status.unavailable', 'status.readOnly', 'status.saved',
-    'error.refused', 'error.retainOrder', 'error.thresholdRange', 'error.retainRange', 'error.compactionRetries',
+    'error.refused', 'error.retainOrder', 'error.thresholdRange', 'error.retainRange',
     'error.modelPoliciesCap',
     'error.headroomTokens', 'error.retainTokens', 'error.retentionExclusive', 'error.maxTokens',
     'error.maxTokensResolved', 'error.overflowRetries', 'error.summarizationPair', 'error.modelPoliciesJson',
-    'error.modelPolicies',
+    'error.modelPolicies', 'error.quoteRange', 'error.quoteTokens', 'error.boolean',
+    'error.summaryOmissions', 'error.pressureFailures', 'error.minSummaryTokens',
+    'error.minSummaryTokensCap', 'error.summaryToolResultLimits', 'error.summaryToolResultLimitsFit',
+    'limits.thresholdChars', 'limits.headChars', 'limits.tailChars',
   ]) {
     assert.ok(typeof en[key] === 'string' && en[key].length > 0, `en is missing the key "${key}"`)
   }
@@ -1588,6 +1745,8 @@ await check('the dictionary carries the code default and the allowed range for e
     // The modelPolicies entry schema is long, so its unit is a one-line summary.
     if (option.kind === 'modelPolicies') {
       assert.ok(/array/i.test(en[`field.${option.key}.unit`]), `the en unit for ${option.key} must say it is an array: ${en[`field.${option.key}.unit`]}`)
+    } else if (option.kind === 'toolResultLimits') {
+      assert.ok(/object/i.test(en[`field.${option.key}.unit`]), `the en unit for ${option.key} must say it is an object: ${en[`field.${option.key}.unit`]}`)
     } else {
       const coreRange = option.range.split(';')[0].replace(/\s*\(.*\)$/, '')
       assert.ok(
@@ -1618,6 +1777,12 @@ await check('a ready snapshot renders one labelled control per owned option, in 
       assert.equal(group?.props?.className, 'dct-permodel', 'the modelPolicies label does not point at the per-model editor')
       return
     }
+    if (key === 'summaryToolResultLimits') {
+      // The three number boxes are one labelled group, not a single control.
+      const group = findAll(ui.tree(), node => node.props?.id === label.props.htmlFor)[0]
+      assert.equal(group?.props?.className, 'dct-limits', 'the summaryToolResultLimits label does not point at the limits editor')
+      return
+    }
     const control = findAll(ui.tree(), node => node.type === 'input' && node.props.id === label.props.htmlFor)[0]
     assert.ok(control !== undefined, `no <input> carries the id the ${key} label points at`)
     assert.equal(control.props.disabled, false, `a writable ready snapshot must not disable the ${key} control`)
@@ -1628,12 +1793,25 @@ await check('a ready snapshot renders one labelled control per owned option, in 
   // unset ones.
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.5', 'thresholdRatio did not seed from the snapshot')
   assert.equal(controlOf(ui, 'headroomTokens').props.value, '65536', 'headroomTokens did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'retainTail').props.type, 'checkbox', 'retainTail must render as a checkbox')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.15', 'retainRatio did not seed from the snapshot')
   assert.equal(controlOf(ui, 'retainTokens').props.value, '', 'an unset retainTokens must render blank')
+  assert.equal(controlOf(ui, 'quoteRatio').props.value, '0.16', 'quoteRatio did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'quoteTokens').props.value, '32768', 'quoteTokens did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'quoteBeforeSummary').props.checked, false, 'quoteBeforeSummary did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'quoteBeforeSummary').props.type, 'checkbox', 'quoteBeforeSummary must render as a checkbox')
+  assert.equal(controlOf(ui, 'includeFailedToolCalls').props.checked, false, 'includeFailedToolCalls did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'includeFailedToolCalls').props.type, 'checkbox', 'includeFailedToolCalls must render as a checkbox')
   assert.equal(controlOf(ui, 'summarizationProvider').props.value, '', 'summarizationProvider did not seed from the snapshot')
   assert.equal(controlOf(ui, 'summarizationModel').props.value, '', 'summarizationModel did not seed from the snapshot')
   assert.equal(controlOf(ui, 'maxTokens').props.value, '', 'an unset maxTokens must render blank')
-  assert.equal(controlOf(ui, 'compactionRetries').props.value, '2', 'compactionRetries did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'minSummaryTokens').props.value, '', 'an unset minSummaryTokens must render blank')
+  assert.equal(controlOf(ui, 'maxSummaryOmissions').props.value, '3', 'maxSummaryOmissions did not seed from the snapshot')
+  assert.equal(summaryLimitBox(ui, 'thresholdChars').props.value, '2048', 'the summary tool-result threshold did not seed from the snapshot')
+  assert.equal(summaryLimitBox(ui, 'headChars').props.value, '1536', 'the summary tool-result head budget did not seed from the snapshot')
+  assert.equal(summaryLimitBox(ui, 'tailChars').props.value, '448', 'the summary tool-result tail budget did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'maxPressureFailures').props.value, '3', 'maxPressureFailures did not seed from the snapshot')
   assert.equal(controlOf(ui, 'maxOverflowRetries').props.value, '1', 'maxOverflowRetries did not seed from the snapshot')
   assert.equal(controlOf(ui, 'auto').props.checked, true, 'auto did not seed from the snapshot')
   assert.equal(controlOf(ui, 'auto').props.type, 'checkbox', 'auto must render as a checkbox')
@@ -1655,9 +1833,16 @@ await check('a fresh install (no stored row values) renders the code defaults an
   const fresh = {
     thresholdRatio: 0.8,
     headroomTokens: 65_536,
+    retainTail: false,
+    quoteRatio: 0.16,
+    quoteTokens: 32_768,
+    quoteBeforeSummary: false,
+    includeFailedToolCalls: false,
     summarizationProvider: '',
     summarizationModel: '',
-    compactionRetries: 1,
+    maxSummaryOmissions: 3,
+    summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
+    maxPressureFailures: 3,
     maxOverflowRetries: 1,
     modelPolicies: [],
     auto: true,
@@ -1671,7 +1856,14 @@ await check('a fresh install (no stored row values) renders the code defaults an
   assert.equal(controlOf(ui, 'retainTokens').props.placeholder, undefined, 'retainTokens has no concrete effective default to display')
   assert.equal(controlOf(ui, 'maxTokens').props.value, '', 'an unset maxTokens must render blank')
   assert.equal(controlOf(ui, 'maxTokens').props.placeholder, undefined, 'maxTokens has no concrete effective default to display')
-  assert.equal(controlOf(ui, 'compactionRetries').props.value, '1', 'compactionRetries did not render the code default')
+  assert.equal(controlOf(ui, 'minSummaryTokens').props.value, '', 'an unset minSummaryTokens must render blank')
+  assert.equal(controlOf(ui, 'minSummaryTokens').props.placeholder, undefined, 'minSummaryTokens has no concrete effective default to display')
+  assert.equal(controlOf(ui, 'quoteRatio').props.value, '0.16', 'quoteRatio did not render the code default')
+  assert.equal(controlOf(ui, 'quoteTokens').props.value, '32768', 'quoteTokens did not render the code default')
+  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not render the code default')
+  assert.equal(controlOf(ui, 'maxSummaryOmissions').props.value, '3', 'maxSummaryOmissions did not render the code default')
+  assert.equal(controlOf(ui, 'maxPressureFailures').props.value, '3', 'maxPressureFailures did not render the code default')
+  assert.equal(summaryLimitBox(ui, 'thresholdChars').props.value, '2048', 'the summary tool-result limits did not render the code defaults')
   assert.equal(ui.saveButton().props.disabled, true, 'a fresh install has nothing dirty to save')
   // Editing one field must NOT materialize the blank retention keys: they stay
   // `unset` ops, which is what keeps the retention XOR expressible.
@@ -1682,6 +1874,7 @@ await check('a fresh install (no stored row values) renders the code defaults an
   assert.deepEqual(ops.retainRatio, { op: 'unset', path: ['retainRatio'] }, 'an untouched blank retainRatio must stay unset')
   assert.deepEqual(ops.retainTokens, { op: 'unset', path: ['retainTokens'] }, 'an untouched blank retainTokens must stay unset')
   assert.deepEqual(ops.maxTokens, { op: 'unset', path: ['maxTokens'] }, 'an untouched blank maxTokens must stay unset')
+  assert.deepEqual(ops.minSummaryTokens, { op: 'unset', path: ['minSummaryTokens'] }, 'an untouched blank minSummaryTokens must stay unset')
 })
 
 await check('useSyncExternalStore gets one stable useCallback-wrapped bound pair, not bare methods', () => {
@@ -1709,12 +1902,20 @@ await check('a valid draft issues exactly ONE mutate with one op per option and 
   assert.deepEqual(JSON.parse(JSON.stringify(write.ops)), [
     { op: 'set', path: ['thresholdRatio'], value: 0.5 },
     { op: 'set', path: ['headroomTokens'], value: 65_536 },
+    { op: 'set', path: ['retainTail'], value: false },
     { op: 'set', path: ['retainRatio'], value: 0.1 },
     { op: 'unset', path: ['retainTokens'] },
+    { op: 'set', path: ['quoteRatio'], value: 0.16 },
+    { op: 'set', path: ['quoteTokens'], value: 32_768 },
+    { op: 'set', path: ['quoteBeforeSummary'], value: false },
+    { op: 'set', path: ['includeFailedToolCalls'], value: false },
     { op: 'set', path: ['summarizationProvider'], value: '' },
     { op: 'set', path: ['summarizationModel'], value: '' },
     { op: 'unset', path: ['maxTokens'] },
-    { op: 'set', path: ['compactionRetries'], value: 2 },
+    { op: 'unset', path: ['minSummaryTokens'] },
+    { op: 'set', path: ['maxSummaryOmissions'], value: 3 },
+    { op: 'set', path: ['summaryToolResultLimits'], value: { thresholdChars: 2048, headChars: 1536, tailChars: 448 } },
+    { op: 'set', path: ['maxPressureFailures'], value: 3 },
     { op: 'set', path: ['maxOverflowRetries'], value: 1 },
     { op: 'unset', path: ['modelPolicies'] },
     { op: 'set', path: ['auto'], value: true },
@@ -1769,21 +1970,28 @@ await check('a valid per-model override is submitted as one modelPolicies array 
 await check('every client-side cross-field refusal mirrors the Host rule, and NO mutate is sent', async () => {
   const en = clientContext.state.dictionaries[0].dictionary.en
   const cases = [
-    ['retainRatio at or above the threshold', { retainRatio: '0.9' }, 'error.retainOrder'],
+    ['retainRatio at or above the threshold under retainTail', { retainTail: 'true', retainRatio: '0.9' }, 'error.retainOrder'],
     ['retainRatio outside (0, 1]', { retainRatio: '1.5' }, 'error.retainRange'],
     ['both retention forms', { retainRatio: '0.15', retainTokens: '1000' }, 'error.retentionExclusive'],
     ['retainTokens fractional', { retainTokens: '1.5' }, 'error.retainTokens'],
     ['headroomTokens fractional', { headroomTokens: '1.5' }, 'error.headroomTokens'],
     ['headroomTokens 0 with no maxTokens', { headroomTokens: '0' }, 'error.maxTokensResolved'],
     ['maxTokens 0', { maxTokens: '0' }, 'error.maxTokens'],
-    ['compactionRetries fractional', { compactionRetries: '1.5' }, 'error.compactionRetries'],
+    ['quoteRatio outside (0, 1]', { quoteRatio: '1.2' }, 'error.quoteRange'],
+    ['quoteTokens negative', { quoteTokens: '-1' }, 'error.quoteTokens'],
+    ['quoteTokens fractional', { quoteTokens: '1.5' }, 'error.quoteTokens'],
+    ['maxSummaryOmissions fractional', { maxSummaryOmissions: '1.5' }, 'error.summaryOmissions'],
+    ['maxPressureFailures zero', { maxPressureFailures: '0' }, 'error.pressureFailures'],
+    ['maxPressureFailures fractional', { maxPressureFailures: '1.5' }, 'error.pressureFailures'],
+    ['minSummaryTokens zero', { minSummaryTokens: '0' }, 'error.minSummaryTokens'],
+    ['minSummaryTokens above the resolved cap', { minSummaryTokens: '70000' }, 'error.minSummaryTokensCap'],
     ['maxOverflowRetries negative', { maxOverflowRetries: '-1' }, 'error.overflowRetries'],
     ['summary provider without its model', { summarizationProvider: 'openai' }, 'error.summarizationPair'],
     ['thresholdRatio 1.2', { thresholdRatio: '1.2' }, 'error.thresholdRange'],
     ['headroomTokens unsafe integer', { headroomTokens: '9007199254740993' }, 'error.headroomTokens'],
     ['headroomTokens exponent overflow', { headroomTokens: '1e21' }, 'error.headroomTokens'],
     ['headroomTokens hexadecimal', { headroomTokens: '0x10' }, 'error.headroomTokens'],
-    ['compactionRetries hexadecimal', { compactionRetries: '0x2' }, 'error.compactionRetries'],
+    ['maxSummaryOmissions hexadecimal', { maxSummaryOmissions: '0x2' }, 'error.summaryOmissions'],
     ['retainTokens unsafe integer', { retainTokens: '1e21' }, 'error.retainTokens'],
     ['maxTokens unsafe integer', { maxTokens: '9007199254740993' }, 'error.maxTokens'],
   ]
@@ -1796,22 +2004,50 @@ await check('every client-side cross-field refusal mirrors the Host rule, and NO
     assert.equal(alerts.length, 1, `${label}: expected one role="alert" node, got ${alerts.length}`)
     assert.equal(directText(alerts[0]), en[errorKey], `${label}: the refusal copy drifted: ${directText(alerts[0])}`)
   }
+  for (const [label, limits, errorKey] of [
+    ['summaryToolResultLimits does not fit', [['thresholdChars', '100']], 'error.summaryToolResultLimitsFit'],
+    ['summaryToolResultLimits thresholdChars 0', [['thresholdChars', '0']], 'error.summaryToolResultLimits'],
+    ['summaryToolResultLimits headChars negative', [['headChars', '-1']], 'error.summaryToolResultLimits'],
+    ['summaryToolResultLimits tailChars fractional', [['tailChars', '1.5']], 'error.summaryToolResultLimits'],
+  ]) {
+    const ui = mountSection(readySnapshot(7))
+    for (const [key, text] of limits) setSummaryLimit(ui, key, text)
+    await clickSave(ui)
+    assert.equal(ui.form.writes.length, 0, `${label}: a locally invalid draft reached the Host: ${JSON.stringify(ui.form.writes)}`)
+    const alerts = ui.alerts()
+    assert.equal(alerts.length, 1, `${label}: expected one role="alert" node, got ${alerts.length}`)
+    assert.equal(directText(alerts[0]), en[errorKey], `${label}: the refusal copy drifted: ${directText(alerts[0])}`)
+  }
+  // Without retainTail the retained ratio is ignored upstream, so a ratio above
+  // the threshold must pass the page's local check too.
+  const allowed = mountSection(readySnapshot(7))
+  setField(allowed, 'retainRatio', '0.9')
+  await clickSave(allowed)
+  assert.equal(allowed.form.writes.length, 1, 'a retained ratio above the threshold without retainTail must be writable')
+  const allowedRatio = JSON.parse(JSON.stringify(allowed.form.writes[0].ops)).find(op => op.path[0] === 'retainRatio')
+  assert.equal(allowedRatio.value, 0.9, 'the retained ratio without retainTail was not submitted')
   // The per-model rules are reachable through the picker's own boxes and through
   // a stored table a direct `settings.mutate` could have written (the docs name
   // that bypass as possible). Each case fills a box or seeds a stored table,
   // makes the draft dirty through another field, and asserts the same refusal.
   const perModelCases = [
-    ['per-model retainRatio at or above the threshold', { boxes: [['retainRatio', '0.9']] }, 'error.modelPolicies'],
+    ['per-model retainRatio at or above the threshold under retainTail', { boxes: [['retainTail', 'true'], ['retainRatio', '0.9']] }, 'error.modelPolicies'],
     ['per-model retainRatio outside (0, 1]', { boxes: [['retainRatio', '1.5']] }, 'error.modelPolicies'],
     ['per-model both retention forms', { boxes: [['retainRatio', '0.1'], ['retainTokens', '100']] }, 'error.modelPolicies'],
     ['per-model retainTokens fractional', { boxes: [['retainTokens', '1.5']] }, 'error.modelPolicies'],
     ['per-model headroomTokens hexadecimal', { boxes: [['headroomTokens', '0x10']] }, 'error.modelPolicies'],
     ['per-model maxTokens 0', { boxes: [['maxTokens', '0']] }, 'error.modelPolicies'],
-    ['per-model compactionRetries fractional', { boxes: [['compactionRetries', '1.5']] }, 'error.modelPolicies'],
+    ['per-model quoteRatio out of range', { boxes: [['quoteRatio', '1.5']] }, 'error.modelPolicies'],
+    ['per-model maxSummaryOmissions negative', { boxes: [['maxSummaryOmissions', '-1']] }, 'error.modelPolicies'],
+    ['per-model maxPressureFailures zero', { boxes: [['maxPressureFailures', '0']] }, 'error.modelPolicies'],
+    ['per-model minSummaryTokens above its cap', { boxes: [['maxTokens', '100'], ['minSummaryTokens', '200']] }, 'error.modelPolicies'],
+    ['per-model summaryToolResultLimits does not fit', { limits: [['thresholdChars', '100']] }, 'error.modelPolicies'],
     ['per-model summary provider without its model', { boxes: [['summarizationProvider', 'openai']] }, 'error.modelPolicies'],
     ['a stored table that is not an array', { snapshot: { modelPolicies: { provider: 'openai' } } }, 'error.modelPolicies'],
     ['a stored duplicate target', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.2 }, { provider: 'o', model: 'm', thresholdRatio: 0.3 }] } }, 'error.modelPolicies'],
     ['a stored entry with a bogus key', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.2, bogus: 1 }] } }, 'error.modelPolicies'],
+    ['a stored entry with the removed compactionRetries', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1 }] } }, 'error.modelPolicies'],
+    ['a stored entry with an invalid summaryToolResultLimits', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', summaryToolResultLimits: { bogus: 1 } }] } }, 'error.modelPolicies'],
     ['a stored entry with a zero resolved cap', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', headroomTokens: 0 }] } }, 'error.modelPoliciesCap'],
   ]
   for (const [label, spec, errorKey] of perModelCases) {
@@ -1819,6 +2055,10 @@ await check('every client-side cross-field refusal mirrors the Host rule, and NO
     if (spec.boxes !== undefined) {
       await ui.settle()
       for (const [key, text] of spec.boxes) setPolicyBox(ui, 0, key, text)
+    }
+    if (spec.limits !== undefined) {
+      await ui.settle()
+      for (const [key, text] of spec.limits) setPolicyLimitBox(ui, 0, key, text)
     }
     // Make the draft dirty so Save is enabled; the invalid table is what must refuse.
     setField(ui, 'retainRatio', '0.1')
@@ -1867,7 +2107,7 @@ await check('the per-model picker prevents duplicates, drops all-empty entries, 
   perModelAdd(ui).props.onClick()
   assert.equal(perModelEntries(ui).length, 1, 'the Add action did not create the override')
   assert.equal(perModelAdd(ui).props.disabled, true, 'Add must disable for a pair that already has an override')
-  assert.equal(perModelBox(ui, 0, 'thresholdRatio') !== undefined, true, 'the new override rendered none of its nine boxes')
+  assert.equal(perModelBox(ui, 0, 'thresholdRatio') !== undefined, true, 'the new override rendered none of its seventeen boxes')
   // Removing the only override returns the table to `unset` on the next save.
   perModelRemove(ui, 0).props.onClick()
   assert.equal(perModelEntries(ui).length, 0, 'the remove action did not delete the override')
@@ -1875,7 +2115,7 @@ await check('the per-model picker prevents duplicates, drops all-empty entries, 
   await clickSave(ui)
   const removedOp = JSON.parse(JSON.stringify(ui.form.writes[0].ops)).find(candidate => candidate.path[0] === 'modelPolicies')
   assert.deepEqual(removedOp, { op: 'unset', path: ['modelPolicies'] }, `removing the last override must submit unset: ${JSON.stringify(removedOp)}`)
-  // An override whose nine boxes are all empty is dropped on save (the Lead's
+  // An override whose seventeen boxes are all empty is dropped on save (the Lead's
   // product decision), and the page copy states that rule.
   const emptyDraft = mountSection(readySnapshot(7))
   await emptyDraft.settle()
@@ -1901,7 +2141,7 @@ await check('the per-model picker prevents duplicates, drops all-empty entries, 
   )
 })
 
-await check('the Reset action blanks every managed key and one Save unsets all eleven', async () => {
+await check('the Reset action blanks every managed key and one Save unsets all nineteen', async () => {
   const en = clientContext.state.dictionaries[0].dictionary.en
   // The fallbacks the cross-field checks use in reset mode must equal the host
   // code defaults, or a reset draft could be refused by a stale constant.
@@ -1914,7 +2154,7 @@ await check('the Reset action blanks every managed key and one Save unsets all e
   const ui = mountSection(readySnapshot(7, storedValue({
     thresholdRatio: 0.5,
     retainRatio: 0.15,
-    compactionRetries: 2,
+    quoteTokens: 4096,
     modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
   })))
   await ui.settle()
@@ -1928,11 +2168,18 @@ await check('the Reset action blanks every managed key and one Save unsets all e
   assert.equal(ui.form.writes.length, 0, `Reset performed a write: ${JSON.stringify(ui.form.writes)}`)
   for (const key of TUNE_ORDER) {
     if (key === 'modelPolicies') continue
-    if (key === 'auto') {
-      assert.equal(controlOf(ui, key).props.checked, false, 'Reset left the auto box checked')
+    if (key === 'summaryToolResultLimits') {
+      for (const subKey of ['thresholdChars', 'headChars', 'tailChars']) {
+        assert.equal(summaryLimitBox(ui, subKey).props.value, '', `Reset left summaryToolResultLimits.${subKey} non-blank`)
+      }
       continue
     }
-    assert.equal(controlOf(ui, key).props.value, '', `Reset left ${key} non-blank`)
+    const control = controlOf(ui, key)
+    if (control.props.type === 'checkbox') {
+      assert.equal(control.props.checked, false, `Reset left the ${key} box checked`)
+    } else {
+      assert.equal(control.props.value, '', `Reset left ${key} non-blank`)
+    }
   }
   assert.equal(perModelEntries(ui).length, 0, 'Reset left per-model cards behind')
   assert.ok(renderedText(ui.tree()).includes(en['note.modelPolicies']), 'the cleared table does not render the unmanaged note')
@@ -1954,15 +2201,16 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
   // because nothing else pinned that scoping: without it a recovery read would
   // leave the stale reset in force and turn a normal Save into an all-unset
   // write (and blank fields into unsets they should not be).
-  const ui = mountSection(readySnapshot(7, storedValue({ thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 })))
+  const ui = mountSection(readySnapshot(7, storedValue({ thresholdRatio: 0.5, retainRatio: 0.15, quoteTokens: 4096 })))
   await ui.settle()
   resetButton(ui).props.onClick()
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '', 'Reset did not blank the draft')
   // The controller's recovery read lands a different snapshot: different
   // revision and value, so a different seedKey.
-  ui.form.push(readySnapshot(8, storedValue({ thresholdRatio: 0.9, retainRatio: 0.3, compactionRetries: 4 })))
+  ui.form.push(readySnapshot(8, storedValue({ thresholdRatio: 0.9, retainRatio: 0.3, quoteTokens: 8192 })))
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'the reset draft survived a snapshot change: the mode is not scoped to its snapshot')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.3', 'the retained tail did not re-seed from the recovery snapshot')
+  assert.equal(controlOf(ui, 'quoteTokens').props.value, '8192', 'the quoted dialogue token cap did not re-seed from the recovery snapshot')
   // Make the draft dirty again, then Save: this must be a NORMAL write.
   setField(ui, 'headroomTokens', '32768')
   await clickSave(ui)
@@ -1984,18 +2232,27 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
 await check('a cleared tuner row re-applies the code defaults in memory', async () => {
   // Reset unsets the tuner row; the mounted entry still carries the old legacy
   // seed. The next pass must move it onto DEFAULT_TUNE without a patch write.
-  const entry = makeEntry({ config: { thresholdRatio: 0.5, retainRatio: 0.15, compactionRetries: 2 } })
+  const entry = makeEntry({ config: { thresholdRatio: 0.5, retainTail: true, retainRatio: 0.15, quoteTokens: 4096, compactionRetries: 2 } })
   const outcome = await host.applyToEntry(entry, {}, () => {})
   assert.equal(outcome, 'changed', `a cleared tuner row returned ${outcome}`)
   const child = entry.options.config
   assert.equal(child.thresholdRatio, host.DEFAULT_TUNE.thresholdRatio, 'the reset did not restore the default thresholdRatio')
   assert.equal(child.headroomTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not restore the default headroomTokens')
+  assert.equal(child.retainTail, host.DEFAULT_TUNE.retainTail, 'the reset did not restore the default retainTail')
   assert.equal(child.retainRatio, host.DEFAULT_TUNE.retainRatio, 'the reset did not restore the default retainRatio')
+  assert.equal(child.quoteRatio, host.DEFAULT_TUNE.quoteRatio, 'the reset did not restore the default quoteRatio')
+  assert.equal(child.quoteTokens, host.DEFAULT_TUNE.quoteTokens, 'the reset did not restore the default quoteTokens')
+  assert.equal(child.quoteBeforeSummary, host.DEFAULT_TUNE.quoteBeforeSummary, 'the reset did not restore the default quoteBeforeSummary')
+  assert.equal(child.includeFailedToolCalls, host.DEFAULT_TUNE.includeFailedToolCalls, 'the reset did not restore the default includeFailedToolCalls')
   assert.equal(child.maxTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not derive maxTokens from the default headroom')
-  assert.equal(child.compactionRetries, host.DEFAULT_TUNE.compactionRetries, 'the reset did not restore the default compactionRetries')
+  assert.equal(child.maxSummaryOmissions, host.DEFAULT_TUNE.maxSummaryOmissions, 'the reset did not restore the default maxSummaryOmissions')
+  assert.deepEqual(child.summaryToolResultLimits, host.DEFAULT_TUNE.summaryToolResultLimits, 'the reset did not restore the default summaryToolResultLimits')
+  assert.equal(child.maxPressureFailures, host.DEFAULT_TUNE.maxPressureFailures, 'the reset did not restore the default maxPressureFailures')
   assert.equal(child.maxOverflowRetries, host.DEFAULT_TUNE.maxOverflowRetries, 'the reset did not restore the default maxOverflowRetries')
   assert.equal(child.auto, host.DEFAULT_TUNE.auto, 'the reset did not restore the default auto')
   assert.equal(Object.hasOwn(child, 'retainTokens'), false, 'the reset left retainTokens beside retainRatio')
+  assert.equal(Object.hasOwn(child, 'compactionRetries'), false, 'the reset left the removed compactionRetries behind')
+  assert.equal(Object.hasOwn(child, 'minSummaryTokens'), false, 'the reset left minSummaryTokens behind while unset')
 })
 
 await check('a Host refusal (mutate false) surfaces error.refused, then the recovery snapshot re-seeds the inputs', async () => {
@@ -2006,10 +2263,10 @@ await check('a Host refusal (mutate false) surfaces error.refused, then the reco
   const alerts = ui.alerts()
   assert.equal(alerts.length, 1, `expected one role="alert" node after a refusal, got ${alerts.length}`)
   assert.equal(directText(alerts[0]), clientContext.state.dictionaries[0].dictionary.en['error.refused'], `the refusal copy drifted: ${directText(alerts[0])}`)
-  ui.form.push(readySnapshot(8, storedValue({ thresholdRatio: 0.9, retainRatio: 0.3, compactionRetries: 4 })))
+  ui.form.push(readySnapshot(8, storedValue({ thresholdRatio: 0.9, retainRatio: 0.3, quoteTokens: 8192 })))
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'the threshold did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.3', 'the retained tail did not re-seed from the recovery snapshot')
-  assert.equal(controlOf(ui, 'compactionRetries').props.value, '4', 'the retries did not re-seed from the recovery snapshot')
+  assert.equal(controlOf(ui, 'quoteTokens').props.value, '8192', 'the quoted dialogue token cap did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'headroomTokens').props.value, '65536', 'the headroom did not re-seed from the recovery snapshot')
 })
 
@@ -2029,7 +2286,7 @@ await check('a non-writable snapshot disables every control and Save and writes 
   const ui = mountSection(snapshot)
   await ui.settle()
   const editable = findAll(ui.tree(), node => node.type === 'input' || node.type === 'select' || node.type === 'textarea')
-  assert.ok(editable.length >= TUNE_ORDER.length - 1, `a read-only page rendered only ${editable.length} controls`)
+  assert.ok(editable.length >= TUNE_ORDER.length - 1 + 2, `a read-only page rendered only ${editable.length} controls`)
   for (const control of editable) assert.equal(control.props.disabled, true, 'a read-only snapshot must disable its controls')
   assert.equal(ui.saveButton().props.disabled, true, 'a read-only snapshot must disable Save')
   assert.equal(resetButton(ui)?.props.disabled, true, 'a read-only snapshot must disable Reset')
@@ -2044,7 +2301,10 @@ await check('an unavailable namespace renders its note, disables the controls, a
   await ui.settle()
   assert.ok(renderedText(ui.tree()).includes(clientContext.state.dictionaries[0].dictionary.en['status.unavailable']), 'the unavailable note is not rendered')
   const inputs = findAll(ui.tree(), node => node.type === 'input')
-  assert.equal(inputs.length, TUNE_ORDER.length - 1, `the unavailable page should still render its ${TUNE_ORDER.length - 1} disabled scalar controls`)
+  // 17 scalar inputs + the three summaryToolResultLimits boxes; modelPolicies
+  // has no input (its picker uses selects and is gated by the catalog).
+  const expectedInputs = TUNE_ORDER.length - 1 + 2
+  assert.equal(inputs.length, expectedInputs, `the unavailable page should still render its ${expectedInputs} disabled inputs`)
   for (const control of findAll(ui.tree(), node => node.type === 'input' || node.type === 'select')) {
     assert.equal(control.props.disabled, true, 'an unavailable namespace must disable its controls')
   }
@@ -2060,7 +2320,7 @@ await check('no rendered copy is missing from the dictionary in any state', asyn
   const ready = mountSection(readySnapshot(7))
   const invalid = mountSection(readySnapshot(7))
   const refused = mountSection(readySnapshot(7), { nextResult: false })
-  setField(invalid, 'retainRatio', '0.9')
+  setField(invalid, 'headroomTokens', '1.5')
   await clickSave(invalid)
   setField(refused, 'retainRatio', '0.1')
   await clickSave(refused)
@@ -2231,13 +2491,15 @@ await check('the catalog is read at mount through the injected Remote service, r
 
 // Regression seat for the shipped "per-model picker cannot list models" bug:
 // `readCatalog()` read `ctx.get('remote').models`, but the plugin never
-// injected `remote.models`, so cordis' proxy threw and the picker stayed on
-// its load-error note. The fake now throws on `.models` exactly like the real
-// proxy, so this check fails for any reader that does not ask the context for
-// the dotted service key.
-await check('the catalog is read through the dotted remote.models service key, never off the injected remote namespace object', async () => {
+// injected the associated child service, so cordis' proxy threw and the picker
+// stayed on its load-error note. Cordis associated service keys now use `:`
+// (`remote:models`) while property access stays dotted (`remote.models`). The
+// fake throws on `.models` exactly like the real proxy and seeds only
+// `remote:models`, so this check fails for any reader that does not ask the
+// context for the associated service key.
+await check('the catalog is read through the associated remote:models service key, never off the injected remote namespace object', async () => {
   const ready = mountSection(readySnapshot(7))
-  assert.notEqual(ready.ctx.state.remoteModels, undefined, 'the fixture does not seed the nested remote.models service')
+  assert.notEqual(ready.ctx.state.remoteModels, undefined, 'the fixture does not seed the associated remote:models service')
   assert.throws(
     () => ready.ctx.state.remote.models,
     /cannot get property "remote\.models" without inject/,
@@ -2245,13 +2507,14 @@ await check('the catalog is read through the dotted remote.models service key, n
   )
   await ready.settle()
   assert.ok(
-    ready.serviceReads().includes('remote.models'),
-    `the catalog was not read via ctx.get('remote.models'); service keys requested: ${JSON.stringify(ready.serviceReads())}`,
+    ready.serviceReads().includes('remote:models'),
+    `the catalog was not read via ctx.get('remote:models'); service keys requested: ${JSON.stringify(ready.serviceReads())}`,
   )
-  assert.ok(ready.ctx.state.catalogCalls >= 1, 'the mount effect never called models.catalog() through the dotted key')
+  assert.equal(ready.serviceReads().includes('remote.models'), false, 'the plugin still requested the old dotted remote.models service key')
+  assert.ok(ready.ctx.state.catalogCalls >= 1, 'the mount effect never called models.catalog() through the associated key')
   const provider = perModelSelect(ready, 'provider')
   const model = perModelSelect(ready, 'model')
-  assert.ok(provider !== undefined && model !== undefined, 'a healthy remote.models catalog did not render the provider/model selects')
+  assert.ok(provider !== undefined && model !== undefined, 'a healthy remote:models catalog did not render the provider/model selects')
   assert.deepEqual(
     findAll(provider, node => node.type === 'option').map(option => option.props.value),
     ['openai', 'anthropic'],
@@ -2262,8 +2525,8 @@ await check('the catalog is read through the dotted remote.models service key, n
     ['gpt-5', 'gpt-5-mini'],
     'the model select is not the first provider group\'s model list',
   )
-  assert.equal(renderedText(ready.tree()).includes(enCopy('perModel.error')), false, 'the picker kept its load-error note although remote.models answered')
-  assert.equal(renderedText(ready.tree()).includes(enCopy('perModel.unavailable')), false, 'the picker kept its unavailable note although remote.models is present')
+  assert.equal(renderedText(ready.tree()).includes(enCopy('perModel.error')), false, 'the picker kept its load-error note although remote:models answered')
+  assert.equal(renderedText(ready.tree()).includes(enCopy('perModel.unavailable')), false, 'the picker kept its unavailable note although remote:models is present')
 })
 
 await check('the restart-required notice is a real <strong> in the ready, unavailable and loading states', async () => {

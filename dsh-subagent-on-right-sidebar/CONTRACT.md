@@ -16,8 +16,8 @@ existing Session snapshots for every progress fact it shows.
 | Fact | Value |
 | --- | --- |
 | Package name | `dsh-subagent-on-right-sidebar` |
-| Version | `0.3.0-rc.4` |
-| `engines.dsh` | `^0.3.0-rc.4` |
+| Version | `0.4.0-alpha.1` |
+| `engines.dsh` | `^0.4.0-alpha.1` |
 | Bundle patch row id | `subagent-on-right-sidebar` |
 | Bundle patch row name | `dsh-subagent-on-right-sidebar` (bare package name, so the client half attaches) |
 | Host half | `export const name = 'subagent-on-right-sidebar'`; `resolveSchemaLibrary()`; `Config`; guarded `child.settings.configure({ auto: false }, ctx.fiber)` |
@@ -25,7 +25,7 @@ existing Session snapshots for every progress fact it shows.
 | Client module loader id | `dsh-subagent-on-right-sidebar` |
 | Client plugin object name | `dsh-subagent-on-right-sidebar` |
 | Client `apply(ctx, config)` | `config.allowSubagentChat` is the live `SyncedConfigRef<boolean \| undefined>`; absent/undefined means default false |
-| Client runtime `inject` | `['conversation', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms']` |
+| Client runtime `inject` | `['conversation', 'sessions', 'uiSession', 'uiSession:sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms']` |
 | Manifest `dsh.client.platform` | `web` |
 | Manifest `dsh.client.immediately` | `true` (stage-one prefetch; not DI) |
 | Manifest `dsh.client.inject` | informational package edges only (see §2) |

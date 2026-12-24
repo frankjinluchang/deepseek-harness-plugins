@@ -3,7 +3,7 @@
  *
  * It is hermetic: no network, no server, no filesystem writes, and no DSH
  * instance. Every check runs against the plugin's own files plus the REAL
- * `@deepseek-ai/schemastery`, the vendored Cordis 4.2.1, and the upstream
+ * `@deepseek-ai/schemastery`, the vendored Cordis 4.2.2-alpha.3, and the upstream
  * `retry-policy.ts` resolved through `$DSH_HARNESS_CHECKOUT`, so a schema,
  * runtime, or constant regression cannot hide behind a stand-in. If any cannot
  * be resolved this file FAILS loudly
@@ -24,7 +24,7 @@
  * half caches its resolution for the lifetime of the module.
  *
  * The manual same-turn retry is exercised entirely in memory: the
- * `agent/request-error` listener against synthetic waterfall payloads, the
+ * `agent/request-finish` listener against synthetic waterfall payloads, the
  * plugin-owned decision route against fake `node:http` req/res objects, and the
  * dock against a fake session store plus fake timers. No live Host, browser,
  * turn, or socket is involved.
@@ -542,11 +542,11 @@ function deviationForms(deviations = {}) {
 /**
  * Build a fake client root context with the services the client half injects.
  * @param options - `forms` (the form doubles), `registered` / `configurable`
- *   (the provider directory), `remote` (`'dotted'`, `'fallback'`, `'throwing'`,
+ *   (the provider directory), `remote` (`'get'`, `'fallback'`, `'throwing'`,
  *   or `'none'`), and `remoteImpl` (an explicit `llm` service double).
  * @returns the context double plus its recording state.
  */
-function fakeContext({ forms = makeForms(), registered = REGISTERED, configurable = CONFIGURABLE, remote = 'dotted', remoteImpl, connection } = {}) {
+function fakeContext({ forms = makeForms(), registered = REGISTERED, configurable = CONFIGURABLE, remote = 'get', remoteImpl, connection } = {}) {
   const state = {
     dictionaries: [], registered: [], effects: [], injections: [], serviceReads: [], formRequests: [],
   }
@@ -560,9 +560,9 @@ function fakeContext({ forms = makeForms(), registered = REGISTERED, configurabl
     get(name) {
       state.serviceReads.push(name)
       if (name === 'connection') return connection
-      if (name !== 'remote.llm') return undefined
-      if (remote === 'throwing') throw new Error('cannot get property "remote.llm" without inject')
-      return remote === 'dotted' ? llm : undefined
+      if (name !== 'remote:llm') return undefined
+      if (remote === 'throwing') throw new Error('cannot get property "remote:llm" without inject')
+      return remote === 'get' ? llm : undefined
     },
     remote: remote === 'fallback' || remote === 'throwing' ? { llm } : undefined,
     effect(callback, label) {
@@ -759,10 +759,10 @@ function providersCard(page) {
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-llm-api-call-tuning', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.3.0-rc.4', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.version, '0.4.0-alpha.1', `version drifted to ${String(manifest.version)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
-  assert.equal(manifest.engines?.dsh, '^0.3.0-rc.4', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
   assert.equal(manifest.dsh?.client?.platform, 'web', `dsh.client.platform drifted to ${String(manifest.dsh?.client?.platform)}`)
   assert.deepEqual(
@@ -1627,7 +1627,7 @@ await check('apply injects settings and the browser services, suppressing the ge
   assert.equal(calls.configures.length, 1, `settings.configure was called ${calls.configures.length} times`)
   assert.deepEqual(calls.configures[0].presentation, { auto: false }, 'the auto-generated settings form was not suppressed')
   assert.equal(calls.configures[0].owner, fiber, 'settings.configure must receive the row fiber')
-  assert.equal(calls.listeners.filter(entry => entry.event === 'agent/request-error').length, 1, 'the agent/request-error listener was not registered')
+  assert.equal(calls.listeners.filter(entry => entry.event === 'agent/request-finish').length, 1, 'the agent/request-finish listener was not registered')
   assert.equal(calls.route?.kind, 'prefix', 'the manual-retry channel was not mounted as a prefix route')
   assert.equal(calls.route?.path, '/llm-api-call-tuning', `the manual-retry channel path drifted to ${String(calls.route?.path)}`)
   assert.equal(typeof calls.route?.handler, 'function', 'the manual-retry channel has no handler')
@@ -1765,7 +1765,7 @@ await check('apply() with both fetch values unset touches no dispatcher and stil
   try {
     run()
     assert.equal(undici.getGlobalDispatcher(), original, 'an all-unset apply() replaced the global dispatcher')
-    assert.deepEqual(state.listeners.map(entry => entry.event), ['loader/volatile-update', 'app-boot/config-reload', 'agent/request-error'], 'the reload listeners plus the retry listener were not registered')
+    assert.deepEqual(state.listeners.map(entry => entry.event), ['loader/volatile-update', 'app-boot/config-reload', 'agent/request-finish'], 'the reload listeners plus the retry listener were not registered')
     assert.equal(state.effectLabels.includes('llm-api-call-tuning: fetch timeouts'), true, `the fetch-timeout effect label drifted: ${JSON.stringify(state.effectLabels)}`)
     assert.equal(state.effectLabels.includes('llm-api-call-tuning: manual-retry listener'), true, `the manual-retry listener effect is missing: ${JSON.stringify(state.effectLabels)}`)
     assert.equal(state.route?.path, '/llm-api-call-tuning', 'the manual-retry channel did not mount next to the dispatcher job')
@@ -1919,7 +1919,7 @@ console.log(JSON.stringify({
   assert.equal(result.threw, null, `apply() threw without undici: ${String(result.threw)}`)
   assert.equal(result.warnings.length, 1, `the missing-undici warning must run once per instance, got ${JSON.stringify(result.warnings)}`)
   assert.match(result.warnings[0], /undici could not be resolved from the Host/, `the missing-undici warning drifted: ${String(result.warnings[0])}`)
-  assert.deepEqual(result.events, ['loader/volatile-update', 'app-boot/config-reload', 'agent/request-error'], 'the reload listeners plus the retry listener were not registered without undici')
+  assert.deepEqual(result.events, ['loader/volatile-update', 'app-boot/config-reload', 'agent/request-finish'], 'the reload listeners plus the retry listener were not registered without undici')
   assert.equal(result.dispatcherUnchanged, true, 'apply() changed a process-wide dispatcher although undici was unresolvable')
 })
 
@@ -2508,7 +2508,7 @@ await check('the en and zh dictionaries carry the same 134-key set and every sta
       referenced.add(family.template.replace(/\$\{[^}]+\}/, value))
     }
   }
-  const allowed = new Set(['remote.llm', 'remote.models', 'plugins.bundle.config', 'conversation.input.dock'])
+  const allowed = new Set(['plugins.bundle.config', 'conversation.input.dock'])
   for (const match of clientSource.matchAll(/'([a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9_]+)+)'/g)) {
     if (!allowed.has(match[1])) referenced.add(match[1])
   }
@@ -4204,12 +4204,12 @@ await check('a refusal at the fresh revision is not retried a second time', asyn
 
 /* ══ 13. provider directory and degradation ═══════════════════════════════ */
 
-await check('readProviders resolves remote.llm through ctx.get and falls back to ctx.remote.llm', async () => {
-  for (const remote of ['dotted', 'fallback', 'throwing']) {
+await check('readProviders resolves remote:llm through ctx.get and falls back to ctx.remote.llm', async () => {
+  for (const remote of ['get', 'fallback', 'throwing']) {
     const ctx = fakeContext({ remote })
     clientPlugin.apply(ctx)
     const state = await settingsRegistration(ctx).options.inject().readProviders()
-    assert.ok(ctx.state.serviceReads.includes('remote.llm'), `${remote}: readProviders never asked for remote.llm`)
+    assert.ok(ctx.state.serviceReads.includes('remote:llm'), `${remote}: readProviders never asked for remote:llm`)
     assert.equal(state.status, 'ready', `${remote}: the provider directory did not resolve`)
     assert.deepEqual(state.rows.map(row => row.provider), ['deepseek-account', 'deepseek-official', 'openrouter'], `${remote}: the joined rows drifted`)
   }
@@ -4396,17 +4396,23 @@ function retryReq({ method = 'POST', url = '/llm-api-call-tuning/state', content
   }
 }
 
-/** One `agent/request-error` payload. */
+/** One `agent/request-finish` payload. */
 function retryPayload({
   sessionId = 'sess-main', turn = 1, step = 0, provider = 'deepseek',
-  code = 'QUOTA', message = 'quota exceeded', mode = 'normal', signal, retryPolicy = true,
+  reasonKind = 'error', code = 'QUOTA', message = 'quota exceeded', mode = 'normal', signal, retryPolicy = true,
 } = {}) {
+  const reason = reasonKind === 'error' || reasonKind === 'aborted'
+    ? { kind: reasonKind, failure: { code, message } }
+    : { kind: reasonKind }
   return {
     agent: { id: sessionId },
     turn,
     step,
-    provider,
-    failure: { code, message },
+    attemptId: 'attempt-1',
+    config: { provider },
+    reason,
+    startTime: 1,
+    endTime: 2,
     ...(retryPolicy ? { retryPolicy: { mode } } : {}),
     ...(signal === undefined ? {} : { signal }),
   }
@@ -4419,10 +4425,10 @@ function manualRetryHost(options = {}) {
   return harness
 }
 
-/** The one `agent/request-error` listener the host registered. */
+/** The one `agent/request-finish` listener the host registered. */
 function retryListener(harness) {
-  const entry = harness.calls.listeners.find(candidate => candidate.event === 'agent/request-error')
-  assert.ok(entry !== undefined, 'the host registered no agent/request-error listener')
+  const entry = harness.calls.listeners.find(candidate => candidate.event === 'agent/request-finish')
+  assert.ok(entry !== undefined, 'the host registered no agent/request-finish listener')
   return entry.listener
 }
 
@@ -4454,7 +4460,7 @@ const retryValue = reply => {
   return reply.json.result.value
 }
 
-await check('the Host mounts the authenticated manual-retry route and the agent/request-error listener on its own fiber', () => {
+await check('the Host mounts the authenticated manual-retry route and the agent/request-finish listener on its own fiber', () => {
   const harness = manualRetryHost()
   assert.deepEqual(harness.calls.injects, [['settings'], ['connection', 'webServer']], 'the host inject list drifted')
   assert.deepEqual(
@@ -4467,7 +4473,7 @@ await check('the Host mounts the authenticated manual-retry route and the agent/
     [undefined, 'llm-api-call-tuning: manual-retry channel'],
     'the injected effects drifted',
   )
-  assert.equal(typeof retryListener(harness), 'function', 'the agent/request-error listener is missing')
+  assert.equal(typeof retryListener(harness), 'function', 'the agent/request-finish listener is missing')
   assert.equal(harness.calls.route.path, '/llm-api-call-tuning', 'the manual-retry route path drifted')
   assert.equal(harness.calls.route.kind, 'prefix', 'the manual-retry route kind drifted')
   assert.equal(harness.calls.route.disposed, false, 'the route was disposed on mount')
@@ -4475,7 +4481,7 @@ await check('the Host mounts the authenticated manual-retry route and the agent/
   for (const entry of [...harness.calls.ctxEffects].reverse()) entry.dispose()
   for (const entry of [...harness.calls.injectedEffects].reverse()) entry.dispose?.()
   assert.equal(harness.calls.route.disposed, true, 'the channel disposer did not release the prefix route')
-  assert.equal(harness.calls.listeners.filter(entry => entry.event === 'agent/request-error').length, 0, 'the listener disposer did not detach')
+  assert.equal(harness.calls.listeners.filter(entry => entry.event === 'agent/request-finish').length, 0, 'the listener disposer did not detach')
 })
 
 await check('always mode never prompts: the waterfall answers undefined immediately with a live watcher', async () => {
@@ -4493,6 +4499,20 @@ await check('next()-first ordering: an upstream retry action is passed through u
   const action = await retryListener(harness)(retryPayload({ sessionId: 'sess-auto', code: 'AUTH' }), async () => ({ kind: 'retry' }))
   assert.deepEqual(action, { kind: 'retry' }, 'the downstream retry action was not passed through')
   assert.deepEqual(retryValue(await retryCall(harness, { endpoint: 'state', payload: { sessionId: 'sess-auto' } })), { pending: null }, 'an automatically retried failure was also parked')
+})
+
+await check('a successful stop finish passes through next() and never parks even with a live watcher', async () => {
+  const harness = manualRetryHost()
+  retryValue(await retryCall(harness, { endpoint: 'state', payload: { sessionId: 'sess-stop' } }))
+  let downstream = 0
+  const action = await settledWithin(retryListener(harness)(
+    retryPayload({ sessionId: 'sess-stop', reasonKind: 'stop' }),
+    async () => { downstream += 1; return undefined },
+  ))
+  assert.equal(downstream, 1, 'the successful stop finish did not pass through next() exactly once')
+  assert.equal(action, undefined, `a successful stop finish answered ${String(action)} instead of declining`)
+  assert.equal(action === NOT_SETTLED, false, 'a successful stop finish parked the turn behind a prompt')
+  assert.deepEqual(retryValue(await retryCall(harness, { endpoint: 'state', payload: { sessionId: 'sess-stop' } })), { pending: null }, 'a successful stop finish left a pending prompt')
 })
 
 await check('the watcher gate declines immediately without a recent state poll, and a stale poll stops authorizing prompts', async () => {
@@ -4625,7 +4645,7 @@ await check('disposal settles every parked prompt with undefined and detaches th
   assert.ok(effect !== undefined, 'the listener effect is missing')
   effect.dispose()
   assert.equal(await settledWithin(parked, 300), undefined, 'disposing the plugin left the parked turn open')
-  assert.equal(harness.calls.listeners.filter(entry => entry.event === 'agent/request-error').length, 0, 'disposal did not detach the listener')
+  assert.equal(harness.calls.listeners.filter(entry => entry.event === 'agent/request-finish').length, 0, 'disposal did not detach the listener')
 })
 
 await check('the route fence answers admit rejections 401/403/503 before method, body, or envelope parsing', async () => {
@@ -4985,13 +5005,13 @@ function ctxEffectsOf(ctx) {
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */
 
-/* ══ 18. real Cordis 4.2.1: scoped admission and the rc.5-tag fallback ═════ */
+/* ══ 18. real Cordis 4.2.2-alpha.3: scoped admission and the rc.5-tag fallback ═════ */
 
 /** The checkout's vendored Cordis entry: the exact runtime the Host runs. */
 const cordisPath = join(checkout, 'vendor/cordis/lib/index.js')
 
 /**
- * Load the checkout's vendored `@deepseek-ai/cordis` (4.2.1). Loud, never a
+ * Load the checkout's vendored `@deepseek-ai/cordis` (4.2.2-alpha.3). Loud, never a
  * skip: these checks exist because the unit doubles cannot model traceable
  * services, the blind spot that hid the post-rc.5 admission regression.
  * @returns the real `Context` and `Service` constructors.
@@ -5029,13 +5049,13 @@ async function realCordisHost({ withAuthentication }) {
   }
   if (withAuthentication) {
     class RealAuthentication extends Service {
-      constructor(ctx) { super(ctx, 'connection.authentication') }
+      constructor(ctx) { super(ctx, 'connection:authentication') }
       authenticate() { return { peer: { id: 'real-cordis-peer' } } }
     }
     class RealConnection extends Service {
       constructor(ctx) {
         super(ctx, 'connection')
-        this.authentication = ctx['connection.authentication']
+        this.authentication = ctx['connection:authentication']
       }
       /** Mirrors HostConnectionService.admit(): registry read on the caller's context. */
       admit(request) { return this.authentication.authenticate(request) }
@@ -5046,7 +5066,7 @@ async function realCordisHost({ withAuthentication }) {
       apply(ctx) {
         new RealWebServer(ctx)
         new RealAuthentication(ctx)
-        ctx.inject(['connection.authentication'], connectionCtx => { new RealConnection(connectionCtx) })
+        ctx.inject(['connection:authentication'], connectionCtx => { new RealConnection(connectionCtx) })
       },
     })
   } else {
@@ -5085,17 +5105,17 @@ async function callRealCordisRoute(route) {
   return res.out
 }
 
-await check('real Cordis 4.2.1: admission re-resolves connection.authentication on the calling context', async () => {
+await check('real Cordis 4.2.2-alpha.3: admission re-resolves connection:authentication on the calling context', async () => {
   const { Context, Service } = loadRealCordis()
   const app = new Context()
   class ShapeAuthentication extends Service {
-    constructor(ctx) { super(ctx, 'connection.authentication') }
+    constructor(ctx) { super(ctx, 'connection:authentication') }
     authenticate() { return { peer: { id: 'shape-peer' } } }
   }
   class ShapeConnection extends Service {
     constructor(ctx) {
       super(ctx, 'connection')
-      this.authentication = ctx['connection.authentication']
+      this.authentication = ctx['connection:authentication']
     }
     admit(request) { return this.authentication.authenticate(request) }
   }
@@ -5104,7 +5124,7 @@ await check('real Cordis 4.2.1: admission re-resolves connection.authentication 
     inject: [],
     apply(ctx) {
       new ShapeAuthentication(ctx)
-      ctx.inject(['connection.authentication'], connectionCtx => { new ShapeConnection(connectionCtx) })
+      ctx.inject(['connection:authentication'], connectionCtx => { new ShapeConnection(connectionCtx) })
     },
   })
   await settleCordis()
@@ -5114,7 +5134,7 @@ await check('real Cordis 4.2.1: admission re-resolves connection.authentication 
     inject: ['connection'],
     apply(ctx) {
       try { observed.direct = ctx.connection.admit({}) } catch (error) { observed.directError = String(error?.message ?? error) }
-      ctx.inject(['connection', 'connection.authentication'], scope => {
+      ctx.inject(['connection', 'connection:authentication'], scope => {
         try { observed.scoped = scope.connection.admit({}) } catch (error) { observed.scopedError = String(error?.message ?? error) }
       })
     },
@@ -5123,7 +5143,7 @@ await check('real Cordis 4.2.1: admission re-resolves connection.authentication 
   assert.equal(observed.direct, undefined, 'a consumer that injected only connection admitted a request')
   assert.match(
     String(observed.directError),
-    /cannot get property "connection\.authentication" without inject/,
+    /cannot get property "connection:authentication" without inject/,
     `the regression shape no longer throws the traceable-service error: ${String(observed.directError)}`,
   )
   assert.equal(observed.scopedError, undefined, `the child-scope admission threw: ${String(observed.scopedError)}`)
@@ -5142,11 +5162,11 @@ await check('the manual-retry route admits through its own nested scoped inject 
   assert.deepEqual(json.result, { ok: true, value: { pending: null } }, `the scoped admission reply drifted: ${reply.body}`)
 })
 
-await check('the manual-retry route stays active on a real Cordis Host without connection.authentication (rc.5-tag fallback)', async () => {
+await check('the manual-retry route stays active on a real Cordis Host without connection:authentication (rc.5-tag fallback)', async () => {
   const { app, state } = await realCordisHost({ withAuthentication: false })
   let authentication
-  try { authentication = app.get('connection.authentication') } catch { authentication = undefined }
-  assert.equal(authentication, undefined, 'the fallback Host unexpectedly provides connection.authentication')
+  try { authentication = app.get('connection:authentication') } catch { authentication = undefined }
+  assert.equal(authentication, undefined, 'the fallback Host unexpectedly provides connection:authentication')
   assert.equal(state.routes.length, 1, `the plugin mounted ${state.routes.length} routes on a Host without the credential registry`)
   const reply = await callRealCordisRoute(state.routes[0])
   assert.equal(reply.status, 200, `the direct-admit fallback answered HTTP ${reply.status} ${JSON.stringify(reply.body)}`)

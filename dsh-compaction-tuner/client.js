@@ -1,14 +1,14 @@
 /**
  * Client half of dsh-compaction-tuner: one page on this plugin's own Plugins
- * detail page that edits the
- * tuner's full `compaction-basic` policy surface — the request threshold, the
- * pressure headroom, the two mutually exclusive retention forms, the
- * summarization target pair, the summary token cap, both retry counts, the
- * exact-target `modelPolicies` table, and the `auto` switch — in ONE atomic
- * write, plus a bold live-apply notice and an optional restart action; a save
- * applies the tune to every mounted preset without a restart, and a secondary
- * **Reset to system defaults** action that stages the all-unset draft without
- * writing anything.
+ * detail page that edits the tuner's full `compaction-basic` policy surface —
+ * the request threshold, the pressure headroom, the retention form and quote
+ * settings, the summarization target pair, the summary token caps and
+ * omissions, the summary tool-result limits, the failure/overflow retry counts,
+ * the exact-target `modelPolicies` table, and the `auto` switch — in ONE
+ * atomic write, plus a bold live-apply notice and an optional restart action;
+ * a save applies the tune to every mounted preset without a restart, and a
+ * secondary **Reset to system defaults** action that stages the all-unset
+ * draft without writing anything.
  *
  * Every field's copy states the upstream `compaction-basic` code default and its
  * allowed range (`index.js` `TUNE_OPTIONS` is the host-side source of that
@@ -26,11 +26,12 @@
  * — the Host profile row that carries the tuner's config — so the page owns no
  * copy of another plugin's state and makes no cross-plugin value import. The
  * per-model picker enumerates providers/models through the client Remote
- * service (`ctx.remote.models.catalog()`), which the plugin injects as
+ * service (`ctx.get('remote:models').catalog()`), which the plugin injects as
  * `remote`; that read is the only other service this page uses.
  *
- * The cross-field rules (`retainRatio` XOR `retainTokens` and below the
- * threshold, the summarization pair, the derived summary cap, the
+ * The cross-field rules (`retainRatio` XOR `retainTokens`, the tail ratio
+ * below the threshold only under `retainTail`, the summarization pair, the
+ * derived summary caps, the summary tool-result limits fit, and the
  * `modelPolicies` table) couple fields, so the draft is validated locally first
  * and then submitted as a single `form.mutate(ops, revision)`, so a concurrent
  * writer that moved the revision is refused instead of half-applied.
@@ -71,27 +72,40 @@ window.__ModuleLoader__.load({
     // list id or order for this keyed cell.
 
     /**
-     * The eleven tuner fields, in the order their ops are submitted: the host
+     * The nineteen tuner fields, in the order their ops are submitted: the host
      * `TUNE_KEYS` order, each with its client-side input shape and numeric bound
      * (`ratio` -> `step(0.01).min(0.01).max(1)`, `integer` -> `step(1).min(min)`).
-     * A blank field is submitted as `unset`; only `retainRatio`, `retainTokens` and
-     * `maxTokens` are ever legitimately blank (no schema default), and `retainRatio`
-     * carries its unset default as a placeholder. `default` mirrors the host
-     * `OPTION_SPECS` code default (`index.js:149-250`, cited per entry) — only
-     * `react` may be required (`verify.mjs:726`); `undefined` = unset upstream.
+     * A blank field is submitted as `unset`; `retainRatio`, `retainTokens`,
+     * `maxTokens` and `minSummaryTokens` are legitimately blank (no schema
+     * default), and `retainRatio` carries its unset default as a placeholder.
+     * `default` mirrors the host `OPTION_SPECS` code default (`index.js`
+     * `OPTION_SPECS`, cited per entry) — only `react` may be required; `undefined`
+     * = unset upstream.
      */
     const FIELDS = [
-      { key: 'thresholdRatio', kind: 'ratio', default: 0.8 }, // index.js:153
-      { key: 'headroomTokens', kind: 'integer', min: 0, default: 65_536 }, // index.js:161
-      { key: 'retainRatio', kind: 'ratio', default: 0.16 }, // index.js:169
-      { key: 'retainTokens', kind: 'integer', min: 0, default: undefined }, // index.js:177
-      { key: 'summarizationProvider', kind: 'string', default: '' }, // index.js:185
-      { key: 'summarizationModel', kind: 'string', default: '' }, // index.js:193
-      { key: 'maxTokens', kind: 'integer', min: 1, default: undefined }, // index.js:201
-      { key: 'compactionRetries', kind: 'integer', min: 0, default: 1 }, // index.js:209
-      { key: 'maxOverflowRetries', kind: 'integer', min: 0, default: 1 }, // index.js:217
-      { key: 'modelPolicies', kind: 'json', default: Object.freeze([]) }, // index.js:225
-      { key: 'auto', kind: 'boolean', default: true }, // index.js:245
+      { key: 'thresholdRatio', kind: 'ratio', default: 0.8 },
+      { key: 'headroomTokens', kind: 'integer', min: 0, default: 65_536 },
+      { key: 'retainTail', kind: 'boolean', default: false },
+      { key: 'retainRatio', kind: 'ratio', default: 0.16 },
+      { key: 'retainTokens', kind: 'integer', min: 0, default: undefined },
+      { key: 'quoteRatio', kind: 'ratio', default: 0.16 },
+      { key: 'quoteTokens', kind: 'integer', min: 0, default: 32_768 },
+      { key: 'quoteBeforeSummary', kind: 'boolean', default: false },
+      { key: 'includeFailedToolCalls', kind: 'boolean', default: false },
+      { key: 'summarizationProvider', kind: 'string', default: '' },
+      { key: 'summarizationModel', kind: 'string', default: '' },
+      { key: 'maxTokens', kind: 'integer', min: 1, default: undefined },
+      { key: 'minSummaryTokens', kind: 'integer', min: 1, default: undefined },
+      { key: 'maxSummaryOmissions', kind: 'integer', min: 0, default: 3 },
+      {
+        key: 'summaryToolResultLimits',
+        kind: 'limits',
+        default: Object.freeze({ thresholdChars: 2048, headChars: 1536, tailChars: 448 }),
+      },
+      { key: 'maxPressureFailures', kind: 'integer', min: 1, default: 3 },
+      { key: 'maxOverflowRetries', kind: 'integer', min: 0, default: 1 },
+      { key: 'modelPolicies', kind: 'json', default: Object.freeze([]) },
+      { key: 'auto', kind: 'boolean', default: true },
     ];
 
     /**
@@ -110,21 +124,33 @@ window.__ModuleLoader__.load({
      */
     const DEFAULT_THRESHOLD_RATIO = 0.8;
     const DEFAULT_HEADROOM_TOKENS = 65_536;
+    /** The upstream code default of `retainTail`, used when Reset blanks it. */
+    const DEFAULT_RETAIN_TAIL = false;
+    /** The upstream summary tool-result defaults, and the cut-marker length. */
+    const DEFAULT_SUMMARY_TOOL_RESULT_LIMITS = Object.freeze({
+      thresholdChars: 2048,
+      headChars: 1536,
+      tailChars: 448,
+    });
+    const PRUNE_MARKER_CHARS = 39;
+    const SUMMARY_TOOL_RESULT_LIMIT_KEYS = ['thresholdChars', 'headChars', 'tailChars'];
 
-    /** The keys one `modelPolicies` entry may carry (`config.ts:46-50`). */
+    /** The keys one `modelPolicies` entry may carry (`config.ts:73-77`). */
     const MODEL_POLICY_KEYS = [
-      'provider', 'model', 'thresholdRatio', 'headroomTokens', 'retainRatio', 'retainTokens',
-      'summarizationProvider', 'summarizationModel', 'maxTokens', 'compactionRetries', 'maxOverflowRetries',
+      'provider', 'model', 'thresholdRatio', 'headroomTokens', 'retainTail', 'retainRatio', 'retainTokens',
+      'quoteRatio', 'quoteTokens', 'quoteBeforeSummary', 'includeFailedToolCalls',
+      'summarizationProvider', 'summarizationModel', 'maxTokens', 'minSummaryTokens',
+      'maxSummaryOmissions', 'summaryToolResultLimits', 'maxPressureFailures', 'maxOverflowRetries',
     ];
 
     /**
-     * The nine per-model policy boxes, in the order they render. `provider` and
+     * The seventeen per-model policy boxes, in the order they render. `provider` and
      * `model` identify the entry; `auto` is deliberately NOT per-model.
      */
     const PER_MODEL_KEYS = MODEL_POLICY_KEYS.filter(key => key !== 'provider' && key !== 'model');
 
     /**
-     * Normalize one `ctx.remote.models.catalog()` reply into what the
+     * Normalize one `ctx.get('remote:models').catalog()` reply into what the
      * picker renders. The reply is the Remote result envelope
      * (`{ok:true, value}` / `{ok:false, error}`); a provider with no routable
      * model is dropped, because it cannot be selected. No provider or model id
@@ -186,14 +212,34 @@ window.__ModuleLoader__.load({
       'field.headroomTokens.description': 'Extra token headroom reserved beyond the routed output reservation before pressure is measured.',
       'field.headroomTokens.unit': 'integer >= 0',
       'field.headroomTokens.default': 'code default 65536',
+      'field.retainTail.label': 'Retain verbatim tail',
+      'field.retainTail.description': 'Keep the newest messages after the checkpoint as original messages, sized by retainRatio or retainTokens. When this is off, those keys are ignored and the checkpoint quotes recent dialogue instead.',
+      'field.retainTail.unit': 'true or false',
+      'field.retainTail.default': 'code default false',
       'field.retainRatio.label': 'Retained tail ratio',
-      'field.retainRatio.description': 'Share of the message budget kept as the verbatim tail after compaction. Must stay below the threshold. Leave blank to use the code default, or set the token budget instead.',
-      'field.retainRatio.unit': 'ratio in (0, 1], step 0.01; below the threshold',
+      'field.retainRatio.description': 'With retainTail on, share of the message budget kept as the verbatim tail after compaction. It must stay below the threshold whenever retainTail is on. Leave blank to use the code default, or set the token budget instead.',
+      'field.retainRatio.unit': 'ratio in (0, 1], step 0.01; below the threshold when retainTail is on',
       'field.retainRatio.default': 'code default 0.16',
       'field.retainTokens.label': 'Retained tail tokens',
-      'field.retainTokens.description': 'Absolute token budget kept as the verbatim tail. Set either this or the ratio, never both. The resolved value must stay below the target threshold tokens.',
+      'field.retainTokens.description': 'With retainTail on, absolute token budget kept as the verbatim tail. Set either this or the ratio, never both. The resolved value must stay below the target threshold tokens.',
       'field.retainTokens.unit': 'integer >= 0; either this or the ratio',
       'field.retainTokens.default': 'code default: unset (the retainRatio default 0.16 governs)',
+      'field.quoteRatio.label': 'Quoted dialogue ratio',
+      'field.quoteRatio.description': 'Without retainTail, share of the whole context window that caps the recent dialogue quoted in the checkpoint. The smaller of this and the quoted token cap applies.',
+      'field.quoteRatio.unit': 'ratio in (0, 1], step 0.01',
+      'field.quoteRatio.default': 'code default 0.16',
+      'field.quoteTokens.label': 'Quoted dialogue tokens',
+      'field.quoteTokens.description': 'Without retainTail, absolute token cap on the recent dialogue quoted in the checkpoint. 0 omits the quoted dialogue.',
+      'field.quoteTokens.unit': 'integer >= 0 (0 omits the quoted dialogue)',
+      'field.quoteTokens.default': 'code default 32768',
+      'field.quoteBeforeSummary.label': 'Quote before summary',
+      'field.quoteBeforeSummary.description': 'Without retainTail, place the quoted recent dialogue before the summary instead of after it.',
+      'field.quoteBeforeSummary.unit': 'true or false',
+      'field.quoteBeforeSummary.default': 'code default false',
+      'field.includeFailedToolCalls.label': 'Include failed tool calls',
+      'field.includeFailedToolCalls.description': 'Without retainTail, record a tool call whose result is an error, with that result shown as [Tool error], instead of leaving the call and its result out.',
+      'field.includeFailedToolCalls.unit': 'true or false',
+      'field.includeFailedToolCalls.default': 'code default false',
       'field.summarizationProvider.label': 'Summary provider',
       'field.summarizationProvider.description': 'Provider that writes the summary. Set it together with the summary model, or leave both empty to inherit the routed target.',
       'field.summarizationProvider.unit': 'string; set together with the summary model',
@@ -206,16 +252,28 @@ window.__ModuleLoader__.load({
       'field.maxTokens.description': 'Provider generation cap for the summary request. Leave blank to derive it from the effective pressure headroom.',
       'field.maxTokens.unit': 'integer >= 1; blank derives it from the headroom',
       'field.maxTokens.default': 'code default: unset (derives from headroomTokens: 65536)',
-      'field.compactionRetries.label': 'Compaction retries',
-      'field.compactionRetries.description': 'Extra attempts after the first compaction while pressure stays above the threshold.',
-      'field.compactionRetries.unit': 'integer >= 0',
-      'field.compactionRetries.default': 'code default 1',
+      'field.minSummaryTokens.label': 'Minimum summary output',
+      'field.minSummaryTokens.description': 'Smallest output cap a summary request is sent with; when the request leaves less room in the summary model context window, the input is cut down first. Leave blank to derive min(16384, resolved maxTokens). An explicit value must not exceed the resolved maxTokens.',
+      'field.minSummaryTokens.unit': 'integer >= 1; an explicit value must not exceed the resolved maxTokens',
+      'field.minSummaryTokens.default': 'code default: unset (derives min(16384, resolved maxTokens))',
+      'field.maxSummaryOmissions.label': 'Maximum summary omissions',
+      'field.maxSummaryOmissions.description': 'Most times one compaction drops its oldest messages from a summary request that did not fit. 0 never drops messages.',
+      'field.maxSummaryOmissions.unit': 'integer >= 0 (0 never drops messages)',
+      'field.maxSummaryOmissions.default': 'code default 3',
+      'field.summaryToolResultLimits.label': 'Summary tool-result limits',
+      'field.summaryToolResultLimits.description': 'Character budgets for cutting long tool arguments and results in the checkpoint quote and in a summary request that did not fit: cut the middle above thresholdChars, keeping headChars at the front and tailChars at the end. headChars + 39 + tailChars must not exceed thresholdChars.',
+      'field.summaryToolResultLimits.unit': 'object {thresholdChars integer >= 1, headChars integer >= 0, tailChars integer >= 0}',
+      'field.summaryToolResultLimits.default': 'code default thresholdChars 2048, headChars 1536, tailChars 448',
+      'field.maxPressureFailures.label': 'Maximum pressure failures',
+      'field.maxPressureFailures.description': 'Consecutive failed step-boundary compactions on one routed model before steps stop requesting summaries. A committed compaction or a model change resumes them.',
+      'field.maxPressureFailures.unit': 'integer >= 1',
+      'field.maxPressureFailures.default': 'code default 3',
       'field.maxOverflowRetries.label': 'Overflow retries',
       'field.maxOverflowRetries.description': 'Attempts after a canonical context overflow. 0 disables overflow recovery.',
       'field.maxOverflowRetries.unit': 'integer >= 0',
       'field.maxOverflowRetries.default': 'code default 1',
       'field.modelPolicies.label': 'Per-model policies',
-      'field.modelPolicies.description': 'JSON array of exact-target overrides: {"provider": "...", "model": "...", plus any of thresholdRatio, headroomTokens, retainRatio, retainTokens, summarizationProvider, summarizationModel, maxTokens, compactionRetries, maxOverflowRetries}. Example: [{"provider":"openai","model":"gpt-5","thresholdRatio":0.7}]. Provider and model must be non-empty and unique per entry. Leave the table empty to leave every preset\u2019s own table alone.',
+      'field.modelPolicies.description': 'JSON array of exact-target overrides: {"provider": "...", "model": "...", plus any of thresholdRatio, headroomTokens, retainTail, retainRatio, retainTokens, quoteRatio, quoteTokens, quoteBeforeSummary, includeFailedToolCalls, summarizationProvider, summarizationModel, maxTokens, minSummaryTokens, maxSummaryOmissions, summaryToolResultLimits, maxPressureFailures, maxOverflowRetries}. Example: [{"provider":"openai","model":"gpt-5","thresholdRatio":0.7}]. Provider and model must be non-empty and unique per entry. Leave the table empty to leave every preset\u2019s own table alone.',
       'field.modelPolicies.unit': 'JSON array of provider/model overrides',
       'field.modelPolicies.default': 'code default []',
       'field.auto.label': 'Automatic compaction',
@@ -246,20 +304,28 @@ window.__ModuleLoader__.load({
       'error.thresholdRange': 'The compaction threshold must be greater than 0 and at most 1.',
       'error.headroomTokens': 'The pressure headroom must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
       'error.retainRange': 'The retained tail ratio must be greater than 0 and at most 1.',
-      'error.retainOrder': 'The retained tail must be smaller than the compaction threshold.',
+      'error.retainOrder': 'With retainTail on, the retained tail must be smaller than the compaction threshold.',
       'error.retainTokens': 'The retained-tail token budget must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
       'error.retentionExclusive': 'Set either the retained-tail ratio or the retained-tail token budget, not both.',
+      'error.quoteRange': 'The quoted dialogue ratio must be greater than 0 and at most 1.',
+      'error.quoteTokens': 'The quoted dialogue token cap must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
+      'error.boolean': 'This option must be true or false.',
+      'error.summaryOmissions': 'Maximum summary omissions must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
+      'error.pressureFailures': 'Maximum pressure failures must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
       'error.maxTokens': 'The summary token cap must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
       'error.maxTokensResolved': 'With no summary token cap, the pressure headroom must resolve to a whole number from 1 to 9007199254740991, because the cap resolves to the headroom.',
+      'error.minSummaryTokens': 'The minimum summary output must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
+      'error.minSummaryTokensCap': 'The minimum summary output must not exceed the resolved summary token cap.',
+      'error.summaryToolResultLimits': 'The summary tool-result limits must be an object with in-range thresholdChars, headChars and tailChars whole numbers.',
+      'error.summaryToolResultLimitsFit': 'headChars + 39 + tailChars must not exceed thresholdChars.',
       'error.overflowRetries': 'Overflow retries must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
       'error.summarizationPair': 'Set the summary provider and model together, or leave both empty.',
       'error.modelPoliciesJson': 'The per-model policies must be valid JSON.',
       'error.modelPolicies': 'The per-model policies must be an array of objects with a non-empty provider and model, no duplicate provider/model pair, and in-range policy fields.',
       'error.modelPoliciesCap': 'Each per-model policy must resolve to a summary token cap from 1 to 9007199254740991; an entry with a zero headroom needs an explicit cap.',
-      'error.compactionRetries': 'Compaction retries must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
       'note.modelPolicies': 'An empty per-model policy table leaves every preset\u2019s own table untouched; a non-empty table replaces it. Clearing a preset\u2019s table with an empty one is deliberately not offered.',
       'perModel.heading': 'Per-model overrides',
-      'perModel.description': 'One override per exact provider/model route. Fill any of the nine option boxes; an override with every box empty changes nothing and is dropped when you save. An empty table leaves each preset\u2019s own per-model table untouched.',
+      'perModel.description': 'One override per exact provider/model route. Fill any of the seventeen option boxes (summaryToolResultLimits uses its three small boxes); an override with every box empty changes nothing and is dropped when you save. An empty table leaves each preset\u2019s own per-model table untouched.',
       'perModel.provider': 'Provider',
       'perModel.model': 'Model',
       'perModel.add': 'Add override',
@@ -270,6 +336,9 @@ window.__ModuleLoader__.load({
       'perModel.error': 'The model catalog could not be loaded; a saved override can still be edited or removed.',
       'perModel.empty': 'The catalog has no provider with a routable model.',
       'perModel.outOfCatalog': 'not in the current catalog',
+      'limits.thresholdChars': 'Cut threshold (chars)',
+      'limits.headChars': 'Kept head (chars)',
+      'limits.tailChars': 'Kept tail (chars)',
       'action.resetDefaults': 'Reset to system defaults',
       'note.resetDefaults': 'Clears every stored choice, including the per-model overrides, so the DSH system defaults apply. It writes nothing until you press Save; the presets are re-tuned to those defaults on the next pass. There is no automatic migration, and this cannot be undone from this page.',
     };
@@ -286,14 +355,34 @@ window.__ModuleLoader__.load({
       'field.headroomTokens.description': '\u5728\u8def\u7531\u8f93\u51fa\u9884\u7559\u4e4b\u5916\uff0c\u7528\u4e8e\u8861\u91cf\u538b\u529b\u524d\u989d\u5916\u9884\u7559\u7684 token \u4f59\u91cf\u3002',
       'field.headroomTokens.unit': '\u4e0d\u5c0f\u4e8e 0 \u7684\u6574\u6570',
       'field.headroomTokens.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 65536',
+      'field.retainTail.label': '保留原文尾部',
+      'field.retainTail.description': '在检查点之后保留最新消息为原始消息，由 retainRatio 或 retainTokens 决定大小。关闭时这两个键会被忽略，检查点改为引用最近的对话。',
+      'field.retainTail.unit': 'true 或 false',
+      'field.retainTail.default': '代码默认值 false',
       'field.retainRatio.label': '\u4fdd\u7559\u5c3e\u90e8\u6bd4\u4f8b',
-      'field.retainRatio.description': '\u538b\u7f29\u540e\u4fdd\u7559\u4e3a\u9010\u5b57\u5c3e\u90e8\u7684\u6d88\u606f\u9884\u7b97\u5360\u6bd4\uff0c\u5fc5\u987b\u5c0f\u4e8e\u9608\u503c\u3002\u7559\u7a7a\u5219\u4f7f\u7528\u4ee3\u7801\u9ed8\u8ba4\u503c\uff0c\u6216\u6539\u8bbe token \u9884\u7b97\u3002',
-      'field.retainRatio.unit': '0 \u5230 1 \u4e4b\u95f4\u7684\u6bd4\u4f8b\uff0c\u6b65\u957f 0.01\uff1b\u4e14\u5c0f\u4e8e\u9608\u503c',
+      'field.retainRatio.description': '在 retainTail 开启时，消息预算中作为逐字尾部保留的占比。只要 retainTail 开启，它就必须小于阈值。留空则使用代码默认值，或改设 token 预算。',
+      'field.retainRatio.unit': '0 到 1 之间的比例，步长 0.01；retainTail 开启时小于阈值',
       'field.retainRatio.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 0.16',
       'field.retainTokens.label': '\u4fdd\u7559\u5c3e\u90e8 token',
-      'field.retainTokens.description': '\u4fdd\u7559\u4e3a\u9010\u5b57\u5c3e\u90e8\u7684\u7edd\u5bf9 token \u9884\u7b97\u3002\u6b64\u9879\u4e0e\u6bd4\u4f8b\u53ea\u80fd\u8bbe\u7f6e\u4e00\u4e2a\u3002\u89e3\u6790\u540e\u7684\u503c\u5fc5\u987b\u5c0f\u4e8e\u76ee\u6807 thresholdTokens\u3002',
+      'field.retainTokens.description': '在 retainTail 开启时，保留为逐字尾部的绝对 token 预算。此项与比例只能设置一个。解析后的值必须小于目标 thresholdTokens。',
       'field.retainTokens.unit': '\u4e0d\u5c0f\u4e8e 0 \u7684\u6574\u6570\uff1b\u4e0e\u6bd4\u4f8b\u4e8c\u9009\u4e00',
       'field.retainTokens.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1a\u672a\u8bbe\u7f6e\uff08\u7531 retainRatio \u9ed8\u8ba4\u503c 0.16 \u751f\u6548\uff09',
+      'field.quoteRatio.label': '引用的最近对话比例',
+      'field.quoteRatio.description': '在 retainTail 关闭时，限制检查点中引用的最近对话的整个上下文窗口占比。它与引用的 token 上限中较小者生效。',
+      'field.quoteRatio.unit': '0 到 1 之间的比例，步长 0.01',
+      'field.quoteRatio.default': '代码默认值 0.16',
+      'field.quoteTokens.label': '引用的最近对话 token',
+      'field.quoteTokens.description': '在 retainTail 关闭时，检查点中引用的最近对话的绝对 token 上限。0 表示不引用对话。',
+      'field.quoteTokens.unit': '不小于 0 的整数（0 表示不引用对话）',
+      'field.quoteTokens.default': '代码默认值 32768',
+      'field.quoteBeforeSummary.label': '引用置于摘要之前',
+      'field.quoteBeforeSummary.description': '在 retainTail 关闭时，把引用的最近对话放在摘要之前而不是之后。',
+      'field.quoteBeforeSummary.unit': 'true 或 false',
+      'field.quoteBeforeSummary.default': '代码默认值 false',
+      'field.includeFailedToolCalls.label': '包含失败的工具调用',
+      'field.includeFailedToolCalls.description': '在 retainTail 关闭时，记录结果出错的工具调用，并把该结果记为 [Tool error]，而不是把调用及其结果一起略去。',
+      'field.includeFailedToolCalls.unit': 'true 或 false',
+      'field.includeFailedToolCalls.default': '代码默认值 false',
       'field.summarizationProvider.label': '\u6458\u8981\u63d0\u4f9b\u65b9',
       'field.summarizationProvider.description': '\u751f\u6210\u6458\u8981\u7684\u63d0\u4f9b\u65b9\u3002\u9700\u4e0e\u6458\u8981\u6a21\u578b\u6210\u5bf9\u8bbe\u7f6e\uff0c\u6216\u4e24\u8005\u90fd\u7559\u7a7a\u4ee5\u7ee7\u627f\u8def\u7531\u76ee\u6807\u3002',
       'field.summarizationProvider.unit': '\u5b57\u7b26\u4e32\uff1b\u4e0e\u6458\u8981\u6a21\u578b\u6210\u5bf9\u8bbe\u7f6e',
@@ -306,16 +395,28 @@ window.__ModuleLoader__.load({
       'field.maxTokens.description': '\u6458\u8981\u8bf7\u6c42\u7684\u63d0\u4f9b\u65b9\u751f\u6210\u4e0a\u9650\u3002\u7559\u7a7a\u5219\u7531\u751f\u6548\u7684\u538b\u529b\u4f59\u91cf\u63a8\u5bfc\u3002',
       'field.maxTokens.unit': '\u4e0d\u5c0f\u4e8e 1 \u7684\u6574\u6570\uff1b\u7559\u7a7a\u5219\u4ece\u4f59\u91cf\u63a8\u5bfc',
       'field.maxTokens.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1a\u672a\u8bbe\u7f6e\uff08\u7531 headroomTokens \u63a8\u5bfc\uff1a65536\uff09',
-      'field.compactionRetries.label': '\u538b\u7f29\u91cd\u8bd5\u6b21\u6570',
-      'field.compactionRetries.description': '\u9996\u6b21\u538b\u7f29\u540e\u538b\u529b\u4ecd\u9ad8\u4e8e\u9608\u503c\u65f6\u7684\u989d\u5916\u91cd\u8bd5\u6b21\u6570\u3002',
-      'field.compactionRetries.unit': '\u4e0d\u5c0f\u4e8e 0 \u7684\u6574\u6570',
-      'field.compactionRetries.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 1',
+      'field.minSummaryTokens.label': '摘要最小输出',
+      'field.minSummaryTokens.description': '发送摘要请求时使用的最小输出上限；当请求在摘要模型的上下文窗口中留下的空间更少时，会先裁剪输入。留空则推导 min(16384, 解析后的 maxTokens)。显式值不得超过解析后的 maxTokens。',
+      'field.minSummaryTokens.unit': '不小于 1 的整数；显式值不得超过解析后的 maxTokens',
+      'field.minSummaryTokens.default': '代码默认值：未设置（推导 min(16384, 解析后的 maxTokens)）',
+      'field.maxSummaryOmissions.label': '最大摘要省略次数',
+      'field.maxSummaryOmissions.description': '一次压缩从放不下的摘要请求中丢弃最旧消息的最多次数。0 表示从不丢弃消息。',
+      'field.maxSummaryOmissions.unit': '不小于 0 的整数（0 表示从不丢弃消息）',
+      'field.maxSummaryOmissions.default': '代码默认值 3',
+      'field.summaryToolResultLimits.label': '摘要工具结果上限',
+      'field.summaryToolResultLimits.description': '检查点引用和放不下的摘要请求中，裁剪长工具参数与结果的字符预算：超过 thresholdChars 就裁剪中间部分，保留开头 headChars 和结尾 tailChars。headChars + 39 + tailChars 不得超过 thresholdChars。',
+      'field.summaryToolResultLimits.unit': '对象 {thresholdChars 不小于 1 的整数, headChars 不小于 0 的整数, tailChars 不小于 0 的整数}',
+      'field.summaryToolResultLimits.default': '代码默认值 thresholdChars 2048, headChars 1536, tailChars 448',
+      'field.maxPressureFailures.label': '最大压力失败次数',
+      'field.maxPressureFailures.description': '同一路由模型上连续失败的步骤边界压缩次数，达到后步骤停止请求摘要。一次成功提交的压缩或模型切换会恢复它们。',
+      'field.maxPressureFailures.unit': '不小于 1 的整数',
+      'field.maxPressureFailures.default': '代码默认值 3',
       'field.maxOverflowRetries.label': '\u6ea2\u51fa\u91cd\u8bd5\u6b21\u6570',
       'field.maxOverflowRetries.description': '\u4e0a\u4e0b\u6587\u89c4\u8303\u5316\u6ea2\u51fa\u540e\u7684\u91cd\u8bd5\u6b21\u6570\u30020 \u8868\u793a\u7981\u7528\u6ea2\u51fa\u6062\u590d\u3002',
       'field.maxOverflowRetries.unit': '\u4e0d\u5c0f\u4e8e 0 \u7684\u6574\u6570',
       'field.maxOverflowRetries.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 1',
       'field.modelPolicies.label': '\u6309\u6a21\u578b\u7b56\u7565',
-      'field.modelPolicies.description': '\u7cbe\u786e\u76ee\u6807\u8986\u76d6\u7684 JSON \u6570\u7ec4\uff1a{"provider": "...", "model": "...", \u4ee5\u53ca thresholdRatio\u3001headroomTokens\u3001retainRatio\u3001retainTokens\u3001summarizationProvider\u3001summarizationModel\u3001maxTokens\u3001compactionRetries\u3001maxOverflowRetries \u4e2d\u4efb\u610f\u5b57\u6bb5}\u3002\u793a\u4f8b\uff1a[{"provider":"openai","model":"gpt-5","thresholdRatio":0.7}]\u3002\u6bcf\u4e2a\u6761\u76ee\u7684 provider \u4e0e model \u5fc5\u987b\u975e\u7a7a\u4e14\u4e0d\u91cd\u590d\u3002\uff1b\u7559\u7a7a\u5219\u4fdd\u6301\u6bcf\u4e2a\u9884\u8bbe\u81ea\u5df1\u7684\u8868\u4e0d\u53d8\u3002',
+      'field.modelPolicies.description': '精确目标覆盖的 JSON 数组：{"provider": "...", "model": "...", 以及 thresholdRatio、headroomTokens、retainTail、retainRatio、retainTokens、quoteRatio、quoteTokens、quoteBeforeSummary、includeFailedToolCalls、summarizationProvider、summarizationModel、maxTokens、minSummaryTokens、maxSummaryOmissions、summaryToolResultLimits、maxPressureFailures、maxOverflowRetries 中任意字段}。示例：[{"provider":"openai","model":"gpt-5","thresholdRatio":0.7}]。每个条目的 provider 与 model 必须非空且不重复。；留空则保持每个预设自己的表不变。',
       'field.modelPolicies.unit': 'provider/model \u8986\u76d6\u7684 JSON \u6570\u7ec4',
       'field.modelPolicies.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c []',
       'field.auto.label': '\u81ea\u52a8\u538b\u7f29',
@@ -346,20 +447,28 @@ window.__ModuleLoader__.load({
       'error.thresholdRange': '\u538b\u7f29\u9608\u503c\u5fc5\u987b\u5927\u4e8e 0 \u4e14\u4e0d\u8d85\u8fc7 1\u3002',
       'error.headroomTokens': '\u538b\u529b\u4f59\u91cf\u5fc5\u987b\u662f 0 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
       'error.retainRange': '\u4fdd\u7559\u5c3e\u90e8\u6bd4\u4f8b\u5fc5\u987b\u5927\u4e8e 0 \u4e14\u4e0d\u8d85\u8fc7 1\u3002',
-      'error.retainOrder': '\u4fdd\u7559\u5c3e\u90e8\u5fc5\u987b\u5c0f\u4e8e\u538b\u7f29\u9608\u503c\u3002',
+      'error.retainOrder': '在 retainTail 开启时，保留尾部必须小于压缩阈值。',
       'error.retainTokens': '\u4fdd\u7559\u5c3e\u90e8 token \u9884\u7b97\u5fc5\u987b\u662f 0 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
       'error.retentionExclusive': '\u4fdd\u7559\u5c3e\u90e8\u6bd4\u4f8b\u4e0e\u4fdd\u7559\u5c3e\u90e8 token \u9884\u7b97\u53ea\u80fd\u8bbe\u7f6e\u5176\u4e2d\u4e00\u4e2a\u3002',
+      'error.quoteRange': '引用的最近对话比例必须大于 0 且不超过 1。',
+      'error.quoteTokens': '引用的最近对话 token 上限必须是 0 到 9007199254740991（最大精确整数）之间的整数。',
+      'error.boolean': '此选项必须为 true 或 false。',
+      'error.summaryOmissions': '最大摘要省略次数必须是 0 到 9007199254740991（最大精确整数）之间的整数。',
+      'error.pressureFailures': '最大压力失败次数必须是 1 到 9007199254740991（最大精确整数）之间的整数。',
       'error.maxTokens': '\u6458\u8981 token \u4e0a\u9650\u5fc5\u987b\u662f 1 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
       'error.maxTokensResolved': '\u672a\u8bbe\u7f6e\u6458\u8981 token \u4e0a\u9650\u65f6\uff0c\u538b\u529b\u4f59\u91cf\u5fc5\u987b\u89e3\u6790\u4e3a 1 \u5230 9007199254740991 \u4e4b\u95f4\u7684\u6574\u6570\uff0c\u56e0\u4e3a\u4e0a\u9650\u4f1a\u89e3\u6790\u4e3a\u4f59\u91cf\u3002',
+      'error.minSummaryTokens': '摘要最小输出必须是 1 到 9007199254740991（最大精确整数）之间的整数。',
+      'error.minSummaryTokensCap': '摘要最小输出不得超过解析后的摘要 token 上限。',
+      'error.summaryToolResultLimits': '摘要工具结果上限必须是对象，且 thresholdChars、headChars、tailChars 均为允许范围内的整数。',
+      'error.summaryToolResultLimitsFit': 'headChars + 39 + tailChars 不得超过 thresholdChars。',
       'error.overflowRetries': '\u6ea2\u51fa\u91cd\u8bd5\u6b21\u6570\u5fc5\u987b\u662f 0 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
       'error.summarizationPair': '\u6458\u8981\u63d0\u4f9b\u65b9\u4e0e\u6458\u8981\u6a21\u578b\u5fc5\u987b\u6210\u5bf9\u8bbe\u7f6e\uff0c\u6216\u4e24\u8005\u90fd\u7559\u7a7a\u3002',
       'error.modelPoliciesJson': '\u6309\u6a21\u578b\u7b56\u7565\u5fc5\u987b\u662f\u5408\u6cd5\u7684 JSON\u3002',
       'error.modelPolicies': '\u6309\u6a21\u578b\u7b56\u7565\u5fc5\u987b\u662f\u5bf9\u8c61\u6570\u7ec4\uff0c\u6bcf\u4e2a\u6761\u76ee\u7684 provider \u4e0e model \u975e\u7a7a\u4e14\u4e0d\u91cd\u590d\uff0c\u4e14\u7b56\u7565\u5b57\u6bb5\u90fd\u5728\u5141\u8bb8\u8303\u56f4\u5185\u3002',
       'error.modelPoliciesCap': '\u6bcf\u4e2a\u6309\u6a21\u578b\u7b56\u7565\u7684\u6458\u8981 token \u4e0a\u9650\u5fc5\u987b\u5728 1 \u5230 9007199254740991 \u4e4b\u95f4\uff1b\u4f59\u91cf\u4e3a 0 \u7684\u6761\u76ee\u9700\u8981\u663e\u5f0f\u4e0a\u9650\u3002',
-      'error.compactionRetries': '\u538b\u7f29\u91cd\u8bd5\u6b21\u6570\u5fc5\u987b\u662f 0 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
       'note.modelPolicies': '\u6309\u6a21\u578b\u7b56\u7565\u8868\u4e3a\u7a7a\u65f6\uff0c\u6bcf\u4e2a\u9884\u8bbe\u81ea\u5df1\u7684\u8868\u4fdd\u6301\u4e0d\u53d8\uff1b\u586b\u5199\u975e\u7a7a\u8868\u5219\u4f1a\u66ff\u6362\u5b83\u3002\u672c\u63d2\u4ef6\u4e0d\u63d0\u4f9b\u201c\u7528\u7a7a\u8868\u6e05\u7a7a\u9884\u8bbe\u8868\u201d\u7684\u9009\u9879\uff0c\u8fd9\u662f\u523b\u610f\u7684\u53d6\u820d\u3002',
       'perModel.heading': '\u6309\u6a21\u578b\u8986\u76d6',
-      'perModel.description': '\u4e3a\u6bcf\u4e2a\u7cbe\u786e\u7684 provider/model \u8def\u7531\u8bbe\u7f6e\u4e00\u6761\u8986\u76d6\u3002\u586b\u5199\u4e5d\u4e2a\u9009\u9879\u4e2d\u7684\u4efb\u610f\u4e00\u4e2a\uff1b\u6240\u6709\u9009\u9879\u90fd\u4e3a\u7a7a\u7684\u8986\u76d6\u4e0d\u4f1a\u6539\u53d8\u4efb\u4f55\u884c\u4e3a\uff0c\u4fdd\u5b58\u65f6\u4f1a\u88ab\u4e22\u5f03\u3002\u7a7a\u8868\u4e0d\u4f1a\u6539\u52a8\u5404\u9884\u8bbe\u81ea\u5df1\u7684\u6309\u6a21\u578b\u8868\u3002',
+      'perModel.description': '为每个精确的 provider/model 路由设置一条覆盖。填写十七个选项中的任意一个（summaryToolResultLimits 使用它的三个小输入框）；所有选项都为空的覆盖不会改变任何行为，保存时会被丢弃。空表不会改动各预设自己的按模型表。',
       'perModel.provider': '\u63d0\u4f9b\u65b9',
       'perModel.model': '\u6a21\u578b',
       'perModel.add': '\u6dfb\u52a0\u8986\u76d6',
@@ -370,6 +479,9 @@ window.__ModuleLoader__.load({
       'perModel.error': '\u6a21\u578b\u76ee\u5f55\u52a0\u8f7d\u5931\u8d25\uff1b\u5df2\u4fdd\u5b58\u7684\u8986\u76d6\u4ecd\u53ef\u7f16\u8f91\u6216\u79fb\u9664\u3002',
       'perModel.empty': '\u76ee\u5f55\u4e2d\u6ca1\u6709\u5e26\u53ef\u8def\u7531\u6a21\u578b\u7684\u63d0\u4f9b\u65b9\u3002',
       'perModel.outOfCatalog': '\u4e0d\u5728\u5f53\u524d\u76ee\u5f55\u4e2d',
+      'limits.thresholdChars': '裁剪阈值（字符）',
+      'limits.headChars': '保留开头（字符）',
+      'limits.tailChars': '保留结尾（字符）',
       'action.resetDefaults': '\u6062\u590d\u7cfb\u7edf\u9ed8\u8ba4\u503c',
       'note.resetDefaults': '\u6e05\u9664\u6240\u6709\u5df2\u4fdd\u5b58\u7684\u9009\u62e9\uff08\u5305\u62ec\u6309\u6a21\u578b\u8986\u76d6\uff09\uff0c\u4f7f DSH \u7cfb\u7edf\u9ed8\u8ba4\u503c\u751f\u6548\u3002\u5728\u4f60\u6309\u4e0b\u4fdd\u5b58\u4e4b\u524d\u4e0d\u4f1a\u5199\u5165\u4efb\u4f55\u5185\u5bb9\uff1b\u5404\u9884\u8bbe\u4f1a\u5728\u4e0b\u4e00\u6b21\u540c\u6b65\u65f6\u6539\u4e3a\u8fd9\u4e9b\u9ed8\u8ba4\u503c\u3002\u672c\u63d2\u4ef6\u4e0d\u4f1a\u81ea\u52a8\u8fc1\u79fb\uff0c\u6b64\u64cd\u4f5c\u65e0\u6cd5\u5728\u672c\u9875\u64a4\u9500\u3002',
     };
@@ -406,6 +518,7 @@ window.__ModuleLoader__.load({
       '.dct-permodel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }',
       '.dct-permodel-target { color: var(--dsw-alias-label-primary); font-size: 14px; line-height: 20px; font-weight: 500; }',
       '.dct-permodel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }',
+      '.dct-limits { display: flex; flex-direction: column; gap: 8px; }',
       '.dct-policy { display: flex; flex-direction: column; gap: 4px; }',
       '.dct-policy-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }',
       '.dct-check { box-sizing: border-box; width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-button-primary-fill); }',
@@ -433,7 +546,7 @@ window.__ModuleLoader__.load({
      */
     function canonicalText(field, raw) {
       if (raw === undefined || raw === null) return '';
-      if (field.kind === 'json') {
+      if (field.kind === 'json' || field.kind === 'limits') {
         try {
           return JSON.stringify(raw);
         } catch (_unserializable) {
@@ -506,25 +619,84 @@ window.__ModuleLoader__.load({
       return value === 0 ? 0 : value;
     }
 
+    /** Whether a value is a non-null, non-array object. */
+    function isPlainRecord(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    /** Merge a partial summary tool-result override over a base, like upstream. */
+    function mergeSummaryLimits(base, override) {
+      const source = isPlainRecord(override) ? override : {};
+      return {
+        thresholdChars: source.thresholdChars === undefined ? base.thresholdChars : source.thresholdChars,
+        headChars: source.headChars === undefined ? base.headChars : source.headChars,
+        tailChars: source.tailChars === undefined ? base.tailChars : source.tailChars,
+      };
+    }
+
+    /**
+     * Validate one `summaryToolResultLimits` object and its fit, mirroring the
+     * upstream checks and the Host `summaryToolResultLimitsProblem()`.
+     * @param value - the candidate object with already-normalized numbers.
+     * @param base - the inherited budgets.
+     * @param invalidKey - the local refusal for an invalid shape/range.
+     * @param fitKey - the local refusal for the marker fit.
+     * @returns an error key, or `undefined` when usable.
+     */
+    function summaryLimitsProblem(value, base, invalidKey, fitKey) {
+      if (!isPlainRecord(value)) return invalidKey;
+      for (const key of Object.keys(value)) {
+        if (!SUMMARY_TOOL_RESULT_LIMIT_KEYS.includes(key)) return invalidKey;
+      }
+      if (value.thresholdChars !== undefined && !(isSafeInteger(value.thresholdChars) && value.thresholdChars >= 1)) return invalidKey;
+      if (value.headChars !== undefined && !(isSafeInteger(value.headChars) && value.headChars >= 0)) return invalidKey;
+      if (value.tailChars !== undefined && !(isSafeInteger(value.tailChars) && value.tailChars >= 0)) return invalidKey;
+      const merged = mergeSummaryLimits(base, value);
+      if (merged.headChars + PRUNE_MARKER_CHARS + merged.tailChars > merged.thresholdChars) return fitKey;
+      return undefined;
+    }
+
+    /**
+     * Parse one checkbox/text boolean value.
+     * @param raw - the raw value (boolean from a snapshot or `'true'`/`'false'` text).
+     * @returns the boolean, or `undefined`.
+     */
+    function parseBooleanRaw(raw) {
+      if (raw === true || raw === 'true') return true;
+      if (raw === false || raw === 'false') return false;
+      return undefined;
+    }
+
     /**
      * Validate one `modelPolicies` entry's policy fields, mirroring the
      * upstream `validatePolicy()` rules the Host `tuneProblem()` enforces.
-     * @param entry - one candidate entry.
-     * @param thresholdRatio - the top-level threshold an entry inherits.
-     * @param capContext - the top-level cap an entry falls back to:
-     *   `{ maxTokensExplicit, resolvedMaxTokens }`.
+     * @param entry - one candidate entry with already-normalized values.
+     * @param ctx - the top-level policy context an entry inherits.
      * @returns an error key, or `undefined` when the entry is usable.
      */
-    function policyFieldsProblem(entry, thresholdRatio, capContext) {
-      const threshold = entry.thresholdRatio === undefined ? thresholdRatio : entry.thresholdRatio;
+    function policyFieldsProblem(entry, ctx) {
+      const threshold = entry.thresholdRatio === undefined ? ctx.thresholdRatio : entry.thresholdRatio;
       if (entry.thresholdRatio !== undefined && !(entry.thresholdRatio > 0 && entry.thresholdRatio <= 1)) return 'error.modelPolicies';
       if (entry.headroomTokens !== undefined && !(isSafeInteger(entry.headroomTokens) && entry.headroomTokens >= 0)) return 'error.modelPolicies';
+      if (entry.retainTail !== undefined && typeof entry.retainTail !== 'boolean') return 'error.modelPolicies';
+      const effectiveRetainTail = entry.retainTail === undefined ? ctx.retainTail : entry.retainTail;
       if (entry.retainRatio !== undefined && entry.retainTokens !== undefined) return 'error.modelPolicies';
-      if (entry.retainRatio !== undefined
-        && (!(entry.retainRatio > 0 && entry.retainRatio <= 1) || !(entry.retainRatio < threshold))) return 'error.modelPolicies';
+      if (entry.retainRatio !== undefined && !(entry.retainRatio > 0 && entry.retainRatio <= 1)) return 'error.modelPolicies';
       if (entry.retainTokens !== undefined && !(isSafeInteger(entry.retainTokens) && entry.retainTokens >= 0)) return 'error.modelPolicies';
+      if (effectiveRetainTail && entry.retainTokens === undefined) {
+        const ratio = entry.retainRatio !== undefined
+          ? entry.retainRatio
+          : (ctx.retainTokens === undefined ? ctx.retainRatio : undefined);
+        if (ratio !== undefined && !(ratio < threshold)) return 'error.modelPolicies';
+      }
+      if (entry.quoteRatio !== undefined && !(entry.quoteRatio > 0 && entry.quoteRatio <= 1)) return 'error.modelPolicies';
+      if (entry.quoteTokens !== undefined && !(isSafeInteger(entry.quoteTokens) && entry.quoteTokens >= 0)) return 'error.modelPolicies';
+      if (entry.quoteBeforeSummary !== undefined && typeof entry.quoteBeforeSummary !== 'boolean') return 'error.modelPolicies';
+      if (entry.includeFailedToolCalls !== undefined && typeof entry.includeFailedToolCalls !== 'boolean') return 'error.modelPolicies';
       if (entry.maxTokens !== undefined && !(isSafeInteger(entry.maxTokens) && entry.maxTokens >= 1)) return 'error.modelPolicies';
-      if (entry.compactionRetries !== undefined && !(isSafeInteger(entry.compactionRetries) && entry.compactionRetries >= 0)) return 'error.modelPolicies';
+      if (entry.minSummaryTokens !== undefined && !(isSafeInteger(entry.minSummaryTokens) && entry.minSummaryTokens >= 1)) return 'error.modelPolicies';
+      if (entry.maxSummaryOmissions !== undefined && !(isSafeInteger(entry.maxSummaryOmissions) && entry.maxSummaryOmissions >= 0)) return 'error.modelPolicies';
+      if (entry.maxPressureFailures !== undefined && !(isSafeInteger(entry.maxPressureFailures) && entry.maxPressureFailures >= 1)) return 'error.modelPolicies';
       if (entry.maxOverflowRetries !== undefined && !(isSafeInteger(entry.maxOverflowRetries) && entry.maxOverflowRetries >= 0)) return 'error.modelPolicies';
       const provider = entry.summarizationProvider;
       const model = entry.summarizationModel;
@@ -534,14 +706,25 @@ window.__ModuleLoader__.load({
         if (provider === undefined || model === undefined || (provider.length === 0) !== (model.length === 0)) return 'error.modelPolicies';
       }
       // Mirror the Host's per-entry cap resolution (compaction-basic
-      // `resolveConfig`, config.ts:83-90), so a table the page accepts cannot
+      // `resolveConfig`, config.ts:115-123), so a table the page accepts cannot
       // abort compaction-basic's own load at the next restart.
       const resolvedCap = entry.maxTokens !== undefined
         ? entry.maxTokens
-        : (capContext.maxTokensExplicit
-          ? capContext.resolvedMaxTokens
-          : (entry.headroomTokens !== undefined ? entry.headroomTokens : capContext.resolvedMaxTokens));
+        : (ctx.maxTokensExplicit
+          ? ctx.resolvedMaxTokens
+          : (entry.headroomTokens !== undefined ? entry.headroomTokens : ctx.resolvedMaxTokens));
       if (!(isSafeInteger(resolvedCap) && resolvedCap >= 1)) return 'error.modelPoliciesCap';
+      const configuredMinSummary = entry.minSummaryTokens !== undefined ? entry.minSummaryTokens : ctx.minSummaryTokens;
+      if (configuredMinSummary !== undefined && configuredMinSummary > resolvedCap) return 'error.modelPolicies';
+      if (entry.summaryToolResultLimits !== undefined) {
+        const limitsProblem = summaryLimitsProblem(
+          entry.summaryToolResultLimits,
+          ctx.summaryToolResultLimits,
+          'error.modelPolicies',
+          'error.modelPolicies',
+        );
+        if (limitsProblem !== undefined) return limitsProblem;
+      }
       return undefined;
     }
 
@@ -550,11 +733,10 @@ window.__ModuleLoader__.load({
      * `resolveModelPolicies()` rules (array, non-empty unique provider/model,
      * no unknown keys) that the Host `tuneProblem()` enforces.
      * @param policies - the parsed JSON value.
-     * @param thresholdRatio - the top-level threshold an entry inherits.
-     * @param capContext - the top-level cap an entry falls back to.
+     * @param ctx - the top-level policy context an entry inherits.
      * @returns an error key, or `undefined` when the table is usable.
      */
-    function modelPoliciesProblem(policies, thresholdRatio, capContext) {
+    function modelPoliciesProblem(policies, ctx) {
       if (!Array.isArray(policies)) return 'error.modelPolicies';
       const seen = new Set();
       for (const entry of policies) {
@@ -567,7 +749,7 @@ window.__ModuleLoader__.load({
         const target = `${entry.provider}\u0000${entry.model}`;
         if (seen.has(target)) return 'error.modelPolicies';
         seen.add(target);
-        const problem = policyFieldsProblem(entry, thresholdRatio, capContext);
+        const problem = policyFieldsProblem(entry, ctx);
         if (problem !== undefined) return problem;
       }
       return undefined;
@@ -583,9 +765,11 @@ window.__ModuleLoader__.load({
     /**
      * Validate the DRAFT locally, before any Host call. This is where every
      * cross-field rule the Host `tuneProblem()` enforces is mirrored: the
-     * retention pair is either/or, the effective tail stays below the
-     * threshold, the summarization target is a pair, the derived summary cap
-     * stays positive, and the `modelPolicies` table obeys the upstream rules.
+     * retention pair is either/or, the tail ratio stays below the threshold
+     * under `retainTail`, the summarization target is a pair, the derived
+     * summary caps and the minimum-output bound hold, the summary
+     * tool-result limits fit, and the `modelPolicies` table obeys the upstream
+     * rules.
      * A blank optional field means "unset", and the returned `values` carries
      * `undefined` for it so the write submits an `unset` op.
      * @param draft - the input texts, one per FIELDS entry.
@@ -610,6 +794,14 @@ window.__ModuleLoader__.load({
       } else if (headroomTokens === undefined) {
         return { key: 'error.headroomTokens' };
       }
+      const readBoolean = (key) => {
+        const text = typeof draft[key] === 'string' ? draft[key].trim() : '';
+        if (text === '') return blankMeansUnset ? undefined : null;
+        if (text !== 'true' && text !== 'false') return null;
+        return text === 'true';
+      };
+      const retainTailValue = readBoolean('retainTail');
+      if (retainTailValue === null) return { key: 'error.boolean' };
       const ratioText = typeof draft.retainRatio === 'string' ? draft.retainRatio.trim() : '';
       const retainRatio = ratioText === '' ? undefined : parseNumber(ratioText);
       if (ratioText !== '' && (retainRatio === undefined || !(retainRatio > 0 && retainRatio <= 1))) {
@@ -619,23 +811,87 @@ window.__ModuleLoader__.load({
       const retainTokens = tokensText === '' ? undefined : parseInteger(fieldOf('retainTokens'), tokensText);
       if (tokensText !== '' && retainTokens === undefined) return { key: 'error.retainTokens' };
       if (retainRatio !== undefined && retainTokens !== undefined) return { key: 'error.retentionExclusive' };
-      if (retainTokens === undefined) {
+      const effectiveRetainTail = retainTailValue === undefined ? DEFAULT_RETAIN_TAIL : retainTailValue;
+      if (effectiveRetainTail && retainTokens === undefined) {
         const effectiveRatio = retainRatio === undefined ? DEFAULT_RETAIN_RATIO : retainRatio;
         const effectiveThreshold = thresholdRatio === undefined ? DEFAULT_THRESHOLD_RATIO : thresholdRatio;
         if (!(effectiveRatio < effectiveThreshold)) return { key: 'error.retainOrder' };
       }
+      const quoteRatioText = typeof draft.quoteRatio === 'string' ? draft.quoteRatio.trim() : '';
+      const quoteRatio = quoteRatioText === '' ? undefined : parseNumber(quoteRatioText);
+      if (quoteRatioText === '') {
+        if (!blankMeansUnset) return { key: 'error.quoteRange' };
+      } else if (quoteRatio === undefined || !(quoteRatio > 0 && quoteRatio <= 1)) {
+        return { key: 'error.quoteRange' };
+      }
+      const quoteTokensText = typeof draft.quoteTokens === 'string' ? draft.quoteTokens.trim() : '';
+      const quoteTokens = quoteTokensText === '' ? undefined : parseInteger(fieldOf('quoteTokens'), quoteTokensText);
+      if (quoteTokensText === '') {
+        if (!blankMeansUnset) return { key: 'error.quoteTokens' };
+      } else if (quoteTokens === undefined) {
+        return { key: 'error.quoteTokens' };
+      }
+      const quoteBeforeSummaryValue = readBoolean('quoteBeforeSummary');
+      if (quoteBeforeSummaryValue === null) return { key: 'error.boolean' };
+      const includeFailedToolCallsValue = readBoolean('includeFailedToolCalls');
+      if (includeFailedToolCallsValue === null) return { key: 'error.boolean' };
       const maxText = typeof draft.maxTokens === 'string' ? draft.maxTokens.trim() : '';
       const maxTokens = maxText === '' ? undefined : parseInteger(fieldOf('maxTokens'), maxText);
       if (maxText !== '' && maxTokens === undefined) return { key: 'error.maxTokens' };
       const effectiveHeadroom = headroomTokens === undefined ? DEFAULT_HEADROOM_TOKENS : headroomTokens;
       const resolvedMaxTokens = maxTokens === undefined ? effectiveHeadroom : maxTokens;
       if (!isSafeInteger(resolvedMaxTokens) || resolvedMaxTokens < 1) return { key: 'error.maxTokensResolved' };
-      const retriesText = typeof draft.compactionRetries === 'string' ? draft.compactionRetries.trim() : '';
-      const compactionRetries = retriesText === '' ? undefined : parseInteger(fieldOf('compactionRetries'), retriesText);
-      if (retriesText === '') {
-        if (!blankMeansUnset) return { key: 'error.compactionRetries' };
-      } else if (compactionRetries === undefined) {
-        return { key: 'error.compactionRetries' };
+      const minSummaryText = typeof draft.minSummaryTokens === 'string' ? draft.minSummaryTokens.trim() : '';
+      const minSummaryTokens = minSummaryText === '' ? undefined : parseInteger(fieldOf('minSummaryTokens'), minSummaryText);
+      if (minSummaryText !== '' && minSummaryTokens === undefined) return { key: 'error.minSummaryTokens' };
+      if (minSummaryTokens !== undefined && minSummaryTokens > resolvedMaxTokens) {
+        return { key: 'error.minSummaryTokensCap' };
+      }
+      const omissionsText = typeof draft.maxSummaryOmissions === 'string' ? draft.maxSummaryOmissions.trim() : '';
+      const maxSummaryOmissions = omissionsText === '' ? undefined : parseInteger(fieldOf('maxSummaryOmissions'), omissionsText);
+      if (omissionsText === '') {
+        if (!blankMeansUnset) return { key: 'error.summaryOmissions' };
+      } else if (maxSummaryOmissions === undefined) {
+        return { key: 'error.summaryOmissions' };
+      }
+      const limitsText = typeof draft.summaryToolResultLimits === 'string' ? draft.summaryToolResultLimits.trim() : '';
+      let summaryToolResultLimits;
+      if (limitsText === '') {
+        if (!blankMeansUnset) return { key: 'error.summaryToolResultLimits' };
+      } else {
+        let parsedLimits;
+        try {
+          parsedLimits = JSON.parse(limitsText);
+        } catch (_malformedLimits) {
+          return { key: 'error.summaryToolResultLimits' };
+        }
+        if (!isPlainRecord(parsedLimits)) return { key: 'error.summaryToolResultLimits' };
+        for (const key of Object.keys(parsedLimits)) {
+          if (!SUMMARY_TOOL_RESULT_LIMIT_KEYS.includes(key)) return { key: 'error.summaryToolResultLimits' };
+        }
+        const provided = {};
+        for (const key of SUMMARY_TOOL_RESULT_LIMIT_KEYS) {
+          const raw = parsedLimits[key];
+          if (raw === undefined || raw === null || raw === '') continue;
+          const parsed = parseInteger({ min: key === 'thresholdChars' ? 1 : 0 }, String(raw));
+          if (parsed === undefined) return { key: 'error.summaryToolResultLimits' };
+          provided[key] = parsed;
+        }
+        const fitProblem = summaryLimitsProblem(
+          provided,
+          DEFAULT_SUMMARY_TOOL_RESULT_LIMITS,
+          'error.summaryToolResultLimits',
+          'error.summaryToolResultLimitsFit',
+        );
+        if (fitProblem !== undefined) return { key: fitProblem };
+        summaryToolResultLimits = mergeSummaryLimits(DEFAULT_SUMMARY_TOOL_RESULT_LIMITS, provided);
+      }
+      const pressureText = typeof draft.maxPressureFailures === 'string' ? draft.maxPressureFailures.trim() : '';
+      const maxPressureFailures = pressureText === '' ? undefined : parseInteger(fieldOf('maxPressureFailures'), pressureText);
+      if (pressureText === '') {
+        if (!blankMeansUnset) return { key: 'error.pressureFailures' };
+      } else if (maxPressureFailures === undefined) {
+        return { key: 'error.pressureFailures' };
       }
       const overflowText = typeof draft.maxOverflowRetries === 'string' ? draft.maxOverflowRetries.trim() : '';
       const maxOverflowRetries = overflowText === '' ? undefined : parseInteger(fieldOf('maxOverflowRetries'), overflowText);
@@ -644,6 +900,10 @@ window.__ModuleLoader__.load({
       } else if (maxOverflowRetries === undefined) {
         return { key: 'error.overflowRetries' };
       }
+      const autoValue = readBoolean('auto');
+      if (autoValue === null) return { key: 'error.boolean' };
+      const quoteBeforeSummary = quoteBeforeSummaryValue;
+      const includeFailedToolCalls = includeFailedToolCallsValue;
       const providerText = typeof draft.summarizationProvider === 'string' ? draft.summarizationProvider : '';
       const modelText = typeof draft.summarizationModel === 'string' ? draft.summarizationModel : '';
       if ((providerText.length === 0) !== (modelText.length === 0)) {
@@ -661,7 +921,7 @@ window.__ModuleLoader__.load({
       if (!Array.isArray(entries)) return { key: 'error.modelPolicies' };
       // The picker's boxes hold raw text, so every policy value is normalized
       // here (decimal-only numbers, safe integers, strings verbatim) before the
-      // table reaches `modelPoliciesProblem()`. An entry whose nine boxes are all
+      // table reaches `modelPoliciesProblem()`. An entry whose seventeen boxes are all
       // empty is DROPPED: a provider/model-only row would make the table managed
       // and replace every preset's own overrides while changing nothing.
       const modelPolicies = [];
@@ -670,7 +930,7 @@ window.__ModuleLoader__.load({
         if (typeof entry.provider !== 'string' || entry.provider === '') return { key: 'error.modelPolicies' };
         if (typeof entry.model !== 'string' || entry.model === '') return { key: 'error.modelPolicies' };
         const normalized = { ...entry };
-        // The nine owned keys are re-normalized from their raw box text; any
+        // The seventeen owned keys are re-normalized from their raw box text; any
         // OTHER key the stored entry carries is preserved verbatim so
         // `modelPoliciesProblem()` still refuses it instead of the editor
         // silently laundering it away.
@@ -681,19 +941,45 @@ window.__ModuleLoader__.load({
           const raw = entry[key];
           if (raw === undefined || raw === null || raw === '') continue;
           const policyField = fieldOf(key);
+          if (policyField.kind === 'limits') {
+            if (!isPlainRecord(raw)) return { key: 'error.modelPolicies' };
+            for (const subKey of Object.keys(raw)) {
+              if (!SUMMARY_TOOL_RESULT_LIMIT_KEYS.includes(subKey)) return { key: 'error.modelPolicies' };
+            }
+            const limits = {};
+            for (const subKey of SUMMARY_TOOL_RESULT_LIMIT_KEYS) {
+              const subRaw = raw[subKey];
+              if (subRaw === undefined || subRaw === null || subRaw === '') continue;
+              const parsed = parseInteger({ min: subKey === 'thresholdChars' ? 1 : 0 }, String(subRaw));
+              if (parsed === undefined) return { key: 'error.modelPolicies' };
+              limits[subKey] = parsed;
+            }
+            if (Object.keys(limits).length > 0) normalized[key] = limits;
+            continue;
+          }
           const value = policyField.kind === 'string'
-            ? String(raw).trim()
+            ? (typeof raw === 'string' ? raw.trim() : String(raw).trim())
             : policyField.kind === 'integer'
               ? parseInteger(policyField, String(raw))
-              : parseNumber(String(raw));
+              : policyField.kind === 'boolean'
+                ? parseBooleanRaw(raw)
+                : parseNumber(String(raw));
           if (value === undefined || (policyField.kind === 'string' && value === '')) return { key: 'error.modelPolicies' };
           normalized[key] = value;
         }
         if (Object.keys(normalized).length > 2) modelPolicies.push(normalized);
       }
-      const policiesProblem = modelPoliciesProblem(modelPolicies, thresholdRatio, {
+      const policiesProblem = modelPoliciesProblem(modelPolicies, {
+        thresholdRatio: thresholdRatio === undefined ? DEFAULT_THRESHOLD_RATIO : thresholdRatio,
+        retainTail: effectiveRetainTail,
+        retainTokens,
+        retainRatio: retainRatio === undefined ? DEFAULT_RETAIN_RATIO : retainRatio,
         maxTokensExplicit: maxText !== '',
         resolvedMaxTokens,
+        minSummaryTokens,
+        summaryToolResultLimits: summaryToolResultLimits === undefined
+          ? { ...DEFAULT_SUMMARY_TOOL_RESULT_LIMITS }
+          : summaryToolResultLimits,
       });
       if (policiesProblem !== undefined) return { key: policiesProblem };
       // An empty table means "leave each preset's own table alone" (host
@@ -703,17 +989,23 @@ window.__ModuleLoader__.load({
         values: {
           thresholdRatio,
           headroomTokens,
+          retainTail: retainTailValue,
           retainRatio,
           retainTokens,
+          quoteRatio,
+          quoteTokens,
+          quoteBeforeSummary,
+          includeFailedToolCalls,
           summarizationProvider: blankMeansUnset && providerText.length === 0 ? undefined : providerText,
           summarizationModel: blankMeansUnset && modelText.length === 0 ? undefined : modelText,
           maxTokens,
-          compactionRetries,
+          minSummaryTokens,
+          maxSummaryOmissions,
+          summaryToolResultLimits,
+          maxPressureFailures,
           maxOverflowRetries,
           modelPolicies: modelPolicies.length === 0 ? undefined : modelPolicies,
-          auto: blankMeansUnset && (typeof draft.auto !== 'string' || draft.auto.trim() === '')
-            ? undefined
-            : draft.auto === 'true',
+          auto: autoValue,
         },
       };
     }
@@ -1002,6 +1294,16 @@ window.__ModuleLoader__.load({
           return [];
         }
       };
+      /* The summary tool-result limits draft is the JSON text of an object of
+       * raw box values; the three numeric boxes read and write it. */
+      const limitEntries = () => {
+        try {
+          const parsed = JSON.parse(draft.summaryToolResultLimits === '' ? '{}' : draft.summaryToolResultLimits);
+          return isPlainRecord(parsed) ? parsed : {};
+        } catch (_malformedLimits) {
+          return {};
+        }
+      };
       const providers = catalog.providers;
       const activeProvider = providers.some(provider => provider.id === pickProvider)
         ? pickProvider
@@ -1048,6 +1350,27 @@ window.__ModuleLoader__.load({
         if (text === '') delete entry[key];
         else entry[key] = text;
         writePolicies(next);
+      };
+
+      /** Set one summary-tool-result sub-box of one entry; blank removes it. */
+      const setPolicyLimitBox = (index, key, text) => {
+        const next = policyEntries().map(entry => ({ ...entry }));
+        const entry = next[index];
+        if (entry === undefined) return;
+        const limits = isPlainRecord(entry.summaryToolResultLimits) ? { ...entry.summaryToolResultLimits } : {};
+        if (text === '') delete limits[key];
+        else limits[key] = text;
+        if (Object.keys(limits).length === 0) delete entry.summaryToolResultLimits;
+        else entry.summaryToolResultLimits = limits;
+        writePolicies(next);
+      };
+
+      /** Set one top-level summary-tool-result sub-box; blank removes it. */
+      const setLimitBox = (key, text) => {
+        const next = { ...limitEntries() };
+        if (text === '') delete next[key];
+        else next[key] = text;
+        stage('summaryToolResultLimits', JSON.stringify(next));
       };
 
       /** Append the currently selected provider/model as a new override. */
@@ -1257,6 +1580,43 @@ window.__ModuleLoader__.load({
           const policyField = fieldOf(key);
           const boxId = `${ids.modelPolicies}-${index}-${key}`;
           const raw = entry[key];
+          if (policyField.kind === 'limits') {
+            const limits = isPlainRecord(raw) ? raw : {};
+            return h('div', { className: 'dct-policy', key },
+              h('span', { className: 'dct-policy-label' }, t(`field.${key}.label`)),
+              h('div', { className: 'dct-limits' }, SUMMARY_TOOL_RESULT_LIMIT_KEYS.map((subKey) => {
+                const subId = `${boxId}-${subKey}`;
+                const subRaw = limits[subKey];
+                return h('div', { className: 'dct-policy', key: subKey },
+                  h('label', { className: 'dct-policy-label', htmlFor: subId }, t(`limits.${subKey}`)),
+                  h('input', {
+                    id: subId,
+                    className: 'dct-input',
+                    disabled,
+                    type: 'number',
+                    inputMode: 'decimal',
+                    step: 1,
+                    min: subKey === 'thresholdChars' ? 1 : 0,
+                    value: subRaw === undefined || subRaw === null ? '' : String(subRaw),
+                    onChange: (event) => { setPolicyLimitBox(index, subKey, event.target.value); },
+                  }),
+                );
+              })),
+            );
+          }
+          if (policyField.kind === 'boolean') {
+            return h('div', { className: 'dct-policy', key },
+              h('label', { className: 'dct-policy-label', htmlFor: boxId }, t(`field.${key}.label`)),
+              h('input', {
+                id: boxId,
+                className: 'dct-check',
+                disabled,
+                type: 'checkbox',
+                checked: raw === true || raw === 'true',
+                onChange: (event) => { setPolicyBox(index, key, event.target.checked === true ? 'true' : 'false'); },
+              }),
+            );
+          }
           const shared = {
             id: boxId,
             className: 'dct-input',
@@ -1291,6 +1651,35 @@ window.__ModuleLoader__.load({
             }, t('perModel.remove')),
           ),
           h('div', { className: 'dct-permodel-grid' }, boxes),
+        );
+      };
+
+      /**
+       * The three number boxes of `summaryToolResultLimits`. Each box writes raw
+       * text into the field's JSON draft object; the Save path normalizes it.
+       * @returns the limits editor node.
+       */
+      const summaryLimitsField = () => {
+        const limits = limitEntries();
+        return h('div', { className: 'dct-limits', id: ids.summaryToolResultLimits, 'aria-describedby': `${ids.summaryToolResultLimits}-description` },
+          SUMMARY_TOOL_RESULT_LIMIT_KEYS.map((key) => {
+            const boxId = `${ids.summaryToolResultLimits}-${key}`;
+            const raw = limits[key];
+            return h('div', { className: 'dct-policy', key },
+              h('label', { className: 'dct-policy-label', htmlFor: boxId }, t(`limits.${key}`)),
+              h('input', {
+                id: boxId,
+                className: 'dct-input',
+                disabled,
+                type: 'number',
+                inputMode: 'decimal',
+                step: 1,
+                min: key === 'thresholdChars' ? 1 : 0,
+                value: raw === undefined || raw === null ? '' : String(raw),
+                onChange: (event) => { setLimitBox(key, event.target.value); },
+              }),
+            );
+          }),
         );
       };
 
@@ -1376,6 +1765,8 @@ window.__ModuleLoader__.load({
           });
         } else if (field.kind === 'json') {
           control = perModelField();
+        } else if (field.kind === 'limits') {
+          control = summaryLimitsField();
         } else {
           const numeric = field.kind !== 'string';
           control = h('input', {
@@ -1475,8 +1866,10 @@ window.__ModuleLoader__.load({
          * @returns the Remote result envelope.
          */
         const readCatalog = () => {
-          // Nested namespace: reading `.models` off the parent proxy throws without an inject.
-          const models = ctx.get('remote.models');
+          // Associated service key: `:` replaces `.`, while property access
+          // (`ctx.remote.models`) stays dotted; the associated child key is
+          // resolved with `ctx.get('remote:models')`.
+          const models = ctx.get('remote:models');
           if (models === undefined || models === null
             || typeof models.catalog !== 'function') {
             return Promise.resolve({
@@ -1513,7 +1906,7 @@ window.__ModuleLoader__.load({
      * both asserted exactly by the offline suite — never change.
      *
      * Declared below the last line CONTRACT.md cites (`client.js:1492`) on
-     * purpose: `verify.mjs:944` resolves every documentation citation against
+     * purpose: `verify.mjs:998` resolves every documentation citation against
      * the current file, so a helper inserted mid-file would invalidate the
      * frozen citation set and fail the suite.
      * @param field - one FIELDS entry; it carries the mirrored code default.
@@ -1529,6 +1922,19 @@ window.__ModuleLoader__.load({
           return !(Array.isArray(parsed) && parsed.length === 0);
         } catch (_malformedPolicies) {
           // A table the user is still typing is not the empty default either.
+          return true;
+        }
+      }
+      if (field.kind === 'limits') {
+        try {
+          const parsed = JSON.parse(shown);
+          if (!isPlainRecord(parsed)) return true;
+          for (const key of SUMMARY_TOOL_RESULT_LIMIT_KEYS) {
+            const value = parsed[key] === undefined ? field.default[key] : parsed[key];
+            if (value !== field.default[key]) return true;
+          }
+          return false;
+        } catch (_malformedLimits) {
           return true;
         }
       }

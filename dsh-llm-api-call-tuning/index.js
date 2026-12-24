@@ -71,11 +71,13 @@
  *
  * A third, independent job is the manual same-turn retry: a non-retryable model
  * failure can be parked while the settings page asks the user whether to retry
- * it. It is purely additive — the `agent/request-error` listener awaits the
- * downstream recovery chain FIRST, so an automatic retry always wins and a
- * prompt is never shown for a failure the policy already handles. It is also
- * fully optional at runtime: without a page polling the decision route, no
- * turn is ever parked (see {@link createRetryDesk} and {@link registerRetryChannel}).
+ * it. It is purely additive — the `agent/request-finish` listener returns
+ * `next()` untouched for every finish reason other than a failed attempt
+ * (`reason.kind` `error`/`aborted`), and on that path awaits the downstream
+ * recovery chain FIRST, so an automatic retry always wins and a prompt is never
+ * shown for a failure the policy already handles. It is also fully optional at
+ * runtime: without a page polling the decision route, no turn is ever parked
+ * (see {@link createRetryDesk} and {@link registerRetryChannel}).
  *
  * None of it adds a dependency: the bundle ships no `node_modules`. undici is
  * resolved from the running Host (the profile the Host boots from, then the
@@ -1071,7 +1073,7 @@ const RETRY_FAILURE_PREFIX = 'manual-retry'
 const RETRY_ENDPOINTS = Object.freeze(['state', 'decide'])
 
 /**
- * Read the session id that owns one `agent/request-error` payload.
+ * Read the session id that owns one `agent/request-finish` payload.
  * @param {object} payload - the waterfall payload.
  * @returns {string | undefined} `String(agent.id)`, or undefined when the payload carries no agent.
  */
@@ -1163,7 +1165,7 @@ function createRetryDesk() {
    * carries no session; a prompt is already pending; the per-turn cap is spent;
    * or no page polled `state` within the watcher window. The listener has
    * already awaited `next()`, so this only decides the MANUAL fallback.
-   * @param {object} payload - the `agent/request-error` payload.
+   * @param {object} payload - the `agent/request-finish` payload.
    * @returns {boolean} whether to park the turn and prompt.
    */
   const shouldOffer = payload => {
@@ -1181,7 +1183,7 @@ function createRetryDesk() {
    * Park the turn until the page decides, the timeout expires, or the turn is
    * cancelled. The pending entry, its timer, and its abort link are all removed
    * by one idempotent `settle`.
-   * @param {object} payload - the `agent/request-error` payload.
+   * @param {object} payload - the `agent/request-finish` payload.
    * @returns {Promise<{ kind: 'retry' } | undefined>} the retry action, or undefined to decline.
    */
   const awaitDecision = payload => {
@@ -1191,9 +1193,10 @@ function createRetryDesk() {
     if (signal !== undefined && signal.aborted === true) return Promise.resolve(undefined)
     const turn = Number.isSafeInteger(payload?.turn) ? payload.turn : -1
     const step = Number.isSafeInteger(payload?.step) ? payload.step : -1
-    const provider = typeof payload?.provider === 'string' ? payload.provider : ''
-    const code = typeof payload?.failure?.code === 'string' ? payload.failure.code : ''
-    const message = typeof payload?.failure?.message === 'string' ? payload.failure.message : ''
+    const provider = typeof payload?.config?.provider === 'string' ? payload.config.provider : ''
+    const failure = payload?.reason?.failure
+    const code = typeof failure?.code === 'string' ? failure.code : ''
+    const message = typeof failure?.message === 'string' ? failure.message : ''
     return new Promise(resolve => {
       const nonce = retryNonce()
       const expiresAt = Date.now() + RETRY_DECISION_TIMEOUT_MS
@@ -1307,16 +1310,20 @@ function createRetryDesk() {
 }
 
 /**
- * The `agent/request-error` listener: let every automatic policy decide first,
- * then offer the manual retry.
+ * The `agent/request-finish` listener: let every automatic policy decide first,
+ * then offer the manual retry for a failed attempt.
  *
- * Awaiting `next()` is what makes listener ordering irrelevant and the feature
- * additive: llm-retry answers `{ kind: 'retry' }` for a code it retries (and
- * for every failure in `always` mode), so this listener passes that action
- * through untouched and never prompts. It only sees the failures nothing else
- * recovered.
+ * `agent/request-finish` fires after EVERY attempt, successful ones included,
+ * so the listener first returns `next()` untouched for any finish reason whose
+ * `kind` is neither `error` nor `aborted`. Only a failed attempt (which carries
+ * `reason.failure`) may be retried; returning `{ kind: 'retry' }` for a
+ * successful request would resend it forever. Awaiting `next()` on the failed
+ * path is what makes listener ordering irrelevant and the feature additive:
+ * llm-retry answers `{ kind: 'retry' }` for a code it retries (and for every
+ * failure in `always` mode), so this listener passes that action through
+ * untouched and never prompts. It only sees the failures nothing else recovered.
  * @param {object} desk - the desk from {@link createRetryDesk}.
- * @param {object} payload - the waterfall payload.
+ * @param {object} payload - the `agent/request-finish` payload.
  * @param {() => Promise<object>} next - the downstream recovery chain.
  * @returns {Promise<object>} the automatic action, the manual retry action, or undefined to decline.
  */
@@ -1325,6 +1332,8 @@ async function retryOrPrompt(desk, payload, next) {
   // registered listener) has no downstream chain to await; nothing can be
   // retried, so decline instead of throwing.
   if (typeof next !== 'function') return undefined
+  const kind = payload?.reason?.kind
+  if (kind !== 'error' && kind !== 'aborted') return next()
   const automatic = await next()
   if (automatic !== undefined) return automatic
   if (!desk.shouldOffer(payload)) return undefined
@@ -1466,14 +1475,14 @@ function handleRetryRequest(desk, endpoint, payload) {
  * channel-relative endpoint, JSON media type, bounded body), the
  * `client-request` envelope parse, and the `server-response` framing.
  *
- * On Cordis 4.2.1 `admit()` re-resolves `connection.authentication` on the
- * CALLING plugin's context, so the caller passes the admission bound to a scope
- * that injected that sub-service; Hosts without it (the released rc.5
+ * On Cordis 4.2.2-alpha.3 `admit()` re-resolves `connection:authentication` on
+ * the CALLING plugin's context, so the caller passes the admission bound to a
+ * scope that injected that sub-service; Hosts without it (the released rc.5
  * tag) keep the direct call, which needs no inject there.
  *
  * @param {object} ctx - a context that injects `connection` and `webServer`.
  * @param {object} desk - the desk from {@link createRetryDesk}.
- * @param {{ value: ((request: object) => object) | undefined }} [scoped] - admission bound to a context that injected `connection.authentication`; unset on Hosts without it.
+ * @param {{ value: ((request: object) => object) | undefined }} [scoped] - admission bound to a context that injected `connection:authentication`; unset on Hosts without it.
  * @returns {() => void} the route disposer, owned by the caller's effect.
  */
 function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
@@ -1494,8 +1503,8 @@ function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
       // admission's rejection status is the refusal Connection would have
       // reported, and 503 means no authentication provider could decide.
       // The scoped callable exists where the Host exposes
-      // `connection.authentication`; Cordis 4.2.1 resolves that registry on the
-      // calling context, so the direct call is only safe on older Hosts.
+      // `connection:authentication`; Cordis 4.2.2-alpha.3 resolves that registry
+      // on the calling context, so the direct call is only safe on older Hosts.
       const admission = scoped.value === undefined
         ? connection.admit({ headers: req.headers, method: req.method, url: req.url })
         : scoped.value({ headers: req.headers, method: req.method, url: req.url })
@@ -1593,7 +1602,7 @@ function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
  *    waterfall listener is fiber-owned, and the authenticated decision route
  *    mounts only where the Host serves `connection` and `webServer`, calling
  *    `connection.admit()` through a scope that injected
- *    `connection.authentication` where that post-rc.5 sub-service exists. A
+ *    `connection:authentication` where that post-rc.5 sub-service exists. A
  *    headless Host therefore still boots and never parks a turn for a page that
  *    cannot exist.
  *
@@ -1636,14 +1645,14 @@ export function apply(ctx, config = {}) {
   const desk = createRetryDesk()
 
   /**
-   * Register the `agent/request-error` listener on this fiber.
+   * Register the `agent/request-finish` listener on this fiber.
    * @returns {() => void} the disposer: detach the listener, then settle the desk.
    */
   const mountRetryListener = () => {
     if (typeof ctx.on !== 'function') return () => {}
     let detach
     try {
-      detach = ctx.on('agent/request-error', (payload, next) => retryOrPrompt(desk, payload, next))
+      detach = ctx.on('agent/request-finish', (payload, next) => retryOrPrompt(desk, payload, next))
     } catch (error) {
       warn(ctx, `${name}: the manual-retry listener could not be registered: ${errorMessage(error)}`)
       return () => {}
@@ -1671,8 +1680,8 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection', 'webServer'], child => child.effect(() => {
       // Bind the admission to a scope that injected the credential registry:
-      // on Cordis 4.2.1 the `admit()` property read re-resolves
-      // `connection.authentication` on the CALLING context, so a scope that
+      // on Cordis 4.2.2-alpha.3 the `admit()` property read re-resolves
+      // `connection:authentication` on the CALLING context, so a scope that
       // injected only `connection` throws and the web server blanks the reply
       // to an empty 400. The nested scope is registered only where the
       // sub-service exists (post-rc.5 Hosts); the released rc.5 tag
@@ -1681,7 +1690,7 @@ export function apply(ctx, config = {}) {
       // plugin, so this row stays active on either Host generation.
       const scoped = { value: undefined }
       if (typeof child.inject === 'function') {
-        child.inject(['connection', 'connection.authentication'], scope => {
+        child.inject(['connection', 'connection:authentication'], scope => {
           scoped.value = (request) => scope.connection.admit(request)
           return () => { scoped.value = undefined }
         })

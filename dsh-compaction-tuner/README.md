@@ -5,7 +5,7 @@ English | [中文](README.zh.md)
 A DSH plugin that puts **one** control on the plugin's own Plugins detail page for the compaction policy of **every agent
 preset in the active profile**. A profile usually declares several
 `@deepseek-ai/dsh-agent-preset` rows, each with its own `compaction-basic` child; this plugin owns the
-**full eleven-key `compaction-basic` policy surface** in its own row, renders it as the **Compaction
+**full nineteen-key `compaction-basic` policy surface** in its own row, renders it as the **Compaction
 tuner** page on its own Plugins detail page, and applies it **in memory** to every mounted `compaction-basic` entry so all
 of them run the same tune. Today those values are edited by hand in each preset patch, and forgetting
 one preset leaves it on different compaction behaviour.
@@ -21,16 +21,16 @@ Every option is documented and rendered with **both** facts the request asks for
 - its **upstream code default** — the value `compaction-basic` itself resolves to when nothing is set
   (`packages/compaction/compaction-basic/src/config.ts`), stated per field in the page and in the
   *Use* table below; and
-- its **allowed range** — the load-time asserts it runs (`validatePolicy` `config.ts:277-304`, `assertRatio` `config.ts:358-361`),
+- its **allowed range** — the load-time asserts it runs (`validatePolicy` `config.ts:373-428`, `assertRatio` `config.ts:512-516`),
   which its own schema does NOT carry: that `Config` declares **no `.max()`** and leaves the two ratio
-  nodes bare `z.number()` (`packages/compaction/compaction-basic/src/index.ts:105,107,141,143`); only the
-  token/count nodes carry `.min(0)`/`.min(1)` (`index.ts:106,108,111-113`). So the `(0, 1]` ratio bound
+  nodes bare `z.number()` (`z.number()` `packages/compaction/compaction-basic/src/index.ts:107,110,112`); only the
+  token/count nodes carry `.min(0)`/`.min(1)` (`.min(1)` `index.ts:118-119,126`). So the `(0, 1]` ratio bound
   lives solely in `assertRatio`, and the tuner's schema carries its own bounds and its checks mirror
   the asserts.
 
 **Nothing is seeded.** The bundle inserts the tuner row with no stored values, so the tuner's own
 defaults **are** the upstream `compaction-basic` code defaults and a fresh install changes no preset on
-its own: a preset whose `compaction-basic` child already omits the eleven keys already runs them, and
+its own: a preset whose `compaction-basic` child already omits the nineteen keys already runs them, and
 the first apply pass skips it with no update. The tune changes only when the user edits a value on the
 page; see *Initial values* and *Install behaviour change* below.
 
@@ -40,7 +40,7 @@ The wire format shared by the two halves is frozen in [CONTRACT.md](CONTRACT.md)
 
 The tuner owns **every** `compaction-basic` option and applies its stored tune **in memory** to every
 mounted `compaction-basic` entry. On a fresh install that tune is the upstream code defaults, and a
-preset that declares a **different** value for any of these **ten** keys runs the tuner's value while
+preset that declares a **different** value for any of these **eighteen** keys runs the tuner's value while
 the plugin is installed. Nothing is written into the profile's `cordis.patch.yml`: the preset rows keep
 their declared values, and **uninstalling the plugin restores them on the next boot** without a manual
 edit. (A preset that already omits the keys is skipped: the install is a no-op for it. A profile
@@ -51,12 +51,20 @@ installed before the persistence model changed may still carry old projected val
 | --- | --- |
 | `thresholdRatio` | overrides it with the tuner's value (the code default is `0.8` on a fresh install) |
 | `headroomTokens` | overrides it with the tuner's value (`65536` when unset, so `1234 → 65536`) |
+| `retainTail` | overrides it with the tuner's value (`false` when unset; selects the quote form over the verbatim tail) |
 | `retainRatio` | applied when the tuner is on the ratio form; a stale `retainTokens` is removed from the in-memory config |
 | `retainTokens` | applied when the tuner is on the token form; a stale `retainRatio` is removed from the in-memory config |
+| `quoteRatio` | overrides it with the tuner's value (`0.16` on a fresh install) |
+| `quoteTokens` | overrides it with the tuner's value (`32768` on a fresh install; `0` omits the quoted dialogue) |
+| `quoteBeforeSummary` | overrides it with the tuner's value (`false` when unset) |
+| `includeFailedToolCalls` | overrides it with the tuner's value (`false` when unset) |
 | `summarizationProvider` | overrides it with the tuner's string; `''` clears a preset's local summarizer route (`"local" → ""`) |
 | `summarizationModel` | overrides it with the tuner's string, as the other half of the pair |
 | `maxTokens` | overrides it with the tuner's resolved cap (`maxTokens ?? headroomTokens`) |
-| `compactionRetries` | overrides it with the tuner's value (the code default is `1` on a fresh install) |
+| `minSummaryTokens` | overrides it with the tuner's explicit value; when unset the key is removed so upstream derives `min(16384, resolved maxTokens)` per scope |
+| `maxSummaryOmissions` | overrides it with the tuner's value (`3` on a fresh install; `0` never drops messages) |
+| `summaryToolResultLimits` | overrides it with the tuner's full object (defaults `2048 / 1536 / 448`) |
+| `maxPressureFailures` | overrides it with the tuner's value (`3` on a fresh install) |
 | `maxOverflowRetries` | overrides it with the tuner's value (`1` when unset, so a preset's `0` is re-enabled: `0 → 1`) |
 | `auto` | overrides it with the tuner's value (`true` when unset, so a manual-only preset is re-enabled: `false → true`) |
 
@@ -65,9 +73,10 @@ untouched (see *Optional fields and the retention XOR* and the page note), so a 
 overrides are replaced in memory only when the user enters a non-empty table.
 
 The concrete consequences above are fixtures the offline suite pins: `auto: false → true`,
-`summarizationProvider: "local" → ""`, `maxOverflowRetries: 0 → 1`, `headroomTokens: 1234 → 65536`, and
-a preset's `retainTokens` removed in favour of the ratio form. The suite also pins that the entry's raw
-config is changed and that no profile patch write occurs.
+`summarizationProvider: "local" → ""`, `maxOverflowRetries: 0 → 1`, `headroomTokens: 1234 → 65536`,
+`quoteTokens` and `retainTail` updated on a live save, a stale key removed upstream cleaned from an
+in-memory child, and a preset's `retainTokens` removed in favour of the ratio form. The suite also pins
+that the entry's raw config is changed and that no profile patch write occurs.
 
 ## Install
 
@@ -114,25 +123,36 @@ stored tune starts at these defaults and the page shows them until a value is ed
 | --- | --- | --- | --- |
 | `thresholdRatio` | Share of the context budget at which compaction triggers. | ratio in (0, 1], step 0.01; upstream accepts any finite `(0, 1]` ratio, the tuner schema admits only 0.01-multiples | `0.8` |
 | `headroomTokens` | Extra token headroom beyond the routed output reservation before pressure is measured. | integer >= 0 | `65536` |
-| `retainRatio` | Share of the message budget kept as the verbatim tail. | ratio in (0, 1], step 0.01; must stay below `thresholdRatio`; mutually exclusive with `retainTokens` | `0.16` |
-| `retainTokens` | Absolute verbatim-tail token budget. | integer >= 0; mutually exclusive with `retainRatio`; the resolved value must stay below the target `thresholdTokens` (upstream, capacity-dependent) | unset (the retainRatio default 0.16 governs) |
+| `retainTail` | Keep the newest messages after the checkpoint; off selects the quoted-dialogue form instead. | true or false | `false` |
+| `retainRatio` | With `retainTail`: share of the message budget kept as the verbatim tail. | ratio in (0, 1], step 0.01; must stay below `thresholdRatio` only when `retainTail` is true; mutually exclusive with `retainTokens` | `0.16` |
+| `retainTokens` | With `retainTail`: absolute verbatim-tail token budget. | integer >= 0; mutually exclusive with `retainRatio`; when `retainTail` is true the resolved value must stay below the target `thresholdTokens` (upstream, capacity-dependent) | unset (the retainRatio default 0.16 governs) |
+| `quoteRatio` | Without `retainTail`: share of the whole context window capping the quoted recent dialogue. | ratio in (0, 1], step 0.01 | `0.16` |
+| `quoteTokens` | Without `retainTail`: absolute token cap on the quoted recent dialogue; `0` omits it. | integer >= 0 (0 omits the quoted dialogue) | `32768` |
+| `quoteBeforeSummary` | Without `retainTail`: place the quoted dialogue before the summary instead of after it. | true or false | `false` |
+| `includeFailedToolCalls` | Without `retainTail`: record failed tool calls as `[Tool error]` instead of leaving them out. | true or false | `false` |
 | `summarizationProvider` | Provider that writes the summary. | any string; must be set together with `summarizationModel` as an empty or non-empty pair | `''` (inherit the routed target) |
 | `summarizationModel` | Model that writes the summary. | any string; same pair rule with `summarizationProvider` | `''` (inherit the routed target) |
 | `maxTokens` | Provider generation cap for the summarization request. | integer >= 1; when unset it resolves to the effective `headroomTokens` | unset (derives from headroomTokens: 65536) — the TUNER's headroom, or an explicit tuner cap |
-| `compactionRetries` | Extra attempts after the first compaction while pressure stays above the threshold. | integer >= 0 | `1` |
+| `minSummaryTokens` | Smallest output cap a summary request is sent with. | integer >= 1; when unset it derives min(16384, resolved maxTokens); an explicit value must not exceed the resolved maxTokens | unset (derives min(16384, resolved maxTokens)) |
+| `maxSummaryOmissions` | Most times one compaction drops its oldest messages from a summary request that did not fit. | integer >= 0 (0 never drops messages) | `3` |
+| `summaryToolResultLimits` | Character budgets for cutting long tool arguments and results. | object {thresholdChars integer >= 1, headChars integer >= 0, tailChars integer >= 0}; headChars + 39 + tailChars <= thresholdChars | thresholdChars 2048, headChars 1536, tailChars 448 |
+| `maxPressureFailures` | Consecutive failed step-boundary compactions before steps stop requesting summaries. | integer >= 1 | `3` |
 | `maxOverflowRetries` | Attempts after a canonical context overflow; `0` disables overflow recovery. | integer >= 0; `0` disables overflow recovery | `1` |
 | `modelPolicies` | Exact-target override table (provider/model picker on the page). | array of `{provider, model, ...policy}`; `provider` and `model` non-empty and unique per entry; per-entry policy fields obey the same rules as the top level; per-entry cap obeys the resolved-cap rule | `[]` |
 | `auto` | Automatic step-boundary pressure and overflow-recovery listeners. | true or false | `true` |
 
 `modelPolicies` is the one structured option, and the page edits it without any JSON: the **provider**
 and **model** selects are populated from the deployment's own model catalog (read through the nested
-`ctx.get('remote.models')` namespace, `models.catalog()` — no provider or model id is hardcoded), **Add
+`ctx.get('remote:models')` associated service, `models.catalog()` — no provider or model id is
+hardcoded), **Add
 override** appends the selected pair, and each override card carries one labelled box for each of the
-nine policy keys —
+seventeen policy keys (`summaryToolResultLimits` uses three small boxes) —
 
 ```
-thresholdRatio, headroomTokens, retainRatio, retainTokens, summarizationProvider,
-summarizationModel, maxTokens, compactionRetries, maxOverflowRetries
+thresholdRatio, headroomTokens, retainTail, retainRatio, retainTokens, quoteRatio,
+quoteTokens, quoteBeforeSummary, includeFailedToolCalls, summarizationProvider,
+summarizationModel, maxTokens, minSummaryTokens, maxSummaryOmissions,
+summaryToolResultLimits, maxPressureFailures, maxOverflowRetries
 ```
 
 — so the entry the page submits is exactly
@@ -140,18 +160,19 @@ summarizationModel, maxTokens, compactionRetries, maxOverflowRetries
 ```json
 [
   { "provider": "openai", "model": "gpt-5", "thresholdRatio": 0.7 },
-  { "provider": "anthropic", "model": "claude-sonnet-4", "retainTokens": 4096, "compactionRetries": 3 }
+  { "provider": "anthropic", "model": "claude-sonnet-4", "retainTail": true, "retainTokens": 4096, "quoteTokens": 8192 }
 ]
 ```
 
-Each entry requires a non-empty `provider` and `model`, may carry any of the nine keys above, may not
+Each entry requires a non-empty `provider` and `model`, may carry any of the seventeen keys above, may not
 carry any other key, and may not repeat a `provider`/`model` pair. The picker cannot add a pair that
 already has an override (Add disables), and a saved override whose pair is not in the current catalog
 stays listed, is marked *not in the current catalog*, and remains editable and removable. An override
-whose nine boxes are all empty changes nothing and is **dropped when you save**; if that leaves no
+whose seventeen boxes are all empty changes nothing and is **dropped when you save**; if that leaves no
 override, the page submits `unset` for `modelPolicies`. The page refuses an out-of-range box
-(a fractional token budget, a ratio at or above the threshold, both retention forms in one entry, a
-zero resolved cap) with its own localized message, and the Host re-checks all of it before any preset
+(a fractional token budget, a ratio at or above the threshold under `retainTail`, both retention
+forms in one entry, a `minSummaryTokens` above the entry's cap, an unfitted `summaryToolResultLimits`,
+a zero resolved cap) with its own localized message, and the Host re-checks all of it before any preset
 is written, so an accepted table cannot abort `compaction-basic`'s own load at runtime.
 
 If the deployment does not expose the model catalog, the page says so (and distinguishes "not
@@ -159,10 +180,11 @@ available" from "the read failed") while any saved override keeps working; the r
 unaffected.
 
 Edit any field and choose **Save**. The page validates the draft locally first (an out-of-range ratio,
-a retained tail at or above the threshold, both retention forms at once, an out-of-range per-model box,
-or a fractional retry count is refused with a localized message and no Host call), then submits
+a retained tail at or above the threshold while `retainTail` is on, both retention forms at once, a
+minimum summary output above the resolved cap, unfitted summary tool-result limits, an out-of-range
+per-model box, or a fractional count is refused with a localized message and no Host call), then submits
 **one op per option** as **one atomic write** with the revision the page last read. A blank *optional*
-field (`retainRatio`, `retainTokens`, `maxTokens`) is submitted as an `unset` op — see *Optional fields
+field (`retainRatio`, `retainTokens`, `maxTokens`, `minSummaryTokens`) is submitted as an `unset` op — see *Optional fields
 and the retention XOR*. **Save** stays disabled while nothing has changed, while a write is in flight,
 and when the deployment reports the namespace read-only. A successful save shows **no separate
 confirmation line** — the live-apply notice below the Save button is the post-save message. The
@@ -171,28 +193,52 @@ Host shows a localized alert and the fields re-seed from whatever the Host repor
 deployment does not serve the `compaction-tuner` namespace, the page says so and disables the fields
 instead of pretending to write.
 
-### Optional fields and the retention XOR
+### Optional fields, the retention XOR, and `retainTail`
 
-`retainRatio` and `retainTokens` are **mutually exclusive** upstream (`config.ts:292-294`): setting
-both is a load-time error. The tuner expresses that as "exactly one may hold a value":
+`retainRatio` and `retainTokens` are **mutually exclusive** upstream (`config.ts:397-399`): setting
+both is a load-time error, whether or not `retainTail` is on. The tuner expresses that as "exactly one
+may hold a value":
 
-- **Neither field holds a value** — the tune is in the ratio form with the code default (`DEFAULT_RETAIN_RATIO` `config.ts:23`, `resolveRetention` `config.ts:220-227`), and the page submits `unset retainRatio` plus `unset retainTokens`.
+- **Neither field holds a value** — the tune uses the ratio form's code default (`DEFAULT_RETAIN_RATIO` `config.ts:24`, `resolveRetention` `config.ts:291-298`), and the page submits `unset retainRatio` plus `unset retainTokens`.
 - **The ratio field holds a value** — the tune is in the ratio form; `retainTokens` is unset.
 - **The token field holds a value** — the tune is in the token form; `retainRatio` is unset.
 
-`maxTokens` is the third optional field: blank means "derive it from the effective
-`headroomTokens`", which is exactly how upstream resolves it. A blank optional field therefore
-**must** be written as `unset`, and the tuner's own `Config` deliberately gives these three fields
-**no schemastery `.default()`**: a default is materialized into the running config, and a materialized
-`retainRatio` next to an explicit `retainTokens` would make the XOR impossible to detect. A
-maintainer adding `.default()` to either retention field silently breaks that rule — the offline suite
-asserts its absence.
+The new `retainTail` key selects how compaction keeps recent context. It is `false` by default, which
+records recent dialogue and tool calls inside the checkpoint as text and **ignores**
+`retainRatio`/`retainTokens`; the new `quoteRatio`/`quoteTokens`/`quoteBeforeSummary`/
+`includeFailedToolCalls` keys govern that quote. Setting `retainTail: true` keeps the newest messages
+after the checkpoint and makes the retention pair effective; only then must `retainRatio` resolve
+below `thresholdRatio` (upstream checks that only when `retainTail` is effective, `validateRatioRetention`
+`config.ts:301-312`). The page mirrors that: a ratio at or above the threshold is refused when
+`retainTail` is checked and accepted when it is not.
+
+`maxTokens` and `minSummaryTokens` are optional fields. Blank `maxTokens` means "derive it from the
+effective `headroomTokens`", exactly how upstream resolves it (`config.ts:103`). Blank
+`minSummaryTokens` means "omit the key so upstream derives `min(16384, resolved maxTokens)`"
+(`resolveMinSummaryTokens` `config.ts:329-337`); an explicit value must not exceed the resolved
+`maxTokens` of its scope (top level, or each per-model entry), so the tuner validates that for both
+scopes. A blank optional field therefore **must** be written as `unset`, and the tuner's own `Config`
+deliberately gives `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` **no schemastery
+`.default()`**: a materialized `retainRatio` next to an explicit `retainTokens` would make the XOR
+impossible to detect, and a materialized top-level `minSummaryTokens` would be inherited by a
+per-model entry whose smaller `maxTokens` cannot hold it. A maintainer adding `.default()` to any of
+those four silently breaks that rule — the offline suite asserts its absence.
 
 Because the tuner applies exactly one retention form, a mounted entry that declares `retainTokens` of
 its own is moved onto the ratio form (and vice versa) unless the tuner's own field selects the other
-form. The one key `tunedChildConfig()` ever deletes from an entry is that counterpart.
+form. `tunedChildConfig()` also removes a stale `minSummaryTokens` while the tune leaves it unset, and
+a stale removed key that upstream now rejects. Those are the only deletions the projection makes.
 
-**`modelPolicies` is the fourth optional field, and empty means unmanaged.** While the tuner's own
+**`summaryToolResultLimits` is a managed object, not an optional one.** The tuner projects a full
+`{thresholdChars, headChars, tailChars}` object, merging any stored partial value over the upstream
+defaults (`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:33`, `mergeToolResultLimits` `config.ts:474-480`)
+before it validates the fit (`assertToolResultLimitsFit` `config.ts:464-472`): the 39-character cut
+marker (`PRUNE_MARKER_CHARS` `config.ts:42`) counts toward `thresholdChars`, so
+`headChars + 39 + tailChars <= thresholdChars`. The page exposes the three numbers as separate boxes
+and the Host re-checks the merged fit for the top level and for each `modelPolicies` entry. Unknown
+subkeys are refused (the tuner is deliberately stricter than upstream here, which ignores them).
+
+**`modelPolicies` is another optional field, and empty means unmanaged.** While the tuner's own
 table is empty (the default), the projection omits the key entirely: every mounted entry keeps its own
 per-model overrides, and `sameTune()` treats that key as equal, so the skip is not confused with an
 out-of-tune entry. Entering a non-empty table replaces every mounted entry's table with it. An explicit "clear every preset's table" is deliberately **not** offered — the empty
@@ -209,7 +255,7 @@ silent corruption; see Limitations.
 ### How `maxTokens` is derived, and which headroom decides it
 
 `maxTokens` is projected as the **tuner row's** `maxTokens ?? headroomTokens` — upstream's own
-resolution order (`config.maxTokens ?? headroomTokens` `config.ts:76`), but applied to the tuner's
+resolution order (`config.maxTokens ?? headroomTokens` `config.ts:103`), but applied to the tuner's
 values, not the preset's. The precise
 consequences for a preset whose child omits `maxTokens`:
 
@@ -221,6 +267,10 @@ consequences for a preset whose child omits `maxTokens`:
 
 The tuner does not read the child's headroom when deriving the cap. That is the documented projection
 rule, not an accident; changing it would be a change to what "one tune for every preset" means.
+`minSummaryTokens` is exported only when the tune sets it explicitly; when the tuner leaves it unset,
+the key is removed from the child so upstream's own per-scope derivation (and a per-model entry's
+smaller cap) decides. An explicit tuner value that exceeds a per-model entry's resolved cap is refused
+before any apply.
 
 **After saving, the mounted presets update immediately.** The page states this in bold — *"Saving applies
 the tune to every mounted preset immediately. A backend restart is not required for these values."*
@@ -253,7 +303,11 @@ The full client contract is frozen in [CONTRACT.md](CONTRACT.md).
 ## Initial values
 
 The bundle's mount patch seeds **nothing**: it inserts the tuner row with no `config`, so the tuner's
-own defaults are the upstream `compaction-basic` code defaults (`DEFAULT_THRESHOLD_RATIO` `config.ts:20`, `DEFAULT_RETAIN_RATIO` `config.ts:23`, `compactionRetries` `config.ts:105`), recorded once in `index.js` `OPTION_SPECS` and documented with their ranges in the *Use* table above. De-seeding was a
+own defaults are the upstream `compaction-basic` code defaults (`DEFAULT_THRESHOLD_RATIO` `config.ts:21`,
+`DEFAULT_RETAIN_RATIO` `config.ts:24`, `DEFAULT_QUOTE_RATIO` `config.ts:27`,
+`DEFAULT_QUOTE_TOKENS` `config.ts:30`, `DEFAULT_MIN_SUMMARY_TOKENS` `config.ts:32`,
+`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:33`), recorded once in `index.js` `OPTION_SPECS` and
+documented with their ranges in the *Use* table above. De-seeding was a
 deliberate change: the request was to use the system defaults rather than an install-time choice.
 
 They were never carried over from a shipped preset patch. An earlier revision of this file claimed
@@ -267,13 +321,13 @@ presets, e.g. `tailChars` `standard.patch.yml:84-87`; this tuner does not touch 
 The consequence is a real behaviour statement, not a formality: because the pass reads this row's live
 values and applies them to each mounted entry, an entry that declares none of these keys already
 resolves to the same defaults and is **skipped with no update**. An entry that declares a different
-value for one of the ten always-managed keys has its **entire projected config** replaced in memory
+value for one of the eighteen always-managed keys has its **entire projected config** replaced in memory
 (the code default on a fresh install); see *Install behaviour change*.
 
 Comparison is **whole-projection, not per-key**: `sameTune()` compares every key the tune manages, and
 a pass updates nothing only when all of them already match. When any one differs, the whole projected
 set is installed — including keys whose value already equals the default — so an entry with one stale
-key gets all ten replaced (with equal values for the rest). The entry's raw config is replaced through
+key gets all eighteen replaced (with equal values for the rest). The entry's raw config is replaced through
 `entry.update()`, which remounts that `compaction-basic` instance; nothing is persisted.
 
 The page states that rule: each field shows its upstream code default beside its description, and the
@@ -282,7 +336,7 @@ until a value is edited. `retainRatio` carries **no** schema default — so "uns
 the retention XOR — and its empty input shows the effective code default `0.16` as a placeholder.
 
 **No automatic migration.** A profile that installed an earlier revision of this bundle stored
-`thresholdRatio: 0.5`, `retainRatio: 0.15`, `compactionRetries: 2` in its own `cordis.patch.yml` (or a
+`thresholdRatio: 0.5`, `retainRatio: 0.15` in its own `cordis.patch.yml` (or a
 `--patch` overlay), and already-projected preset children hold those values. The tuner row's stored
 values still drive the in-memory tune; the old projected preset values are inert while the plugin is
 installed (the in-memory config wins), but they remain in the profile patch and reappear if the plugin
@@ -295,10 +349,10 @@ mounted entries) onto the code defaults; it does not edit the old projected pres
 The page has a secondary **Reset to system defaults** action next to **Save** (same enabled/disabled
 rule as Save: not ready or not writable, or a write in flight). Choosing it:
 
-1. replaces the whole draft with the **unset** state — every one of the eleven managed fields blank and
+1. replaces the whole draft with the **unset** state — every one of the nineteen managed fields blank and
    the per-model override table empty — and **writes nothing**;
 2. lets the user review it, then **Save** issues the same one atomic mutate, now with an `unset` op for
-   **all eleven** managed keys. The settings layer resolves each `unset` against the `inherited` layer
+   **all nineteen** managed keys. The settings layer resolves each `unset` against the `inherited` layer
    (`packages/settings/settings/src/index.ts:375-376`); when the resulting config deep-equals that
    inherited layer, the config editor removes the row's `config` from the profile patch — and deletes
    the row itself when only `id`/`name` remain (the `next` it derives at
@@ -306,8 +360,8 @@ rule as Save: not ready or not writable, or a write in flight). Choosing it:
    inherited config is `{}`, so a reset leaves no explicit override at all;
 3. the save's `loader/volatile-update` triggers the in-memory pass, which resolves the code defaults
    (`liveTune` on an empty row) and updates every mounted `compaction-basic` entry that still holds
-   other values. The profile patch is **not** touched: the mounted entries move onto `0.8 / 0.16 / 1`,
-   the file keeps whatever it had.
+   other values. The profile patch is **not** touched: the mounted entries move onto the upstream code
+   defaults (`0.8`, `false`, `0.16`, `32768`, ...), the file keeps whatever it had.
 
 **Adoption is immediate.** The in-memory path does not depend on the profile-reconcile/editor path: the
 tuner's own volatile commit fires `loader/volatile-update`, and the next pass calls
@@ -335,7 +389,7 @@ gone the install itself no longer moves them.
   `compaction-basic` child is out of scope: it has no target.
 - Not a per-preset knob, not a change to any other profile, and not a global setting.
 
-The isolated boot runs confirm discovery end to end: in one 0.3.0-rc.1 boot the tuner saw five
+The isolated boot runs confirm discovery end to end: in one earlier-release boot the tuner saw five
 `compaction-basic` entries through `loader/entry-init` (all five shipped presets), updated each in
 memory, and left the profile patch byte-identical.
 
@@ -394,7 +448,8 @@ cannot run.
 prints `78 passed, 0 failed, 0 skipped (78 checks)` and exits `0`. The suite covers: the manifest; the
 drift guard across the halves; the option table and `DEFAULT_TUNE` against the real schemastery; the
 full `tuneProblem()` cross-field and safe-integer rules; `projectedTune()` and `tunedChildConfig()`
-(derived `maxTokens`, exactly one retention form, unrelated keys preserved); the in-memory host
+(derived `maxTokens`, per-scope `minSummaryTokens`, the `summaryToolResultLimits` fit, the conditional
+`retainTail` rule, exactly one retention form, unrelated keys preserved); the in-memory host
 mechanism (`applyToEntry()` changed/skipped/dropped/pending outcomes, target-schema refusal, disabled
 and removed targets, empty and non-empty `modelPolicies`); `apply()` discovery through an initial scan
 and `loader/entry-init`, live saves through `loader/volatile-update`, generation replacement, the
@@ -404,15 +459,15 @@ parity, local refusals and exact `set`/`unset` op mix; the restart action's stub
 the README/CONTRACT citation and option-table gates.
 
 `verify.mjs` starts no live Host and no browser, so a green run does not itself prove the live
-`Entry.update()` path. The live evidence is recorded under *Save and reload semantics*: a real rc.1
-headless boot applied the tune to five preset entries in memory and left the profile patch
-byte-identical.
+`Entry.update()` path. The live evidence is recorded under *Save and reload semantics*: a real
+headless boot on an earlier DSH release applied the tune to five preset entries in memory and left the
+profile patch byte-identical.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `index.js` | Host half: `OPTION_SPECS` declares all eleven options once (key, kind, code default, allowed range, schemastery field); owns them, finds every mounted `compaction-basic` entry, and applies the tune in memory. |
+| `index.js` | Host half: `OPTION_SPECS` declares all nineteen options once (key, kind, code default, allowed range, schemastery field); owns them, finds every mounted `compaction-basic` entry, and applies the tune in memory. |
 | `client.js` | Browser half: the **Compaction tuner** detail page, one control per option, its single atomic save, and the bold live-apply notice plus an optional **Restart backend** action (soft dependency on `dsh-backend-restart`). |
 | `cordis.patch.yml` | Bundle patch that inserts the tuner row with **no seed**, so the tuner runs the upstream code defaults. |
 | `locale/en.json`, `locale/zh.json` | Plugin display metadata for the Plugin Manager and Settings inventory. |
@@ -434,8 +489,9 @@ byte-identical.
   that a plugin cannot enumerate from the profile Loader, so the event is the discovery seam. A preset
   tree mounted before this plugin activates, with no later mount or tune change, would not be seen; the
   normal boot (and the five-preset live run) attaches before the preset trees mount.
-- **The cross-field rules are not in the schema.** `retainRatio < thresholdRatio`, `retainRatio` XOR
-  `retainTokens`, the summarization pair, the derived `maxTokens` bound and the `modelPolicies` table
+- **The cross-field rules are not in the schema.** `retainRatio < thresholdRatio` when `retainTail` is
+  on, `retainRatio` XOR `retainTokens`, the summarization pair, the derived `maxTokens` and
+  `minSummaryTokens` bounds, the `summaryToolResultLimits` marker fit and the `modelPolicies` table
   rules cannot be expressed in schemastery without breaking the settings form, because `volatileForm()`
   only descends a plain object root (`packages/settings/settings/src/schema.ts:37-47`). They are
   enforced by the page before it writes and by `tuneProblem()` before the tuner applies. A direct
@@ -446,16 +502,32 @@ byte-identical.
   entries still receive the tune. The next tune change retries the refused entry.
 - **The retention form is a switch, not two independent knobs.** Setting `retainTokens` moves the whole
   tune onto the token form and removes `retainRatio` from each entry's in-memory config (and the
-  reverse), because upstream rejects the two together (`config.ts:292-294`). An entry that declares its
+  reverse), because upstream rejects the two together (`config.ts:397-399`). An entry that declares its
   own `retainTokens` is therefore moved onto the ratio form unless the tuner's `retainTokens` is set.
+- **`retainTail` selects which retention and quote keys mean anything.** With `retainTail: false` (the
+  default) upstream ignores `retainRatio`/`retainTokens` and quotes recent dialogue; with
+  `retainTail: true` the tail is kept verbatim and the quote keys are ignored. The tuner still
+  validates the shape of both families, so a misconfigured value is refused even while its family is
+  inactive.
 - **The retention form cannot be capacity-checked here.** "Resolved `retainTokens` must stay below the
-  target `thresholdTokens`" (`config.ts:198-204`) depends on the routed model's context window, which is
+  target `thresholdTokens`" (`config.ts:256-268`) depends on the routed model's context window, which is
   unknown until a turn starts. A `retainTokens` that is too large for one model surfaces as that
   target's load/route error, not as a refusal here.
+- **`minSummaryTokens` is derived per scope.** Upstream defaults it to `min(16384, resolved maxTokens)`
+  and validates an explicit value against the resolved cap of its scope, so the tuner checks the top
+  level against its own cap and each `modelPolicies` entry against its own. Leaving it unset keeps it
+  out of the projected config so a per-model entry with a smaller cap still loads; setting a top-level
+  value that exceeds a smaller entry's cap is refused before any apply.
+- **`summaryToolResultLimits` is managed as a full object, and unknown subkeys are refused.** The
+  tuner merges a partial stored value over the defaults before checking
+  `headChars + 39 + tailChars <= thresholdChars`, and it rejects an unknown subkey rather than
+  ignoring it as upstream does. That is deliberate strictness; valid budgets the upstream loader
+  accepts all load unchanged.
 - **`modelPolicies` is unmanaged while empty, and a whole-table override when not.** An empty tuner
   table means "no opinion": every mounted entry keeps its own per-model overrides. A **non-empty** tuner
   table replaces every entry's table. There is deliberately no way to express "clear every entry's
-  table": `[]` already means "leave them alone".
+  table": `[]` already means "leave them alone". Each entry accepts exactly `provider`, `model` and the
+  seventeen policy keys above; unknown keys (including keys removed upstream) are refused.
 - **The tuner's integer range is narrower than upstream's.** `Number.isSafeInteger` is enforced in the
   page and in `tuneProblem()`, and on the derived `maxTokens` too, so `9007199254740993` and `1e21` are
   refused instead of silently rounded, and decimal-only text is required (`0x10` is not accepted as
@@ -465,7 +537,7 @@ byte-identical.
 - **The page's pre-check is coarser than the Host schema.** It accepts any ratio in `(0, 1]`, while the
   schema requires `0.01`–`1` on a `0.01` step, so an out-of-step value is refused by the Host with the
   generic refused copy rather than a field-specific message. That narrowing is the tuner's own schema:
-  `compaction-basic` itself accepts any finite ratio in `(0, 1]` (`config.ts:358-361`), so a value the
+  `compaction-basic` itself accepts any finite ratio in `(0, 1]` (`config.ts:512-516`), so a value the
   upstream loader would accept can be refused here.
 - **A directly edited preset row is overridden again on the next trigger.** The tuner owns the tune
   while installed; editing a preset's `compaction-basic` config is not a supported per-preset override.
@@ -474,14 +546,15 @@ byte-identical.
   `dsh-backend-restart`'s channel; a deployment without that plugin still loads this one and shows the
   manual copy instead.
 - **The sibling pruner is a recommended FOLLOW-UP, not an oversight.** The `compaction-basic` surface is
-  complete (all eleven keys, per-model scope included). `@deepseek-ai/dsh-compaction-tool-result-pruner`
+  complete (all nineteen keys, per-model scope and `summaryToolResultLimits` included).
+  `@deepseek-ai/dsh-compaction-tool-result-pruner`
   is a *different plugin* with its own `Config` and its own three options (`thresholdChars`, `headChars`,
   `tailChars`, defaults `8192` / `4096` / `1024`) and a constraint no per-field schema can express
   (`headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`). Shipped presets already set
   them (`tailChars` `standard.patch.yml:84-87`), it is a second row family, and this tuner matches only
   `@deepseek-ai/dsh-compaction-basic`, so it never reads or writes a pruner row. Making it tunable is a
   separate change with its own contract.
-- **Live verification is headless.** The five-preset run used a real DSH rc.1 process, but not a browser:
+- **Live verification is headless.** The five-preset run used a real DSH process on an earlier release, but not a browser:
   no real DOM render, detail-page entry, or page-driven save round-trip is claimed here. The restart action's
   element tree and channel behaviour are pinned by the hermetic suite, and a real process restart and a
   real `location.reload()` were not exercised.

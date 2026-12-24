@@ -9,7 +9,7 @@ README, and ships a hermetic verification suite that runs without a live Host.
 | Bundle | What it does | Where it appears | Documentation |
 | --- | --- | --- | --- |
 | `dsh-backend-restart` | Adds a **Restart backend** action: asks the Host to replace itself over the `/backend-restart` RPC channel, then reloads the page once the successor answers. | Plugins → **DSH backend restart** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-backend-restart/README.md) · [中文](dsh-backend-restart/README.zh.md) |
-| `dsh-compaction-tuner` | One page that owns the full eleven-key `compaction-basic` policy and applies the tune in memory to every mounted agent preset in the active profile. | Plugins → **Compaction tuner** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
+| `dsh-compaction-tuner` | One page that owns the full nineteen-key `compaction-basic` policy and applies the tune in memory to every mounted agent preset in the active profile. | Plugins → **Compaction tuner** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
 | `dsh-global-tps` | Adds a compact sidebar-foot block with global output, uncached-input, and cached-input token rates over 3 s, 1 min, 10 min, 1 h, 1 day, and 7 days, shaped live from the model stream, corrected to exact provider usage, and persisted per profile so the long windows survive a restart, plus a page setting for its footer placement (own row above the footer, default on and always registered first; footer order, inline only, default -10). | Sidebar footer, above Settings (wide block; 36 px rail chip; click-open matrix card; placement tunable on its detail page) | [English](dsh-global-tps/README.md) · [中文](dsh-global-tps/README.zh.md) |
 | `dsh-lead-agent-only-leads` | Adds the **Lead agent only leads** preset — a Team Lead that delegates every job and never waits on a teammate — plus the host plugin that enforces the tool restrictions. | Session preset picker for the preset; Plugins → **Lead agent only leads** detail page for the tool toggles | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
 | `dsh-llm-api-call-tuning` | One page on its own plugin detail page that tunes the model-request retry policy of every active provider route — retry mode, max retries, backoff delays, jitter, and retryable failure codes — plus the per-route provider timeouts (stream idle, SDK request, Files API) and the two process-wide HTTP fetch timeouts shared by every provider, web search, and HTTP MCP server. | Plugins → **LLM API call tuning** detail page (keyed `plugins.bundle.config` cell) | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
@@ -19,7 +19,7 @@ README, and ships a hermetic verification suite that runs without a live Host.
 
 ## Requirements
 
-- **DSH `^0.3.0-rc.4`** — declared as `engines.dsh` in every manifest, so a DSH host outside that range
+- **DSH `^0.4.0-alpha.1`** — declared as `engines.dsh` in every manifest, so a DSH host outside that range
   refuses the install.
 - These packages declare no separate Node.js version. Their verification scripts are plain ESM and run
   with the `node` binary you already use for DSH.
@@ -59,11 +59,11 @@ full page load.
 
 ```sh
 cd dsh-backend-restart
-npm pack    # -> dsh-backend-restart-0.3.0-rc.4.tgz
+npm pack    # -> dsh-backend-restart-0.4.0-alpha.1.tgz
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.3.0-rc.4.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.4.0-alpha.1.tgz" })
 ```
 
 ### From Git (subdirectory selector)
@@ -116,9 +116,9 @@ node dsh-backend-restart/verify.mjs            # 18 checks passed
 node dsh-compaction-tuner/verify.mjs           # 78 passed, 0 failed, 0 skipped (78 checks)
 node dsh-global-tps/verify.mjs                 # 64 checks passed
 node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
-node dsh-llm-api-call-tuning/verify.mjs        # 169 passed, 0 failed, 0 skipped (169 checks)
+node dsh-llm-api-call-tuning/verify.mjs        # 170 passed, 0 failed, 0 skipped (170 checks)
 node dsh-session-archiver/verify.mjs           # 55 checks passed
-node dsh-subagent-on-right-sidebar/verify.mjs  # 60 checks passed
+node dsh-subagent-on-right-sidebar/verify.mjs  # 63 checks passed
 node dsh-use-repo-tmp/verify.mjs               # 14 checks passed
 ```
 

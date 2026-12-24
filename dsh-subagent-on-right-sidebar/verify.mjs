@@ -1230,11 +1230,11 @@ const SHIPPED_FILES = [
 
 await check('the manifest declares the frozen package identity', () => {
   assert.equal(manifest.name, 'dsh-subagent-on-right-sidebar')
-  assert.equal(manifest.version, '0.3.0-rc.4')
+  assert.equal(manifest.version, '0.4.0-alpha.1')
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.license, 'GPL-3.0-or-later')
-  assert.equal(manifest.engines?.dsh, '^0.3.0-rc.4')
+  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1')
   assert.equal(manifest.author?.name, 'Luchang Jin')
   assert.equal(manifest.author?.email, 'ljin.luchang@gmail.com')
   assert.equal(manifest.repository?.directory, 'dsh-subagent-on-right-sidebar')
@@ -1490,7 +1490,7 @@ await check('the client plugin declares its runtime services and the custom sett
     'sidebarRightTabs',
     'slots',
     'uiSession',
-    'uiSession.sessionStatus',
+    'uiSession:sessionStatus',
   ].sort())
   assert.equal(clientSource.includes('settings.section'), false, 'this bundle registers no Settings section')
   assert.match(clientSource, /plugins\.bundle\.config/, 'the client must contribute its keyed settings cell')

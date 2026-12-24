@@ -3,14 +3,15 @@
  *
  * A profile may declare several `@deepseek-ai/dsh-agent-preset` rows, and each
  * carries its own `compaction-basic` child with its own policy — the request
- * pressure fraction, the retention budget, the summarization target, the retry
- * counts, the per-model override table, and the on/off switch. Tuning them by
- * hand means editing the same values in every preset patch, and forgetting one
- * preset leaves it on different compaction behavior. This plugin owns the full
- * eleven-key policy surface in its OWN row (`OPTION_SPECS`, each option with its
- * upstream code default and its allowed range) and applies it **in memory** to
- * every mounted `compaction-basic` entry, so the page under Settings is the
- * single control and no preset row is rewritten.
+ * pressure fraction, the retention and recent-dialogue settings, the
+ * summarization target, the summary caps and omissions, the per-model override
+ * table, and the on/off switch. Tuning them by hand means editing the same
+ * values in every preset patch, and forgetting one preset leaves it on
+ * different compaction behavior. This plugin owns the full nineteen-key policy
+ * surface in its OWN row (`OPTION_SPECS`, each option with its upstream code
+ * default and its allowed range) and applies it **in memory** to every mounted
+ * `compaction-basic` entry, so the page under Settings is the single control
+ * and no preset row is rewritten.
  *
  * Mechanism, and why each seam is what it is:
  *
@@ -29,9 +30,11 @@
  *   profile patch — the preset's Loader tree is in memory and its `commit()` is
  *   a no-op (`packages/preset/agent-preset-registry/src/mount.ts`), so a tune
  *   change never touches `cordis.patch.yml`.
- * - The cross-field rules (`retainRatio < thresholdRatio`, `retainRatio` XOR
- *   `retainTokens`, the summarization pair, the derived `maxTokens` bound, and
- *   the `modelPolicies` table rules) cannot live in `Config`:
+ * - The cross-field rules (`retainRatio < thresholdRatio` when `retainTail` is
+ *   true, `retainRatio` XOR `retainTokens`, the summarization pair, the derived
+ *   `maxTokens` and `minSummaryTokens` bounds, the
+ *   `summaryToolResultLimits` fit, and the `modelPolicies` table rules) cannot
+ *   live in `Config`:
  *   `volatileForm()` only descends `type === 'object'`
  *   (`packages/settings/settings/src/schema.ts:37-47`), and any
  *   transform/refine/intersect/union node on the root would yield no settings
@@ -113,6 +116,19 @@ export const schemaLibrary = resolveSchemaLibrary()
 /** The resolved library, or `undefined`: `apply()` still pushes raw values without it. */
 const z = schemaLibrary
 
+/** Upstream default budgets for cutting long tool arguments/results. */
+const DEFAULT_SUMMARY_TOOL_RESULT_LIMITS = Object.freeze({
+  thresholdChars: 2048,
+  headChars: 1536,
+  tailChars: 448,
+})
+
+/** Code-point length of the tool-result pruner's cut marker. */
+const PRUNE_MARKER_CHARS = 39
+
+/** The three accepted `summaryToolResultLimits` subkeys. */
+const SUMMARY_TOOL_RESULT_LIMIT_KEYS = Object.freeze(['thresholdChars', 'headChars', 'tailChars'])
+
 /**
  * The complete `compaction-basic` policy surface this plugin owns, declared
  * ONCE. The schema, `TUNE_KEYS`, `DEFAULT_TUNE`, `TUNE_OPTIONS`, the
@@ -123,30 +139,46 @@ const z = schemaLibrary
  * (`packages/compaction/compaction-basic/src/config.ts`), and every range is the
  * upstream load-time assert, because that plugin's own schema carries no bounds:
  *
- * - `thresholdRatio`, `retainRatio`: `assertRatio`, `(0, 1]` (config.ts:358-361,
- *   called at :288,:290); `retainRatio` must additionally resolve below
- *   `thresholdRatio` (config.ts:230-241) and is mutually exclusive with
- *   `retainTokens` (config.ts:292-294). The tuner's own schema narrows both
- *   ratios to a `0.01` step inside `0.01`-`1`, so the page's copy says so.
- * - `headroomTokens`, `retainTokens`: non-negative integers (config.ts:352-356,
- *   :289,:291); `retainRatio` XOR `retainTokens`.
- * - `maxTokens`: `config.maxTokens ?? headroomTokens` (config.ts:76), so its code
- *   default is DERIVED, not a constant: `65536` only while headroom is 65536. The
- *   resolved value must be a positive integer (config.ts:346-350, :77).
- * - `summarizationProvider`/`summarizationModel`: `''` (config.ts:102-103), set
- *   together as an empty or non-empty pair (config.ts:306-327).
- * - `compactionRetries` `1` (config.ts:105), `maxOverflowRetries` `1`
- *   (config.ts:106): non-negative integers (config.ts:296-301).
- * - `modelPolicies` `[]` (config.ts:244-245): array of exact-target overrides
- *   with non-empty, duplicate-free provider/model (config.ts:246-258, :340-344).
- * - `auto` `true` (config.ts:108): boolean (config.ts:71-73).
+ * - `thresholdRatio`, `retainRatio`, `quoteRatio`: `assertRatio`, `(0, 1]`
+ *   (config.ts:512-516, called at :392-401); `retainRatio` must resolve below
+ *   `thresholdRatio` only when `retainTail` is true (config.ts:301-312, called
+ *   at :108,:124), and is mutually exclusive with `retainTokens`
+ *   (config.ts:397-399). The tuner's own schema narrows the ratios to a `0.01`
+ *   step inside `0.01`-`1`, so the page's copy says so.
+ * - `headroomTokens`, `retainTokens`, `quoteTokens`: non-negative integers
+ *   (config.ts:498-502, called at :393,:396,:401).
+ * - `retainTail` `false` (config.ts:106), `quoteBeforeSummary` `false`
+ *   (config.ts:149), `includeFailedToolCalls` `false` (config.ts:150): booleans
+ *   (config.ts:504-510).
+ * - `maxTokens`: `config.maxTokens ?? headroomTokens` (config.ts:103), so its
+ *   code default is DERIVED, not a constant: `65536` only while headroom is
+ *   65536. The resolved value must be a positive integer (config.ts:492-496,
+ *   :104).
+ * - `minSummaryTokens`: DERIVED as `min(16384, resolved maxTokens)`
+ *   (config.ts:329-337, :131-135,:154); an explicit value is a positive integer
+ *   that must not exceed the resolved `maxTokens` of its scope.
+ * - `maxSummaryOmissions` `3` (config.ts:155), `maxOverflowRetries` `1`
+ *   (config.ts:158): non-negative integers (config.ts:406-408,:422-425).
+ * - `maxPressureFailures` `3` (config.ts:157): positive integer
+ *   (config.ts:422).
+ * - `summaryToolResultLimits`: defaults `{thresholdChars: 2048, headChars: 1536,
+ *   tailChars: 448}` (config.ts:33); its `headChars + 39 + tailChars` must fit
+ *   `thresholdChars` (config.ts:464-472, marker length :42).
+ * - `summarizationProvider`/`summarizationModel`: `''` (config.ts:151-152), set
+ *   together as an empty or non-empty pair (config.ts:431-451).
+ * - `modelPolicies` `[]` (config.ts:340-358): array of exact-target overrides
+ *   with non-empty, duplicate-free provider/model (config.ts:361-370, :486-490).
+ * - `auto` `true` (config.ts:160): boolean (config.ts:98-100).
  *
- * `retainTokens` and `maxTokens` deliberately carry NO schema default: their
- * absence is meaningful (retention falls back to `retainRatio`, `maxTokens` falls
- * back to `headroomTokens`), and a schemastery `.default()` would be materialized
+ * `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` deliberately
+ * carry NO schema default: their absence is meaningful (retention falls back to
+ * `retainRatio`, `maxTokens` falls back to `headroomTokens`, `minSummaryTokens`
+ * derives from that cap), and a schemastery `.default()` would be materialized
  * into the running config, which would make the `retainRatio` XOR `retainTokens`
- * rule undetectable. `DEFAULT_TUNE` still records their code default as
- * `undefined` — "unset, resolved upstream".
+ * rule undetectable and would give every per-model entry an explicit
+ * `minSummaryTokens` that can exceed its own smaller `maxTokens`.
+ * `DEFAULT_TUNE` still records their code default as `undefined` — "unset,
+ * resolved upstream".
  *
  * `field(z)` is the exact schemastery field, `.volatile()` included: a settings
  * edit commits into the running fiber without a remount.
@@ -169,11 +201,19 @@ const OPTION_SPECS = Object.freeze([
     field: z => z.number().step(1).min(0).default(65_536).volatile(),
   },
   {
+    key: 'retainTail',
+    kind: 'boolean',
+    default: false,
+    defaultText: 'false',
+    range: 'true or false',
+    field: z => z.boolean().default(false).volatile(),
+  },
+  {
     key: 'retainRatio',
     kind: 'ratio',
     default: 0.16,
     defaultText: '0.16',
-    range: 'ratio in (0, 1], step 0.01; below thresholdRatio; either this or retainTokens',
+    range: 'ratio in (0, 1], step 0.01; below thresholdRatio only when retainTail is true; either this or retainTokens',
     field: z => z.number().step(0.01).min(0.01).max(1).volatile(),
   },
   {
@@ -181,8 +221,40 @@ const OPTION_SPECS = Object.freeze([
     kind: 'nonNegativeInteger',
     default: undefined,
     defaultText: 'unset (the retainRatio default 0.16 governs)',
-    range: 'integer >= 0; either this or retainRatio; the resolved value must stay below the target thresholdTokens',
+    range: 'integer >= 0; either this or retainRatio; when retainTail is true the resolved value must stay below the target thresholdTokens',
     field: z => z.number().step(1).min(0).volatile(),
+  },
+  {
+    key: 'quoteRatio',
+    kind: 'ratio',
+    default: 0.16,
+    defaultText: '0.16',
+    range: 'ratio in (0, 1], step 0.01',
+    field: z => z.number().step(0.01).min(0.01).max(1).default(0.16).volatile(),
+  },
+  {
+    key: 'quoteTokens',
+    kind: 'nonNegativeInteger',
+    default: 32_768,
+    defaultText: '32768',
+    range: 'integer >= 0 (0 omits the quoted dialogue)',
+    field: z => z.number().step(1).min(0).default(32_768).volatile(),
+  },
+  {
+    key: 'quoteBeforeSummary',
+    kind: 'boolean',
+    default: false,
+    defaultText: 'false',
+    range: 'true or false',
+    field: z => z.boolean().default(false).volatile(),
+  },
+  {
+    key: 'includeFailedToolCalls',
+    kind: 'boolean',
+    default: false,
+    defaultText: 'false',
+    range: 'true or false',
+    field: z => z.boolean().default(false).volatile(),
   },
   {
     key: 'summarizationProvider',
@@ -209,12 +281,44 @@ const OPTION_SPECS = Object.freeze([
     field: z => z.number().step(1).min(1).volatile(),
   },
   {
-    key: 'compactionRetries',
+    key: 'minSummaryTokens',
+    kind: 'positiveInteger',
+    default: undefined,
+    defaultText: 'unset (derives min(16384, resolved maxTokens))',
+    range: 'integer >= 1; when unset it derives min(16384, resolved maxTokens); an explicit value must not exceed the resolved maxTokens',
+    field: z => z.number().step(1).min(1).volatile(),
+  },
+  {
+    key: 'maxSummaryOmissions',
     kind: 'nonNegativeInteger',
-    default: 1,
-    defaultText: '1',
-    range: 'integer >= 0',
-    field: z => z.natural().default(1).volatile(),
+    default: 3,
+    defaultText: '3',
+    range: 'integer >= 0 (0 never drops messages)',
+    field: z => z.number().step(1).min(0).default(3).volatile(),
+  },
+  {
+    key: 'summaryToolResultLimits',
+    kind: 'toolResultLimits',
+    default: DEFAULT_SUMMARY_TOOL_RESULT_LIMITS,
+    defaultText: 'thresholdChars 2048, headChars 1536, tailChars 448',
+    range: 'object {thresholdChars integer >= 1, headChars integer >= 0, tailChars integer >= 0}; headChars + 39 + tailChars <= thresholdChars',
+    field: z => z.object({
+      thresholdChars: z.number().step(1).min(1),
+      headChars: z.number().step(1).min(0),
+      tailChars: z.number().step(1).min(0),
+    }).default({
+      thresholdChars: 2048,
+      headChars: 1536,
+      tailChars: 448,
+    }).volatile(),
+  },
+  {
+    key: 'maxPressureFailures',
+    kind: 'positiveInteger',
+    default: 3,
+    defaultText: '3',
+    range: 'integer >= 1',
+    field: z => z.number().step(1).min(1).default(3).volatile(),
   },
   {
     key: 'maxOverflowRetries',
@@ -229,18 +333,30 @@ const OPTION_SPECS = Object.freeze([
     kind: 'modelPolicies',
     default: Object.freeze([]),
     defaultText: '[]',
-    range: 'array of {provider, model, thresholdRatio, headroomTokens, retainRatio, retainTokens, summarizationProvider, summarizationModel, maxTokens, compactionRetries, maxOverflowRetries}; provider and model non-empty and unique per entry',
+    range: 'array of {provider, model, ...policy}; provider and model non-empty and unique per entry; the policy keys are thresholdRatio, headroomTokens, retainTail, retainRatio, retainTokens, quoteRatio, quoteTokens, quoteBeforeSummary, includeFailedToolCalls, summarizationProvider, summarizationModel, maxTokens, minSummaryTokens, maxSummaryOmissions, summaryToolResultLimits, maxPressureFailures, maxOverflowRetries',
     field: z => z.array(z.object({
       provider: z.string().required(),
       model: z.string().required(),
       thresholdRatio: z.number().step(0.01).min(0.01).max(1),
       headroomTokens: z.number().step(1).min(0),
+      retainTail: z.boolean(),
       retainRatio: z.number().step(0.01).min(0.01).max(1),
       retainTokens: z.number().step(1).min(0),
+      quoteRatio: z.number().step(0.01).min(0.01).max(1),
+      quoteTokens: z.number().step(1).min(0),
+      quoteBeforeSummary: z.boolean(),
+      includeFailedToolCalls: z.boolean(),
       summarizationProvider: z.string(),
       summarizationModel: z.string(),
       maxTokens: z.number().step(1).min(1),
-      compactionRetries: z.number().step(1).min(0),
+      minSummaryTokens: z.number().step(1).min(1),
+      maxSummaryOmissions: z.number().step(1).min(0),
+      summaryToolResultLimits: z.object({
+        thresholdChars: z.number().step(1).min(1),
+        headChars: z.number().step(1).min(0),
+        tailChars: z.number().step(1).min(0),
+      }),
+      maxPressureFailures: z.number().step(1).min(1),
       maxOverflowRetries: z.number().step(1).min(0),
     })).default([]).volatile(),
   },
@@ -254,7 +370,7 @@ const OPTION_SPECS = Object.freeze([
   },
 ])
 
-/** The eleven owned keys, in the order the settings page and `projectedTune()` use. */
+/** The nineteen owned keys, in the order the settings page and `projectedTune()` use. */
 export const TUNE_KEYS = Object.freeze(OPTION_SPECS.map(option => option.key))
 
 /**
@@ -273,9 +389,10 @@ export const TUNE_OPTIONS = Object.freeze(OPTION_SPECS.map(option => Object.free
 /**
  * Upstream `compaction-basic` code defaults, used for every key a preset's
  * `compaction-basic` child does not declare
- * (`packages/compaction/compaction-basic/src/config.ts:20,23,75-76,102-103,105-108,244-245`).
+ * (`packages/compaction/compaction-basic/src/config.ts:21,24,27,30,32,33,103,106,147-160,340,342`).
  * `undefined` means "unset upstream": retention then falls back to
- * `retainRatio`, and `maxTokens` resolves to `headroomTokens`.
+ * `retainRatio`, `maxTokens` resolves to `headroomTokens`, and
+ * `minSummaryTokens` derives `min(16384, resolved maxTokens)`.
  */
 export const DEFAULT_TUNE = Object.freeze(Object.fromEntries(
   OPTION_SPECS.map(option => [option.key, option.default]),
@@ -306,9 +423,8 @@ export const APPLY_BACKOFF = Object.freeze([50, 100, 250, 500, 1000])
  * impossible to persist — the settings service resolves the row's own fiber
  * runtime before writing, and `.step()`/`.min()`/`.max()` run there.
  *
- * `compactionRetries` uses `natural()` (= `number().step(1).min(0)`), which is
- * what refuses `1.5`. `retainRatio` and `retainTokens` deliberately have no
- * `.default()`: see `OPTION_SPECS`.
+ * `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` deliberately
+ * have no `.default()`: see `OPTION_SPECS`.
  */
 export const Config = z === undefined ? undefined : z.object(Object.fromEntries(
   OPTION_SPECS.map(option => [option.key, option.field(z)]),
@@ -380,6 +496,12 @@ export function volatileValue(value) {
  */
 function tuneValue(source, key) {
   const value = volatileValue(source?.[key])
+  // `summaryToolResultLimits` is one managed object whose missing members
+  // inherit the upstream defaults, so read it through the same merge upstream
+  // applies before it validates the fit.
+  if (key === 'summaryToolResultLimits') {
+    return mergeToolResultLimits(DEFAULT_SUMMARY_TOOL_RESULT_LIMITS, value)
+  }
   if (value === undefined) return DEFAULT_TUNE[key]
   // `-0` is the same number as `0` but serializes and compares surprisingly;
   // normalize it ONLY here, where a value is already present, so an absent
@@ -442,39 +564,59 @@ export function liveTune(config = {}) {
 /**
  * The exact `compaction-basic` child config one tune is projected onto.
  *
- * Three rules do not simply copy a live value:
+ * Four rules do not simply copy a live value:
  *
  * - the retention pair is atomic. When a live `retainTokens` exists the result
  *   carries `retainTokens` and NO `retainRatio`; otherwise it carries
  *   `retainRatio` and NO `retainTokens`, because upstream rejects the two
- *   together (`packages/compaction/compaction-basic/src/config.ts:292-294`).
+ *   together (`packages/compaction/compaction-basic/src/config.ts:397-399`).
  * - `maxTokens` is DERIVED when unset, exactly as upstream resolves it:
- *   `config.maxTokens ?? headroomTokens` (`config.ts:76`). It is derived from
+ *   `config.maxTokens ?? headroomTokens` (`config.ts:103`). It is derived from
  *   the TUNER ROW's effective headroom (or an explicit tuner `maxTokens`), not
  *   from the child's: preserving a child's own resolved cap holds only when the
  *   child's `headroomTokens` equals the tuner's (see CONTRACT "maxTokens
  *   derivation").
+ * - `minSummaryTokens` is omitted while unset so upstream derives it per scope
+ *   (`min(16384, resolved maxTokens)`, `config.ts:329-337`); a tune that gives
+ *   it explicitly projects that value.
+ * - `summaryToolResultLimits` is projected as a FULL object: missing members of
+ *   a partial stored value inherit the upstream defaults
+ *   (`config.ts:33,109-113`), so the child never sees a different merge.
  * - `modelPolicies` is UNMANAGED while the live table is empty: the key is
  *   omitted, so a preset's own per-model table is neither replaced nor removed
  *   (`managesModelPolicies()`). A non-empty live table is projected as one
  *   array and replaces whatever the child had.
  * @param {object} [values] - a tune (possibly volatile-wrapped).
- * @returns {Record<string, unknown>} the child keys to write, all defined.
+ * @returns {Record<string, unknown>} the child keys to write, all defined
+ *   except the optional `minSummaryTokens`, which is omitted while unset.
  */
 export function projectedTune(values = {}) {
   const headroomTokens = tuneValue(values, 'headroomTokens')
   const retainTokens = tuneValue(values, 'retainTokens')
   const maxTokens = tuneValue(values, 'maxTokens')
+  const minSummaryTokens = tuneValue(values, 'minSummaryTokens')
   const projected = {
     thresholdRatio: tuneValue(values, 'thresholdRatio'),
     headroomTokens,
+    retainTail: tuneValue(values, 'retainTail'),
+    quoteRatio: tuneValue(values, 'quoteRatio'),
+    quoteTokens: tuneValue(values, 'quoteTokens'),
+    quoteBeforeSummary: tuneValue(values, 'quoteBeforeSummary'),
+    includeFailedToolCalls: tuneValue(values, 'includeFailedToolCalls'),
     summarizationProvider: tuneValue(values, 'summarizationProvider'),
     summarizationModel: tuneValue(values, 'summarizationModel'),
     maxTokens: maxTokens === undefined ? headroomTokens : maxTokens,
-    compactionRetries: tuneValue(values, 'compactionRetries'),
+    maxSummaryOmissions: tuneValue(values, 'maxSummaryOmissions'),
+    summaryToolResultLimits: tuneValue(values, 'summaryToolResultLimits'),
+    maxPressureFailures: tuneValue(values, 'maxPressureFailures'),
     maxOverflowRetries: tuneValue(values, 'maxOverflowRetries'),
     auto: tuneValue(values, 'auto'),
   }
+  // `minSummaryTokens` has a derived upstream default, so it is projected only
+  // when the tune sets it explicitly: an explicit top-level value would
+  // otherwise be inherited by every per-model entry and could exceed an entry's
+  // smaller `maxTokens` (upstream rejects exactly that).
+  if (minSummaryTokens !== undefined) projected.minSummaryTokens = minSummaryTokens
   if (retainTokens === undefined) projected.retainRatio = tuneValue(values, 'retainRatio')
   else projected.retainTokens = retainTokens
   if (managesModelPolicies(values)) projected.modelPolicies = deepClone(tuneValue(values, 'modelPolicies'))
@@ -530,32 +672,92 @@ function isPositiveInteger(value) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1
 }
 
-/** The nine policy keys an exact-target `modelPolicies` entry may mirror. */
+/** The seventeen policy keys an exact-target `modelPolicies` entry may mirror. */
 const POLICY_TUNE_KEYS = Object.freeze(TUNE_KEYS.filter(key => key !== 'modelPolicies' && key !== 'auto'))
 
-/** The complete accepted key set of one `modelPolicies` entry (config.ts:46-50). */
+/** The complete accepted key set of one `modelPolicies` entry (config.ts:73-77). */
 const MODEL_POLICY_KEYS = Object.freeze(['provider', 'model', ...POLICY_TUNE_KEYS])
+
+/** Whether a value is a non-null, non-array object. */
+function isPlainRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Merge a partial `summaryToolResultLimits` override over a base, mirroring
+ * upstream `mergeToolResultLimits()` (config.ts:474-480).
+ * @param {{thresholdChars: number, headChars: number, tailChars: number}} base - inherited budgets.
+ * @param {unknown} override - a possibly partial override.
+ * @returns {{thresholdChars: number, headChars: number, tailChars: number}} the merged budgets.
+ */
+function mergeToolResultLimits(base, override) {
+  const source = isPlainRecord(override) ? override : {}
+  return {
+    thresholdChars: source.thresholdChars === undefined ? base.thresholdChars : source.thresholdChars,
+    headChars: source.headChars === undefined ? base.headChars : source.headChars,
+    tailChars: source.tailChars === undefined ? base.tailChars : source.tailChars,
+  }
+}
+
+/**
+ * Validate one `summaryToolResultLimits` object and the `head + marker + tail`
+ * fit, mirroring `validatePolicy()` + `assertToolResultLimitsFit()`
+ * (config.ts:409-421,:464-472).
+ * @param {unknown} value - the candidate object.
+ * @param {string} name - the diagnostic name of this scope.
+ * @param {{thresholdChars: number, headChars: number, tailChars: number}} base - the inherited budgets.
+ * @returns {string|undefined} a diagnostic, or `undefined` when usable.
+ */
+function summaryToolResultLimitsProblem(value, name, base) {
+  if (!isPlainRecord(value)) {
+    return `${name} must be an object, got ${describe(value)}`
+  }
+  for (const key of Object.keys(value)) {
+    if (!SUMMARY_TOOL_RESULT_LIMIT_KEYS.includes(key)) return `${name}: unknown key "${key}"`
+  }
+  if (value.thresholdChars !== undefined && !isPositiveInteger(value.thresholdChars)) {
+    return `${name}.thresholdChars must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(value.thresholdChars)}`
+  }
+  if (value.headChars !== undefined && !isNonNegativeInteger(value.headChars)) {
+    return `${name}.headChars must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(value.headChars)}`
+  }
+  if (value.tailChars !== undefined && !isNonNegativeInteger(value.tailChars)) {
+    return `${name}.tailChars must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(value.tailChars)}`
+  }
+  const merged = mergeToolResultLimits(base, value)
+  const keptChars = merged.headChars + PRUNE_MARKER_CHARS + merged.tailChars
+  if (keptChars > merged.thresholdChars) {
+    return `${name}: headChars + marker + tailChars (${keptChars}) must be at most thresholdChars (${merged.thresholdChars})`
+  }
+  return undefined
+}
 
 /**
  * Validate the policy fields shared by the top level and one `modelPolicies`
- * entry, mirroring `validatePolicy()` (`config.ts:277-304`) and
- * `validateSummarizationPair()` (`config.ts:306-327`).
+ * entry, mirroring `validatePolicy()` (`config.ts:373-428`),
+ * `validateSummarizationPair()` (`config.ts:431-451`), the retained-ratio check
+ * (`config.ts:301-312`), and the minimum-summary-output check
+ * (`config.ts:329-337`).
  * @param {object} source - the candidate policy fields.
  * @param {string} name - the diagnostic name of this scope.
- * @param {number} fallbackThresholdRatio - the threshold a missing
- *   `thresholdRatio` inherits.
- * @param {{maxTokensExplicit: boolean, resolvedMaxTokens: number}} capContext -
- *   the top-level resolution an entry's cap falls back to.
+ * @param {{thresholdRatio: number, retainTail: boolean, retainTokens: unknown,
+ *   retainRatio: number, maxTokensExplicit: boolean, resolvedMaxTokens: number,
+ *   minSummaryTokens: unknown, summaryToolResultLimits: object}} ctx -
+ *   the top-level resolution an entry inherits.
  * @returns {string|undefined} a diagnostic, or `undefined` when usable.
  */
-function policyProblem(source, name, fallbackThresholdRatio, capContext) {
-  const thresholdRatio = source.thresholdRatio === undefined ? fallbackThresholdRatio : source.thresholdRatio
+function policyProblem(source, name, ctx) {
+  const thresholdRatio = source.thresholdRatio === undefined ? ctx.thresholdRatio : source.thresholdRatio
   if (source.thresholdRatio !== undefined && !isRatio(source.thresholdRatio)) {
     return `${name}.thresholdRatio must be a finite number in (0, 1], got ${describe(source.thresholdRatio)}`
   }
   if (source.headroomTokens !== undefined && !isNonNegativeInteger(source.headroomTokens)) {
     return `${name}.headroomTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.headroomTokens)}`
   }
+  if (source.retainTail !== undefined && typeof source.retainTail !== 'boolean') {
+    return `${name}.retainTail must be a boolean, got ${describe(source.retainTail)}`
+  }
+  const effectiveRetainTail = source.retainTail === undefined ? ctx.retainTail : source.retainTail
   const hasRatio = source.retainRatio !== undefined
   const hasTokens = source.retainTokens !== undefined
   if (hasRatio && hasTokens) {
@@ -564,16 +766,36 @@ function policyProblem(source, name, fallbackThresholdRatio, capContext) {
   if (hasRatio && !isRatio(source.retainRatio)) {
     return `${name}.retainRatio must be a finite number in (0, 1], got ${describe(source.retainRatio)}`
   }
-  if (hasRatio && !(source.retainRatio < thresholdRatio)) {
-    return `${name}.retainRatio (${String(source.retainRatio)}) must be smaller than the resolved thresholdRatio (${String(thresholdRatio)})`
-  }
   if (hasTokens && !isNonNegativeInteger(source.retainTokens)) {
     return `${name}.retainTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.retainTokens)}`
+  }
+  // Upstream calls validateRatioRetention only when retainTail is effective;
+  // without a tail the ratio is ignored, so a ratio at or above the threshold
+  // loads fine.
+  if (effectiveRetainTail && !hasTokens) {
+    let ratio
+    if (hasRatio) ratio = source.retainRatio
+    else if (ctx.retainTokens === undefined) ratio = ctx.retainRatio
+    if (ratio !== undefined && !(ratio < thresholdRatio)) {
+      return `${name}.retainRatio (${String(ratio)}) must be smaller than the resolved thresholdRatio (${String(thresholdRatio)})`
+    }
+  }
+  if (source.quoteRatio !== undefined && !isRatio(source.quoteRatio)) {
+    return `${name}.quoteRatio must be a finite number in (0, 1], got ${describe(source.quoteRatio)}`
+  }
+  if (source.quoteTokens !== undefined && !isNonNegativeInteger(source.quoteTokens)) {
+    return `${name}.quoteTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.quoteTokens)}`
+  }
+  if (source.quoteBeforeSummary !== undefined && typeof source.quoteBeforeSummary !== 'boolean') {
+    return `${name}.quoteBeforeSummary must be a boolean, got ${describe(source.quoteBeforeSummary)}`
+  }
+  if (source.includeFailedToolCalls !== undefined && typeof source.includeFailedToolCalls !== 'boolean') {
+    return `${name}.includeFailedToolCalls must be a boolean, got ${describe(source.includeFailedToolCalls)}`
   }
   if (source.maxTokens !== undefined && !isPositiveInteger(source.maxTokens)) {
     return `${name}.maxTokens must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(source.maxTokens)}`
   }
-  // Mirror `resolveConfig()`'s per-entry cap resolution (config.ts:83-90): an
+  // Mirror `resolveConfig()`'s per-entry cap resolution (config.ts:115-123): an
   // entry that omits maxTokens takes the top-level cap, except that when the top
   // level itself leaves maxTokens unset an entry with headroomTokens derives its
   // cap from that headroom. Validating it HERE means the tuner never projects a
@@ -581,17 +803,36 @@ function policyProblem(source, name, fallbackThresholdRatio, capContext) {
   // to emit a top-level maxTokens.
   const resolvedCap = source.maxTokens !== undefined
     ? source.maxTokens
-    : (capContext.maxTokensExplicit
-      ? capContext.resolvedMaxTokens
-      : (source.headroomTokens !== undefined ? source.headroomTokens : capContext.resolvedMaxTokens))
+    : (ctx.maxTokensExplicit
+      ? ctx.resolvedMaxTokens
+      : (source.headroomTokens !== undefined ? source.headroomTokens : ctx.resolvedMaxTokens))
   if (!isPositiveInteger(resolvedCap)) {
     return `${name}.maxTokens must resolve to a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(resolvedCap)}`
   }
-  if (source.compactionRetries !== undefined && !isNonNegativeInteger(source.compactionRetries)) {
-    return `${name}.compactionRetries must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.compactionRetries)}`
+  if (source.minSummaryTokens !== undefined && !isPositiveInteger(source.minSummaryTokens)) {
+    return `${name}.minSummaryTokens must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(source.minSummaryTokens)}`
+  }
+  // Mirror resolveMinSummaryTokens(policy.minSummaryTokens ?? config.minSummaryTokens, policy.maxTokens ?? maxTokens).
+  const configuredMinSummary = source.minSummaryTokens !== undefined ? source.minSummaryTokens : ctx.minSummaryTokens
+  if (configuredMinSummary !== undefined && configuredMinSummary > resolvedCap) {
+    return `${name}.minSummaryTokens (${String(configuredMinSummary)}) must not exceed maxTokens (${String(resolvedCap)})`
+  }
+  if (source.maxSummaryOmissions !== undefined && !isNonNegativeInteger(source.maxSummaryOmissions)) {
+    return `${name}.maxSummaryOmissions must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.maxSummaryOmissions)}`
+  }
+  if (source.maxPressureFailures !== undefined && !isPositiveInteger(source.maxPressureFailures)) {
+    return `${name}.maxPressureFailures must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(source.maxPressureFailures)}`
   }
   if (source.maxOverflowRetries !== undefined && !isNonNegativeInteger(source.maxOverflowRetries)) {
     return `${name}.maxOverflowRetries must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(source.maxOverflowRetries)}`
+  }
+  if (source.summaryToolResultLimits !== undefined) {
+    const limitsProblem = summaryToolResultLimitsProblem(
+      source.summaryToolResultLimits,
+      `${name}.summaryToolResultLimits`,
+      ctx.summaryToolResultLimits,
+    )
+    if (limitsProblem !== undefined) return limitsProblem
   }
   const provider = source.summarizationProvider
   const model = source.summarizationModel
@@ -611,16 +852,14 @@ function policyProblem(source, name, fallbackThresholdRatio, capContext) {
 
 /**
  * Validate an exact-target `modelPolicies` table, mirroring
- * `resolveModelPolicies()`/`assertModelPolicy()` (`config.ts:243-274`): an array
+ * `resolveModelPolicies()`/`assertModelPolicy()` (`config.ts:340-370`): an array
  * of objects with non-empty `provider`/`model`, no unknown keys, and no
  * duplicate provider/model target.
  * @param {unknown} configured - the candidate table.
- * @param {number} thresholdRatio - the top-level threshold inherited by an entry.
- * @param {{maxTokensExplicit: boolean, resolvedMaxTokens: number}} capContext -
- *   the top-level cap resolution an entry inherits.
+ * @param {object} ctx - the top-level policy context an entry inherits.
  * @returns {string|undefined} a diagnostic, or `undefined` when usable.
  */
-function modelPoliciesProblem(configured, thresholdRatio, capContext) {
+function modelPoliciesProblem(configured, ctx) {
   if (configured === undefined) return undefined
   if (!Array.isArray(configured)) return `modelPolicies must be an array, got ${describe(configured)}`
   const seen = new Set()
@@ -641,7 +880,7 @@ function modelPoliciesProblem(configured, thresholdRatio, capContext) {
     const target = `${source.provider}\u0000${source.model}`
     if (seen.has(target)) return `duplicate model policy for ${source.provider}/${source.model}`
     seen.add(target)
-    const problem = policyProblem(source, name, thresholdRatio, capContext)
+    const problem = policyProblem(source, name, ctx)
     if (problem !== undefined) return problem
   }
   return undefined
@@ -652,12 +891,14 @@ function modelPoliciesProblem(configured, thresholdRatio, capContext) {
  *
  * This is where every CROSS-field rule lives, because no single schemastery
  * field can express them and the root has to stay a plain object:
- * `retainRatio < thresholdRatio` (`config.ts:230-241`), `retainRatio` XOR
- * `retainTokens` (`config.ts:292-294`), the summarization pair
- * (`config.ts:306-327`), the derived `maxTokens` positive-integer rule
- * (`config.ts:76-77`), and the `modelPolicies` table rules
- * (`config.ts:243-274`). The capacity-dependent rule "resolved `retainTokens`
- * must stay below the target `thresholdTokens`" (`config.ts:198-204`) cannot be
+ * `retainRatio < thresholdRatio` when `retainTail` is true
+ * (`config.ts:301-312`), `retainRatio` XOR `retainTokens` (`config.ts:397-399`),
+ * the summarization pair (`config.ts:431-451`), the derived `maxTokens`
+ * positive-integer rule (`config.ts:103-104`), `minSummaryTokens <= maxTokens`
+ * per scope (`config.ts:329-337,:131-135`), the `summaryToolResultLimits` fit
+ * (`config.ts:464-472`), and the `modelPolicies` table rules
+ * (`config.ts:340-370`). The capacity-dependent rule "resolved `retainTokens`
+ * must stay below the target `thresholdTokens`" (`config.ts:256-268`) cannot be
  * checked here: it needs the routed model's context window, which is not
  * available before a turn starts.
  * @param {object} [values] - a tune (possibly volatile-wrapped).
@@ -673,29 +914,68 @@ export function tuneProblem(values = {}) {
   if (!isNonNegativeInteger(headroomTokens)) {
     return `headroomTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(headroomTokens)}`
   }
+  const retainTail = raw.retainTail === undefined ? DEFAULT_TUNE.retainTail : raw.retainTail
+  if (typeof retainTail !== 'boolean') {
+    return `retainTail must be a boolean, got ${describe(retainTail)}`
+  }
   if (raw.retainRatio !== undefined && raw.retainTokens !== undefined) {
     return 'retainRatio and retainTokens are mutually exclusive'
   }
-  if (raw.retainTokens !== undefined) {
-    if (!isNonNegativeInteger(raw.retainTokens)) {
-      return `retainTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(raw.retainTokens)}`
-    }
-  } else {
+  if (raw.retainRatio !== undefined && !isRatio(raw.retainRatio)) {
+    return `retainRatio must be a finite number in (0, 1], got ${describe(raw.retainRatio)}`
+  }
+  if (raw.retainTokens !== undefined && !isNonNegativeInteger(raw.retainTokens)) {
+    return `retainTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(raw.retainTokens)}`
+  }
+  if (retainTail && raw.retainTokens === undefined) {
     const retainRatio = raw.retainRatio === undefined ? DEFAULT_TUNE.retainRatio : raw.retainRatio
-    if (!isRatio(retainRatio)) {
-      return `retainRatio must be a finite number in (0, 1], got ${describe(retainRatio)}`
-    }
     if (!(retainRatio < thresholdRatio)) {
       return `retainRatio (${String(retainRatio)}) must be smaller than thresholdRatio (${String(thresholdRatio)})`
     }
+  }
+  const quoteRatio = raw.quoteRatio === undefined ? DEFAULT_TUNE.quoteRatio : raw.quoteRatio
+  if (!isRatio(quoteRatio)) {
+    return `quoteRatio must be a finite number in (0, 1], got ${describe(quoteRatio)}`
+  }
+  const quoteTokens = raw.quoteTokens === undefined ? DEFAULT_TUNE.quoteTokens : raw.quoteTokens
+  if (!isNonNegativeInteger(quoteTokens)) {
+    return `quoteTokens must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(quoteTokens)}`
+  }
+  const quoteBeforeSummary = raw.quoteBeforeSummary === undefined ? DEFAULT_TUNE.quoteBeforeSummary : raw.quoteBeforeSummary
+  if (typeof quoteBeforeSummary !== 'boolean') {
+    return `quoteBeforeSummary must be a boolean, got ${describe(quoteBeforeSummary)}`
+  }
+  const includeFailedToolCalls = raw.includeFailedToolCalls === undefined ? DEFAULT_TUNE.includeFailedToolCalls : raw.includeFailedToolCalls
+  if (typeof includeFailedToolCalls !== 'boolean') {
+    return `includeFailedToolCalls must be a boolean, got ${describe(includeFailedToolCalls)}`
   }
   const maxTokens = raw.maxTokens === undefined ? headroomTokens : raw.maxTokens
   if (!isPositiveInteger(maxTokens)) {
     return `maxTokens must resolve to a positive integer no greater than ${SAFE_INTEGER_MAX} (maxTokens ?? headroomTokens), got ${describe(maxTokens)}`
   }
-  const compactionRetries = raw.compactionRetries === undefined ? DEFAULT_TUNE.compactionRetries : raw.compactionRetries
-  if (!isNonNegativeInteger(compactionRetries)) {
-    return `compactionRetries must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(compactionRetries)}`
+  if (raw.minSummaryTokens !== undefined && !isPositiveInteger(raw.minSummaryTokens)) {
+    return `minSummaryTokens must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(raw.minSummaryTokens)}`
+  }
+  if (raw.minSummaryTokens !== undefined && raw.minSummaryTokens > maxTokens) {
+    return `minSummaryTokens (${String(raw.minSummaryTokens)}) must not exceed maxTokens (${String(maxTokens)})`
+  }
+  const maxSummaryOmissions = raw.maxSummaryOmissions === undefined ? DEFAULT_TUNE.maxSummaryOmissions : raw.maxSummaryOmissions
+  if (!isNonNegativeInteger(maxSummaryOmissions)) {
+    return `maxSummaryOmissions must be a non-negative integer no greater than ${SAFE_INTEGER_MAX} (the largest safe integer), got ${describe(maxSummaryOmissions)}`
+  }
+  let limits = mergeToolResultLimits(DEFAULT_SUMMARY_TOOL_RESULT_LIMITS, undefined)
+  if (raw.summaryToolResultLimits !== undefined) {
+    const limitsProblem = summaryToolResultLimitsProblem(
+      raw.summaryToolResultLimits,
+      'summaryToolResultLimits',
+      DEFAULT_SUMMARY_TOOL_RESULT_LIMITS,
+    )
+    if (limitsProblem !== undefined) return limitsProblem
+    limits = mergeToolResultLimits(DEFAULT_SUMMARY_TOOL_RESULT_LIMITS, raw.summaryToolResultLimits)
+  }
+  const maxPressureFailures = raw.maxPressureFailures === undefined ? DEFAULT_TUNE.maxPressureFailures : raw.maxPressureFailures
+  if (!isPositiveInteger(maxPressureFailures)) {
+    return `maxPressureFailures must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(maxPressureFailures)}`
   }
   const maxOverflowRetries = raw.maxOverflowRetries === undefined ? DEFAULT_TUNE.maxOverflowRetries : raw.maxOverflowRetries
   if (!isNonNegativeInteger(maxOverflowRetries)) {
@@ -713,9 +993,15 @@ export function tuneProblem(values = {}) {
     return 'summarizationProvider and summarizationModel must be set together as an empty or non-empty pair'
   }
   const modelPolicies = raw.modelPolicies === undefined ? DEFAULT_TUNE.modelPolicies : raw.modelPolicies
-  const policiesProblem = modelPoliciesProblem(modelPolicies, thresholdRatio, {
+  const policiesProblem = modelPoliciesProblem(modelPolicies, {
+    thresholdRatio,
+    retainTail,
+    retainTokens: raw.retainTokens,
+    retainRatio: raw.retainRatio === undefined ? DEFAULT_TUNE.retainRatio : raw.retainRatio,
     maxTokensExplicit: raw.maxTokens !== undefined,
     resolvedMaxTokens: maxTokens,
+    minSummaryTokens: raw.minSummaryTokens,
+    summaryToolResultLimits: limits,
   })
   if (policiesProblem !== undefined) return policiesProblem
   const auto = raw.auto === undefined ? DEFAULT_TUNE.auto : raw.auto
@@ -755,11 +1041,17 @@ function sameValue(left, right) {
  * what keeps an unchanged Host from remounting `compaction-basic` on every
  * pass.
  *
- * Two keys are special:
+ * Several keys are special:
  *
  * - an UNMANAGED `modelPolicies` (the live table is empty) is always equal: the
  *   projection omits the key, so a preset's own table must NOT count as a
  *   difference, or that preset would be rewritten on every pass.
+ * - `minSummaryTokens` is optional and omitted while unset, so an entry that
+ *   still carries an explicit value counts as out of tune (the projection has
+ *   to remove it).
+ * - `compactionRetries` was removed from upstream and is no longer a tuner key,
+ *   so an entry that still carries it counts as out of tune and the projection
+ *   removes it (upstream now rejects it as an unknown key).
  * - a key the tune manages but the entry lacks still compares against the
  *   projected default, because `projectedTune()` fills every managed key for
  *   both sides.
@@ -774,7 +1066,10 @@ function sameTune(entryConfig, values) {
   // needed for the others: projectedTune fills all managed keys on both sides.
   if (!Object.keys(wanted).every(key => sameValue(existing[key], wanted[key]))) return false
   const excluded = Object.hasOwn(wanted, 'retainTokens') ? 'retainRatio' : 'retainTokens'
-  return volatileValue(entryConfig?.[excluded]) === undefined
+  if (volatileValue(entryConfig?.[excluded]) !== undefined) return false
+  if (!Object.hasOwn(wanted, 'minSummaryTokens')
+    && volatileValue(entryConfig?.minSummaryTokens) !== undefined) return false
+  return volatileValue(entryConfig?.compactionRetries) === undefined
 }
 
 /**
@@ -783,8 +1078,10 @@ function sameTune(entryConfig, values) {
  * The spread keeps every key this tuner does not own — a summarizer override,
  * an expression map, any future field — exactly as the entry declared it. Both
  * retention keys are removed first, so the result can never carry
- * `retainRatio` and `retainTokens` side by side (`config.ts:292-294`); that one
- * deletion is the only way this projection removes a key.
+ * `retainRatio` and `retainTokens` side by side (`config.ts:397-399`). A stale
+ * `compactionRetries` is also removed, because upstream now rejects that key
+ * (`compactionRetries` is absent from `POLICY_CONFIG_KEYS`, `config.ts:45-63`),
+ * and an optional `minSummaryTokens` is removed when the tune leaves it unset.
  * @param {object} [config] - the entry's current raw config.
  * @param {object} [values] - the live tune.
  * @returns {Record<string, unknown>} the config to install in memory.
@@ -794,7 +1091,10 @@ export function tunedChildConfig(config = {}, values = {}) {
   const next = { ...source }
   delete next.retainRatio
   delete next.retainTokens
-  return { ...next, ...projectedTune(values) }
+  delete next.compactionRetries
+  const projected = projectedTune(values)
+  if (!Object.hasOwn(projected, 'minSummaryTokens')) delete next.minSummaryTokens
+  return { ...next, ...projected }
 }
 
 /**

@@ -81,8 +81,8 @@
  *
  * A second, INDEPENDENT client contribution is the manual same-turn retry dock:
  * a `conversation.input.dock` row above the composer that appears only while
- * the Host's `agent/request-error` waterfall holds a turn open for a manual
- * decision. It polls the plugin-owned authenticated route (`state`) every 2 s
+ * the Host's `agent/request-finish` waterfall holds a failed turn open for a
+ * manual decision. It polls the plugin-owned authenticated route (`state`) every 2 s
  * while the session is running, posts `decide` when the user clicks Retry or
  * Dismiss, hides itself when the Host answers `manual-retry/stale`, and renders
  * nothing at all when no decision is pending. It is registered BEFORE the
@@ -1413,19 +1413,21 @@ window.__ModuleLoader__.load({
     /* ══ provider directory ════════════════════════════════════════════════ */
 
     /**
-     * Resolve the injected `remote.llm` face. The real Remote service is a
+     * Resolve the injected `remote:llm` face. The real Remote service is a
      * tracked proxy whose NESTED namespace must be resolved through
-     * `ctx.get('remote.llm')`, exactly as the sibling compaction-tuner resolves
-     * `ctx.get('remote.models')` and calls its `catalog()` method; a plain
-     * injected `remote` object is the fallback the offline doubles use.
+     * `ctx.get('remote:llm')` (Cordis associated service keys use `:`), exactly
+     * as the sibling compaction-tuner resolves `ctx.get('remote:models')` and
+     * calls its `catalog()` method; a plain injected `remote` object is the
+     * fallback the offline doubles use, and `ctx.remote.llm` property access
+     * stays dotted.
      * @param ctx - client root context.
      * @returns the llm Remote namespace, or undefined.
      */
     function remoteLlm(ctx) {
       let resolved;
       try {
-        resolved = typeof ctx.get === 'function' ? ctx.get('remote.llm') : undefined;
-      } catch (_unresolvedDottedNamespace) {
+        resolved = typeof ctx.get === 'function' ? ctx.get('remote:llm') : undefined;
+      } catch (_unresolvedNamespace) {
         resolved = undefined;
       }
       if (resolved !== undefined && resolved !== null) return resolved;

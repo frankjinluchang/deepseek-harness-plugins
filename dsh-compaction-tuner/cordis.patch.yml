@@ -6,11 +6,11 @@
 # `@deepseek-ai/dsh-agent-preset` row of the active profile.
 #
 # This patch seeds NOTHING: the inserted row carries no `config`, so the tuner
-# runs the upstream compaction-basic code defaults (0.8 / 0.16 / 1) — the same
+# runs the upstream compaction-basic code defaults (thresholdRatio 0.8, quote 0.16 / 32768, retainTail false, and the rest) — the same
 # values index.js `OPTION_SPECS` records and README "Initial values" documents.
 # A fresh install therefore changes no preset by itself: `retune()` compares the
 # projected tune, so a preset whose `compaction-basic` child declares none of
-# the eleven keys already runs those defaults and is skipped with no write.
+# the nineteen managed keys already runs those defaults and is skipped with no write.
 # Nothing reaches the profile patch until the user edits a value on the page.
 #
 # The row itself is persisted the same way as any other profile row: the

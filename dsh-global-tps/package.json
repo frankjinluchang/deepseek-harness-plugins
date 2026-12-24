@@ -1,6 +1,6 @@
 {
   "name": "dsh-global-tps",
-  "version": "0.5.0-rc.3",
+  "version": "0.5.0-rc.4",
   "private": false,
   "type": "module",
   "description": "Global real-time output tokens/second across all running DeepSeek Harness Sessions.",
@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/jinluchang/deepseek-harness-plugins/tree/main/dsh-global-tps",
   "bugs": { "url": "https://github.com/jinluchang/deepseek-harness-plugins/issues" },
-  "engines": { "dsh": "^0.3.0-rc.4" },
+  "engines": { "dsh": "^0.4.0-alpha.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

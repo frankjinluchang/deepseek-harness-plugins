@@ -17,7 +17,7 @@ that the browser already uses for every other Host call. Both sides must agree o
 | Item | Value |
 | --- | --- |
 | Channel | `/backend-restart` (matches Connection's `^/[A-Za-z0-9._~-]+$`, never `/api`) |
-| Host registration | `ctx.webServer.register({ kind: 'prefix', path: '/backend-restart', handler })` inside `ctx.effect`; every request first passes `connection.admit({ headers, method, url })`, through a child scope that injects `connection.authentication` where the Host provides it |
+| Host registration | `ctx.webServer.register({ kind: 'prefix', path: '/backend-restart', handler })` inside `ctx.effect`; every request first passes `connection.admit({ headers, method, url })`, through a child scope that injects `connection:authentication` where the Host provides it |
 | Client call | `ctx.get('connection').rpc.call('/backend-restart', endpoint, payload, signal)` |
 
 The channel is authenticated: `HostConnectionService.admit()` applies the Host/Origin fence plus
@@ -92,25 +92,18 @@ admitted by `connection.admit({ headers, method, url })` before anything is pars
 split below decides which context makes that call).
 
 On Hosts that include the credential-provider rework (where
-`connection.authentication` is provided), `admit()` reads its credential registry as the context
-property `connection.authentication`, resolved through Cordis's traceable service association against
+`connection:authentication` is provided), `admit()` reads its credential registry through the
+`connection:authentication` service, resolved through Cordis's traceable service association against
 the *calling* context. A caller that injects only `connection` therefore throws
-`cannot get property "connection.authentication" without inject`, and the Web carrier answers a bare
-400. The plugin makes its admission from a child scope that injects `connection.authentication` and
+`cannot get property "connection:authentication" without inject`, and the Web carrier answers a bare
+400. The plugin makes its admission from a child scope that injects `connection:authentication` and
 falls back to the direct `admit()` call on Hosts without that sub-service (published tags from before
 the rework). The plugin's own inject list stays `['connection', 'webServer']`, so its fiber still
 activates on either Host generation.
 
-The route is deliberately **not** registered through `ctx.connection.rpc.handle()`, which is a
-different Cordis 4.2.1 reach-through failure that no caller-side scope can repair. The defect is in the
-Host's `packages/client/connection/src/rpc-host.ts` (`get rpc()` at `:99-107`, `register()` at
-`:189-210`, throw at `:207`): `this.ctx` inside that service method resolves as the Connection provider's
-def-site context, whose inject list is `['connection.authentication']`, not the caller's
-`['connection', 'webServer']`. The accessor therefore throws `cannot get property "webServer" without
-inject` even though this plugin declares and can read `webServer`; unlike the `admit()` call above,
-no caller-side scope (`ctx.root`, `ctx.get`, `ctx.inject(...)`) repairs this accessor. Mounting the
-route here keeps the wire contract above on current Hosts without a composition patch; do not revert to
-`ctx.connection.rpc.handle()` while that Host code is unchanged.
+The route is deliberately **not** registered through `ctx.connection.rpc.handle()`. Mounting it here
+keeps the wire contract above explicit and independent of Connection's RPC internals; do not switch
+to `ctx.connection.rpc.handle()` without re-validating the guards and framing above.
 
 ## Build rules
 

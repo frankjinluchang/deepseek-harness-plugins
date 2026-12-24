@@ -48,11 +48,11 @@ dsh plugin --profile web add link:"$PWD/dsh-session-archiver"
 本插件不发布到任何注册表：在此目录执行 `npm pack` 会生成可本地安装的压缩包。
 
 ```sh
-npm pack    # -> dsh-session-archiver-0.3.0-rc.4.tgz（仅在本地，不发布）
+npm pack    # -> dsh-session-archiver-0.4.0-alpha.1.tgz（仅在本地，不发布）
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiver-0.3.0-rc.4.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiver-0.4.0-alpha.1.tgz" })
 ```
 
 ## 使用

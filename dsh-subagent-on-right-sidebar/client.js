@@ -1378,7 +1378,7 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
        * list/status services whose standard hooks the body calls. The manifest's
        * `dsh.client.inject` list is informational ordering only.
        */
-      inject: ['conversation', 'sessions', 'uiSession', 'uiSession.sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
+      inject: ['conversation', 'sessions', 'uiSession', 'uiSession:sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
       /**
        * Register dictionaries, the unique tab type with its guide entry, the
        * native-composer block effect, the keyed body/title/settings slots, and

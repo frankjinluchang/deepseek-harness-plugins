@@ -11,7 +11,7 @@ bounded retry count, the failure codes eligible for a retry, and a bounded expon
 symmetric jitter. Those values are **provider-owned**: `llm-deepseek` and `llm-deepseek-account` read
 `retryPolicy` at their own settings root (`llm-deepseek/src/config.ts:119`, `llm-deepseek-account/src/config.ts:21-31`
 spreads the shared `deepSeekConfigFields`), and `llm-pi-ai` reads
-`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:401`). DSH ships
+`providers.<id>.retryPolicy` in its provider dictionary (`llm-pi-ai/src/config.ts:398`). DSH ships
 **no** global settings namespace, CLI flag, environment variable, or GUI-core control for them, so a
 deployment that wants one policy for every route has to hand-edit each provider row.
 
@@ -38,7 +38,7 @@ Retry and timeout are **not** separate sections: they share one card and one wri
 both groups address the same provider namespace and the same provider settings path.
 
 A **second, independent** contribution is the **manual same-turn retry** (documented under *Manual
-same-turn retry*): when a model request fails and every automatic recovery in the `agent/request-error`
+same-turn retry*): when a model request fails and every automatic recovery in the `agent/request-finish`
 chain has declined, the Host parks that one request for up to 90 s and a bar above the composer offers
 **Retry** / **Dismiss**. The bar is not a settings tier; the settings page only tunes the policy the
 automatic chain uses.
@@ -47,7 +47,7 @@ Non-goals: the plugin owns no projection state and never copies the retry defaul
 its own. It is not a new retry engine, it does not change any other profile, and it does not touch
 provider configuration outside `retryPolicy` and the three explicitly documented timeout leaves. It is
 also **per route, never per model**: DSH captures one retry policy per provider route at adapter
-registration and carries no model in the agent/request-error payload, so a per-model override dict
+registration and carries no model in the agent/request-finish payload, so a per-model override dict
 would be stored and rendered but never applied (see *Known limitations*). It does not install a
 per-provider **HTTP transport** timeout (`connectTimeoutMs` is out of scope; see *Provider timeout
 fields*) or replace the Host's dispatcher with a bare agent: the fetch feature only wraps the current
@@ -62,17 +62,17 @@ authoritative, and `verify.mjs` pins behaviour and the upstream constants rather
 | --- | --- |
 | Package | `dsh-llm-api-call-tuning` |
 | Client module id | `dsh-llm-api-call-tuning` — the exact package name (`window.__ModuleLoader__.load` `client.js:99`) |
-| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2898`) |
+| Client plugin `name` | `dsh-llm-api-call-tuning` (`client.js:2900`) |
 | Loader entry id / row id | `llm-api-call-tuning` (`cordis.patch.yml`) |
 | Settings namespace | `llm-api-call-tuning` — this plugin's own `Config`, read/written with `ctx.configForms.get('llm-api-call-tuning')` |
 | Locale namespace | `llm-api-call-tuning` |
-| Host `name` export | `llm-api-call-tuning` (`index.js:641`) |
+| Host `name` export | `llm-api-call-tuning` (`index.js:643`) |
 | Host module surface | `name`, `Config`, `DEFAULT_TUNE`, `TUNE_KEYS`, `TUNE_OPTIONS`, `TUNE_PROBLEMS`, `RETRY_MODES`, `RETRYABLE_CODES`, `OFFERED_RETRYABLE_CODES`, `DEFAULT_FETCH`, `FETCH_KEYS`, `FETCH_OPTIONS`, `PROVIDER_TIMEOUT_FIELDS`, `PROVIDER_TIMEOUT_KEYS`, `PROVIDER_TIMEOUT_OPTIONS`, `schemaLibrary`, `validateTune`, `apply`; **no** default export |
-| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-error` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection.authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
+| Host `inject` | none exported — `apply()` calls `ctx.inject(['settings'], …)` for the page policy, mounts its fetch-timeout effect itself (see *Fetch timeout dispatcher*), registers the `agent/request-finish` waterfall listener, and mounts the manual-retry Web route through `ctx.inject(['connection', 'webServer'], …)`; inside that scope it registers a nested `ctx.inject(['connection', 'connection:authentication'], …)` that activates **only where the post-rc.5 Host provides that sub-service**, so `connection.admit()` runs on a context that injected the credential registry. Released `rc.5`-tag Hosts do not have the sub-service, the nested inject never activates, and the direct `admit()` call is the fallback (which needs no inject there) |
 | Host side effect | A process-wide undici dispatcher wrapper, installed only while at least one fetch value is a number; the previous dispatcher is restored on clear/dispose only while the wrapper is still the current dispatcher. With both values `unset` — the shipped default — nothing is installed. Separately, one **in-memory** manual-retry desk per activation (no persisted state) and one authenticated prefix route on `/llm-api-call-tuning`. |
-| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2899`) |
-| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-llm-api-call-tuning'` (the exact package name the page dispatches), `locale: 'llm-api-call-tuning'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`client.js:2954-2961`) |
-| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2935-2940`) |
+| Client `inject` | `['slots', 'locale', 'configForms', 'remote', 'connection']` (`client.js:2901`) |
+| Bundle config cell | `plugins.bundle.config`, `key: 'dsh-llm-api-call-tuning'` (the exact package name the page dispatches), `locale: 'llm-api-call-tuning'`, no `id`, no `order`, and no `label` — the keyed cell renders only on this bundle's page, and the page renders its own heading (`client.js:2956-2963`) |
+| Manual-retry dock | `conversation.input.dock`, `id: 'manual-retry'`, `order: 20`, `locale: 'llm-api-call-tuning'`, registered **before** the `configForms` guard (`client.js:2937-2942`) |
 | Manifest client injects | five entries in `package.json` `dsh.client.inject`: `dsh-client-connection`, `dsh-client-locale`, `dsh-client-ui-conversation` (dock slot), `dsh-client-ui-settings`, `dsh-api-remotes` |
 | Host ↔ Client wire | Settings reads/writes ride the shared settings form mirror (`configForms`), whose `mutate()` calls the Host `settings.mutate` (`packages/client/ui-settings/src/client/config-form.ts:129-151`). The provider directory is read from the Client Remote namespace `llm`. The **only** plugin-owned RPC is the authenticated manual-retry route (`/llm-api-call-tuning`, endpoints `state`/`decide`), called through `connection.rpc.call` and specified under *Manual same-turn retry → Wire contract*. |
 | Mount patch seed | **nothing**: the row carries no `config`, so the global defaults start on the upstream code defaults, both fetch timers start `unset`, and a fresh install changes no provider behavior |
@@ -86,7 +86,7 @@ is guarded: a policy conflict warns instead of failing boot.
 
 `apply(ctx, config)` has **two further, independent jobs** besides that page policy: it installs,
 updates, and restores the process-wide fetch-timeout dispatcher (see *Fetch timeout dispatcher*), and it
-registers the manual same-turn retry — the `agent/request-error` waterfall listener plus the
+registers the manual same-turn retry — the `agent/request-finish` waterfall listener plus the
 authenticated `state`/`decide` route (see *Manual same-turn retry*). Each job lives in its own
 `ctx.effect`, so the wrapper, the listener, and the route are all owned by this row's fiber and a
 disposal declines every parked prompt. `apply()` still owns no projection state and never copies a
@@ -303,7 +303,7 @@ native setting.
 
 The provider directory comes from the Client Remote namespace `llm`: `listProviders()` (live routes)
 joined with `listConfigurableProviders()` (declared configurable routes), exactly like the Models page
-(`ui-settings-models/src/client/store.ts:266-271`). Each editable row carries a provider-owned settings
+(`ui-settings-models/src/client/store.ts:363-364`). Each editable row carries a provider-owned settings
 address:
 
 | Provider route | `settingsNs` (owner row id) | `settingsPath` | Retry policy address |
@@ -314,7 +314,7 @@ address:
 | any `llm-pi-ai` route served by a **provider ROW** | that row's entry id (e.g. `team-gateway`) | `[]` (the whole row config is the profile) | `['retryPolicy']` |
 
 `settingsNs` is whatever the adapter declares (`ctx.fiber.entry?.options.id ?? NS`, e.g.
-`llm-pi-ai/src/index.ts:138` for the namespace and `llm-pi-ai/src/index.ts:121` for both address
+`llm-pi-ai/src/index.ts:130` for the namespace and `llm-pi-ai/src/index.ts:113` for both address
 shapes; `llm-deepseek/src/index.ts` for the DeepSeek namespace), so a profile that renames the row
 still works; the page never hardcodes a provider namespace. A route served by a provider row (a
 `@deepseek-ai/dsh-llm-pi-ai/provider` entry) is
@@ -634,8 +634,11 @@ Nothing is persisted and no setting is added; the feature is purely additive to 
 
 ### Behavior
 
-- The failure must be **terminal after the automatic chain**: the listener calls the downstream
-  waterfall (`next()`) FIRST and only offers the bar when that chain returned no action. It therefore
+- The listener handles only a **failed attempt**: `agent/request-finish` fires after every attempt, so
+  it returns `next()` untouched for any finish reason whose `kind` is neither `error` nor `aborted`
+  (a successful request is never re-sent). For a failed attempt the failure must be **terminal after
+  the automatic chain**: the listener calls the downstream waterfall (`next()`) FIRST and only offers
+  the bar when that chain returned no action. It therefore
   never preempts `llm-retry`, and it never appears in `always` mode (that mode already retries every
   failure; the desk also refuses to offer when the payload's resolved `retryPolicy.mode` is `always`).
 - The bar (`role="alert"`) renders above the composer on the Conversation page, in the session that
@@ -715,9 +718,9 @@ keys are ignored, like Connection's own schema.
    authentication; an admission rejection answers its status (`401`/`403`/`503`) as plain text. This is
    the route's authentication: there is no bearer token of this plugin's own. The channel mounts only
    when the peer exposes `admit`; an older Connection without it leaves the manual-retry feature off.
-   On Cordis 4.2.1 (post-`rc.5` Hosts) `admit()` re-resolves `connection.authentication` on the
+   On Cordis 4.2.2-alpha.3 (post-`rc.5` Hosts) `admit()` re-resolves `connection:authentication` on the
    **calling** plugin's context, so it is invoked through a nested scope that injected
-   `connection.authentication`; on the released `rc.5` tag that sub-service does not exist and the
+   `connection:authentication`; on the released `rc.5` tag that sub-service does not exist and the
    direct call is the fallback (the plugin stays active on either Host generation).
 2. Endpoint segment: only `state` and `decide` under the channel prefix, exactly one segment matching
    `[A-Za-z0-9_$.-]+`; anything else is `404`.
@@ -760,7 +763,7 @@ nothing when no decision is pending.
   error row. No path throws into the Host.
 - **A headless Host is never prompted**: the route needs `connection` and `webServer`, and the
   listener's watcher gate needs a recent page poll, so the plugin still boots and degrades to the old
-  failure path. The nested `connection.authentication` inject is optional in the same way: an
+  failure path. The nested `connection:authentication` inject is optional in the same way: an
   unsatisfied `ctx.inject` never fails the plugin, so the row also stays active on the released
   `rc.5` tag, whose `admit()` needs no inject.
 - **Crash-closed turns are out of reach.** A turn already closed by a Host crash/restart (`interrupted`)
@@ -794,15 +797,16 @@ nothing when no decision is pending.
 - **A manual retry can repeat side effects.** Earlier steps' tool results are durable session history
   and are not re-sent as new steps, but the retried model call may re-issue the same tool calls, which
   execute again. The feature does not deduplicate tool effects.
-- **The failure payload has no model field.** The bar shows the provider and the failure code/message
-  (`packages/core/agent/src/runtime-types.ts:390`); it cannot name the model.
+- **The failure payload has no model field.** The bar shows the provider (`config.provider`) and the
+  failure code/message (`reason.failure`) (`packages/core/agent/src/runtime-types.ts:171-173`); it
+  cannot name the model.
 - **The manual decision ignores the retry policy budget.** The 5-per-turn manual cap and the 90 s
   decision deadline are the only bounds; `maxRetries` and `retryableCodes` are not consulted and no
   `llm/retry` event is logged, so this path is not part of the automatic retry accounting.
 - **Per route, not per model, and there is no per-model seam.** DSH captures one retry policy per
   **provider route** at adapter registration (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and
-  the agent/request-error payload carries the provider but no model
-  (`packages/core/agent/src/runtime-types.ts:390`). A per-model override would be stored and rendered
+  the agent/request-finish payload carries the provider but no model
+  (`packages/core/agent/src/runtime-types.ts:171`). A per-model override would be stored and rendered
   but never applied, so the page deliberately does not offer one and does not relabel routes as models.
 - **A stored retry override equal to the global values is hidden.** The list is a list of deviations,
   not of stored state, so a `retryPolicy` identical to the global retry values produces no card and a
@@ -814,7 +818,7 @@ nothing when no decision is pending.
   a route's deviation cannot be proven, and writing a timeout leaf would materialize a partial provider
   profile and could activate a dormant route. Such a route therefore never appears and is never written.
 - **The provider directory is read once, when the section mounts.** `readProviders()` runs in one
-  mount effect (`client.js:2275-2286`) and the page does **not** subscribe to
+  mount effect (`client.js:2277-2288`) and the page does **not** subscribe to
   `llm/adapters-updated`, `settings/document-updated`, or `connection/reset` the way the Models page
   does (`packages/client/ui-settings-models/src/client/index.ts:129-136`). Provider **form** snapshots
   are subscribed, so the deviating list and the picker still recompute when a provider form changes;
@@ -892,7 +896,7 @@ there is no `whileServed` gate and no deferred registration. The dock is registe
 settings-form guard (it is a Conversation-page contribution that must work on a Host that serves no
 settings form for this row). `configForms` is a **declared** client inject, so a composition without the settings service
 parks this fiber before `apply` runs: neither the dictionaries nor the bundle-config entry are
-registered and the page simply does not activate. The `forms === undefined` guard in `client.js:2949` is belt-and-braces
+registered and the page simply does not activate. The `forms === undefined` guard in `client.js:2951` is belt-and-braces
 for a direct harness/composition that calls `apply` regardless; in a real composition it is never
 reached.
 
@@ -941,7 +945,7 @@ Conversation page does not inject the settings page's stylesheet.
 
 ### Provider directory read
 
-`readProviders()` resolves the Remote LLM namespace via `ctx.get('remote.llm')` and falls back to
+`readProviders()` resolves the Remote LLM namespace via `ctx.get('remote:llm')` and falls back to
 `ctx.remote.llm`; it never rejects. `listProviders()` and `listConfigurableProviders()` may each answer
 with a bare array or with an `{ ok: true, value }` envelope (a bare array is accepted too); the join
 keeps the declared order, appends undeclared live routes, and marks a row active only when its provider
@@ -1107,7 +1111,9 @@ the all-unset collapse while a NON-default match stays a `set`; the client `CODE
 host `DEFAULT_TUNE` parity; `Reset to global` writing all six saved retry leaves plus the timeout
 unsets on pi-ai and DeepSeek paths, including a table that stores nothing; the hidden `always`
 checklist; whole-list op shapes for global Save, route Save, route Reset, and Reset to global), the manual same-turn retry (the
-listener awaiting `next()` first and passing an automatic action through, the desk's watcher window,
+listener passing non-error finish reasons straight through `next()`, awaiting it first on a failed
+attempt and passing an automatic action through, never parking a successful `stop` even with a live
+watcher, the desk's watcher window,
 timeout, per-turn cap and nonce/stale handling, the authenticated route's guard order, envelopes and
 error codes, and the dock's render/poll/decide behavior), the validation,
 refusal, per-write gate/skip, and revision-retry paths, the provider-directory join and its degradation,

@@ -364,7 +364,7 @@ metadata for the route cards; NOT `Config` fields), `validateTune()` (the cross-
 retry rules the schema cannot express), and `apply(ctx, config)`. `apply()` has three jobs: it registers
 the documented `auto: false` page policy for this namespace (future-proofing: no shipped DSH client
 builds pages from a namespace schema yet), installs the opt-in fetch-timeout dispatcher wrapper
-described above, and runs the **manual same-turn retry** (the `agent/request-error` listener plus the
+described above, and runs the **manual same-turn retry** (the `agent/request-finish` listener plus the
 authenticated `state`/`decide` route). It never projects any value onto a provider. `client.js`
 (browser) is the page — one **Global settings** card followed by one **Per-route overrides** tier — plus
 the **Retry bar** above the composer. The page reads the provider directory from the Client Remote `llm`
@@ -381,6 +381,11 @@ appears above the composer in the session that owns the failure. It shows the fa
 provider, the message, **Retry** / **Dismiss**, and a muted **`Attempt n/5`** indicator. It appears only
 for an open, browser-watched session (`normal` mode, or a route with no stored policy; `always` already
 retries every failure, so it never asks).
+
+The Host listens to `agent/request-finish`, which fires after **every** model-request attempt. The
+listener returns `next()` untouched for any finish reason whose `kind` is neither `error` nor `aborted`,
+so a successful request is never re-sent; for a failed attempt (`reason.failure`) it awaits `next()`
+first and only offers the bar when the automatic chain declined.
 
 **Retry** re-issues that model request in the **same turn and step**. It is a re-dispatch, not a new
 turn: the user message is not re-sent as a new message, `step/start` is not duplicated, and earlier
@@ -463,7 +468,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
 network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
-vendored Cordis 4.2.1, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+vendored Cordis 4.2.2-alpha.3, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one `plugins.bundle.config` cell keyed by the package name
@@ -487,11 +492,12 @@ user-layer seeding, protocol display, advisories, active-only gate, Unlimited pr
 the fetch-timeout dispatcher against a recording fake dispatcher and the Host's real `undici` globals
 (install/fill/restore/dispose/`NODE_USE_ENV_PROXY`, plus a missing-`undici` child-process run), the
 real-Cordis admission smoke test (the post-rc.5 traceable-service failure shape, the nested
-`connection.authentication` scope, and the rc.5-tag fallback without that sub-service), the gate that
+`connection:authentication` scope, and the rc.5-tag fallback without that sub-service), the gate that
 resolves every README/CONTRACT citation and checks each citation into this bundle against the symbol it
 names, the
-manual same-turn retry (the listener awaiting `next()` first, the desk's watcher window/timeout/cap and
-nonce/stale handling, the authenticated route's guards/envelopes/error codes, and the dock's
+manual same-turn retry (the listener passing non-error finish reasons straight through `next()`,
+awaiting it first on a failed attempt, and never parking a successful `stop` even with a live watcher;
+the desk's watcher window/timeout/cap and nonce/stale handling, the authenticated route's guards/envelopes/error codes, and the dock's
 render/poll/decide behavior), and the field tables in this README and CONTRACT.md. The "managed elsewhere" classification is tested only as a
 defensive unit path with a rejecting fake form; real settings-form refusals resolve `false`.
 
@@ -537,8 +543,8 @@ The full list is in [CONTRACT.md](CONTRACT.md); the ones a user is most likely t
 - **The failure payload has no model field.** The bar shows the provider plus the failure code and
   message, not the model.
 - **Per route, not per model.** DSH captures one retry policy per **provider route** when the adapter
-  registers it (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and the agent/request-error payload
-  carries the provider but no model (`packages/core/agent/src/runtime-types.ts:390`). A per-model
+  registers it (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and the agent/request-finish payload
+  carries the provider in `config.provider` but no model (`packages/core/agent/src/runtime-types.ts:171`). A per-model
   override would be stored and rendered but never applied, so the page does not offer one.
 - **Dormant routes, routes without a settings namespace, and routes whose namespace is not served are
   not listed and not pickable.** Without a live config form their deviation cannot be proven, and

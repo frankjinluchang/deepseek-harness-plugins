@@ -265,11 +265,11 @@ this directory produces a local tarball that installs by absolute path (or an `h
 URL). Nothing here is published to an npm registry.
 
 ```sh
-npm pack    # -> dsh-global-tps-0.5.0-rc.3.tgz (local only; nothing is published)
+npm pack    # -> dsh-global-tps-0.5.0-rc.4.tgz (local only; nothing is published)
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.5.0-rc.3.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.5.0-rc.4.tgz" })
 ```
 
 ## Verify

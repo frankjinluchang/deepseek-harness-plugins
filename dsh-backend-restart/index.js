@@ -105,10 +105,10 @@ export function currentOrigin(ctx) {
  * unauthenticated request.
  *
  * Hosts with the credential-provider rework (post-rc.5 master and later) read
- * their credential registry as the context property `connection.authentication`
+ * their credential registry as the service `connection:authentication`
  * inside `admit()`, resolved through Cordis's traceable service association
  * against the *calling* context. A caller that does not inject that sub-service
- * therefore throws `cannot get property "connection.authentication" without
+ * therefore throws `cannot get property "connection:authentication" without
  * inject`, which the Web carrier reports as a bare 400. `scoped` carries an
  * admission callable bound to a child context that injects the sub-service, so
  * those Hosts resolve it. Hosts that predate the sub-service never populate
@@ -130,18 +130,15 @@ function admissionStatus(ctx, req, scoped) {
 /**
  * Mount the restart channel as an authenticated Web route.
  *
- * `ctx.connection.rpc.handle()` cannot be used here. On Cordis 4.2.1 the
- * Connection provider resolves `webServer` through its own def-site inject list
- * (`['connection.authentication']`), so that call is refused with "cannot get property
- * webServer without inject" even though this plugin declares and can read
- * `webServer`; no caller-side scope reaches through the provider's fiber.
- *
- * Mounting the route on this plugin's own fiber keeps `webServer` resolution
- * where it belongs. Connection's channel adapter is reproduced before dispatch:
- * its Host/Origin fence and credential verification run first, then the request
- * guards (POST only, channel-relative endpoint, JSON media type, JSON body), the
- * `client-request` envelope parse, and the `server-response` framing including
- * Connection's failure results and its raw 500 for a thrown handler.
+ * `ctx.connection.rpc.handle()` is not used here: this plugin mounts its own
+ * route on its own fiber so the wire contract below stays explicit and
+ * independent of Connection's RPC internals, and so `webServer` resolution
+ * stays where it belongs. Connection's channel adapter is reproduced before
+ * dispatch: its Host/Origin fence and credential verification run first, then
+ * the request guards (POST only, channel-relative endpoint, JSON media type,
+ * JSON body), the `client-request` envelope parse, and the `server-response`
+ * framing including Connection's failure results and its raw 500 for a thrown
+ * handler.
  *
  * @param {import('@deepseek-ai/cordis').Context} ctx - the plugin's context (injects connection + webServer).
  * @param {(endpoint: string, payload: unknown) => Promise<object>} handler - decoded endpoint handler.
@@ -314,14 +311,14 @@ export function apply(ctx) {
   /**
    * Admission callable bound to a context that injects the credential registry.
    * The child fiber only activates when the Host provides
-   * `connection.authentication`; on Hosts without that sub-service (the
+   * `connection:authentication`; on Hosts without that sub-service (the
    * published rc.5 tag and earlier) `scoped.value` stays undefined and
    * `admissionStatus` uses the direct `admit()` call it always used, so this
    * plugin still activates there.
    */
   const scoped = { value: undefined }
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['connection', 'connection.authentication'], (scope) => {
+    ctx.inject(['connection', 'connection:authentication'], (scope) => {
       scoped.value = (request) => scope.connection.admit(request)
       return () => { scoped.value = undefined }
     })

@@ -868,11 +868,11 @@ const SHIPPED_FILES = [
 
 await check('the manifest declares the frozen package identity', () => {
   assert.equal(manifest.name, 'dsh-global-tps')
-  assert.equal(manifest.version, '0.5.0-rc.3')
+  assert.equal(manifest.version, '0.5.0-rc.4')
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module')
   assert.equal(manifest.license, 'GPL-3.0-or-later')
-  assert.equal(manifest.engines?.dsh, '^0.3.0-rc.4')
+  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1')
   assert.equal(manifest.author?.name, 'Luchang Jin')
   assert.equal(manifest.author?.email, 'ljin.luchang@gmail.com')
   assert.equal(manifest.repository?.directory, 'dsh-global-tps')

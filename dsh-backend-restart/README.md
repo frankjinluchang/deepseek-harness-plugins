@@ -53,7 +53,7 @@ argv, or a launcher that never exits).
   route's trust fence and Connection-shaped envelope round-trip (guards, failure results, and
   handler-failure framing), the scoped-admission handoff both Host generations require, and the
   supervisor's flags, probes, and spawn-failure classification. Eighteen checks, hermetic: it never
-  restarts anything. The scoped-admission checks boot the checkout's vendored Cordis 4.2.1, so
+  restarts anything. The scoped-admission checks boot the checkout's vendored Cordis 4.2.2-alpha.3, so
   `DSH_HARNESS_CHECKOUT` is a hard prerequisite and the suite fails loudly without it.
 - Syntax and manifest: `node --check dsh-backend-restart/index.js dsh-backend-restart/restart-helper.js
   dsh-backend-restart/verify.mjs` and `node -e "JSON.parse(require('node:fs').readFileSync('dsh-backend-restart/package.json'))"`.
@@ -62,7 +62,7 @@ argv, or a launcher that never exits).
   passing flags on the command line and reading the exit codes documented in the module header.
 - Host half without a browser: the plugin's `apply()` only needs a Cordis context exposing
   `webServer.register`, `webServer.getOrigin`, `connection.admit`, and `appExit`, plus — on post-rc.5
-  Hosts — the `connection.authentication` sub-service its child scope injects; the released rc.5-tag
+  Hosts — the `connection:authentication` sub-service its child scope injects; the released rc.5-tag
   shape (no sub-service) keeps the direct fallback. A fake context drives the mounted route with
   Connection-shaped envelopes and asserts the `status` and `restart` responses, the refusal cases, the
   trust fence, the request guards, and the launch command it records; a real vendored Cordis composition
