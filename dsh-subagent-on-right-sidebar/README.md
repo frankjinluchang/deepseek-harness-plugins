@@ -17,7 +17,9 @@ recursively lists the current Session's sub-agents from the snapshots DSH
 already holds and keeps running, finished, and inactive descendants visible after
 they stop. Each row shows its state, elapsed time, token usage, and — when the
 catalog carries one — the agent name first, then the task description, joined
-by ` · `.
+by ` · `. Sub-agent chat tab titles lead with an Active/Inactive status dot
+(tooltip and accessible label localized), then the agent name, then the
+captured title.
 
 The bundle owns no route, tool, command, polling loop, or plugin-owned Session
 store. Its Host half declares one shared volatile Config field
@@ -53,8 +55,10 @@ intercept its row clicks or register a Session-panel activity.
   by the settings service through `form.set('allowSubagentChat', next)`, and
   applied live without a reload or a remount.
 - **Child-chat tab title:** right-Sidebar tabs of DSH's shipped sub-agent chat
-  type show the agent name first and the captured title second
-  (`name · captured title`), or keep the captured title when no name resolves.
+  type lead with a status dot before the agent name: Active while that child
+  Session runs and Inactive otherwise, with a localized tooltip and accessible
+  label. The text stays the agent name first and the captured title second
+  (`name · captured title`), or the captured title when no name resolves.
   The bundle contributes only this title cell; see
   [Child-chat tab title](#child-chat-tab-title).
 
@@ -79,6 +83,14 @@ intercept its row clicks or register a Session-panel activity.
   shipped sub-agent catalog. A finished child is one whose
   `subagentTiming.lastTurnCompleted === true`. Everything else is inactive, and
   an external sub-agent is a separate read-only row.
+- **Row state dots.** Each row leads with the same 8px status dot style used by
+  sub-agent chat tab titles: running rows use the business token, Done rows the
+  success token, and Idle/External rows the tertiary token. The dot is a
+  `role="img"` element whose `title` tooltip and `aria-label` read the row's
+  localized state (`Running`, `Done`, `Idle`, or `External`), carries
+  `data-dsors-state`, and has no text children. The existing visible state
+  label, Active/Finished/Inactive grouping, names, and Done/Idle/External
+  distinctions are unchanged.
 - **Elapsed time.** The row shows `subagentTiming.settledMs` plus the open-turn
   time (`active.since` to `now` while running; `active.through` otherwise), or
   `settledMs` alone when no turn is active. Values are computed from the
@@ -100,7 +112,10 @@ intercept its row clicks or register a Session-panel activity.
 - **Text safety.** Labels and agent names are model- or user-written strings
   rendered as React text children, never as HTML. An openable row's
   `aria-label` includes the combined name/description label, state, elapsed
-  time, and token total; the chat tab title is likewise text only.
+  time, and token total; the chat tab title text is likewise text only. The
+  chat tab title's leading status dot and each row's leading state dot carry
+  only a localized `title` tooltip and an accessible `aria-label` (no name or
+  user text).
 
 ## Child-chat tab title
 
@@ -113,8 +128,10 @@ guide, plan, and progress tabs alone. This is a deliberate string-only
 cross-plugin key; the bundle imports no DSH package and does not replace the
 chat body, tab type, or open behavior.
 
-The cell reads the tab's captured `title` and `contentId`. It parses the child
-id and optional `parent` query from the
+The cell reads the tab's captured `title` and `contentId`, receives the
+standard `useTabInfo`, `useSessions`, and `useSessionStatus` hooks, and shares
+this bundle's dictionary for the status label. It parses the child id and
+optional `parent` query from the
 `dsh-resource://subagentchat/session/` address (URL-decoding and tolerating
 malformed input), falling back to the child summary's `parentId` when the
 query has no parent. It then reads the actual name from that parent's
@@ -127,9 +144,22 @@ query has no parent. It then reads the actual name from that parent's
   no parent, malformed addresses, missing parent/catalog entries,
   one-shot/unknown entries, and blank names).
 
-The title selection is one string from the parent catalog, so unrelated
-Session-list updates do not rerender the chip; a late-arriving name updates it.
-Agent names are raw model/user text and are not localized.
+A leading status dot precedes the name. The cell reads the child Session's
+live running leaf from `useSessionStatus`, falling back to the Session-list
+row's `running` leaf; a running child is Active and everything else (finished
+or idle) is Inactive. The dot uses the progress panel's running/idle tokens
+and the same `data-dsors-state="running"` / `"idle"` hooks, with a localized
+`title` tooltip and a `role="img"` `aria-label` reading Active or Inactive in
+the active language (the dictionary's Active/Inactive labels). A malformed
+address has no child id and shows no status dot. The text format stays
+`name · captured title`.
+
+The name selection is one string from the parent catalog, and the status
+selection is the child's running leaf from the status table and from the
+Session list, all with primitive equality; unrelated Session-list or status
+updates do not rerender the chip, while a late-arriving name or a
+running-state change updates it. Agent names are raw model/user text and are
+not localized; the status label is localized.
 
 ## Performance
 
@@ -142,8 +172,10 @@ is event-driven:
   unchanged, and ignores unrelated list/status emissions. Chat-tab availability
   is cached per address and invalidated by `ctx.sidebarRightTabs.subscribe`, so
   row renders do not re-`claim` each address. The shipped chat tab title cell
-  selects only the parent catalog's agent-name string, so unrelated Session
-  updates do not rerender the chip.
+  selects only the parent catalog's agent-name string and the child's running
+  leaf (live status, else the Session-list fallback), so unrelated Session and
+  status updates do not rerender the chip. Row state dots derive from the
+  already-selected compact row state, so they add no subscriptions.
 - **Clock isolation and visibility.** The single one-second interval exists only
   while the progress tab is visible (`useTabInfo().tab.visible`), the browser
   document is not hidden, and a running row exists. It writes an isolated clock
@@ -331,7 +363,11 @@ subscriptions, locale subscription, config reference,
 and a settings-form double. It drives the recursive active/finished/inactive
 data, name-first row text with description fallbacks and dedupe, the shipped
 chat-title cell (definition-id key, parent-query/summary fallback, malformed/
-root/no-query/missing handling, late name, unrelated-update isolation),
+root/no-query/missing handling, late name, unrelated-update isolation, the
+leading Active/Inactive status dot with its tooltip, accessible label,
+Session-list running fallback, and live status transition), the progress-list
+row state dots (Running/Done/Idle/External tooltip, accessible label, state
+class, token, Chinese labels, and visible label preservation),
 elapsed computation, selector equality for unrelated list/status facts,
 the one-second timer, its tab/document visibility pause/resume and cleanup,
 clock-isolated ticks, cached availability invalidation, the exact
@@ -408,6 +444,13 @@ this file's.
   renames `@deepseek-ai/dsh-client-ui-subagent`, this extra cell stops matching
   and the chat tabs keep their captured titles. The guide, plan, and this
   bundle's progress tab are unaffected.
+- **The chat tab status dot is two-state.** It marks Active while the child
+  Session runs and Inactive otherwise (including finished and idle children);
+  it does not distinguish Done from Idle, and a malformed title address shows
+  no dot. The dot's tooltip and accessible label are localized from the
+  bundle's Active/Inactive dictionary labels; agent names remain raw text.
+  Progress-list rows keep their four state dots (`Running`, `Done`, `Idle`,
+  `External`) with the same tooltip and accessible-label treatment.
 - The clock labels are language-neutral `m:ss` / `h:mm:ss`; elapsed precision is
   one second and only advances while a panel with a running row is mounted and
   both the progress tab and the page are visible.

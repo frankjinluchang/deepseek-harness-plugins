@@ -34,7 +34,7 @@ existing Session snapshots for every progress fact it shows.
 | Guide entry | `{ id: 'progress', order: 70, icon: own 16px glyph }` |
 | Tab body slot | `sidebar.right.pane.tab`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ chatPolicy, chatSource, chatAvailability })` |
 | Tab title slot | `sidebar.right.pane.tab.title`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'` |
-| Shipped chat tab title slot | `sidebar.right.pane.tab.title`, `key: '@deepseek-ai/dsh-client-ui-subagent'` (the shipped ui-subagent definition id, not its `subagentchat` kind and not this package id), no `locale`; names every tab of that shipped chat definition |
+| Shipped chat tab title slot | `sidebar.right.pane.tab.title`, `key: '@deepseek-ai/dsh-client-ui-subagent'` (the shipped ui-subagent definition id, not its `subagentchat` kind and not this package id), `locale: 'subagent-on-right-sidebar'` (for the Active/Inactive status label); names every tab of that shipped chat definition |
 | Settings cell | `plugins.bundle.config`, `key: 'dsh-subagent-on-right-sidebar'`, `locale: 'subagent-on-right-sidebar'`, `inject: () => ({ form })` |
 | Settings form namespace | `ctx.configForms.get('subagent-on-right-sidebar')` — the row id, **not** the package name |
 | Composer block API | `ctx.conversation.blocks.set(sessionId, { reason })` and `storeFor(sessionId)`; no conversation visual slot is registered |
@@ -63,11 +63,11 @@ requests only `react` from the module table):
 
 | Prop | Type | Fields used |
 | --- | --- | --- |
-| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]`; the shipped chat title cell also reads `byId[childId]?.parentId` as its no-query fallback and the parent's `subagentCatalog` entry `name` |
-| `useSessionStatus` | `SnapshotSelectorHook<SessionStatusSnapshot>` | `statuses.get(id)?.running` |
+| `useSessions` | `SnapshotSelectorHook<SessionListState>` | `phase`, `byId[id]`, `projectionsBySession[id]`; the shipped chat title cell also reads `byId[childId]?.parentId` as its no-query fallback, the parent's `subagentCatalog` entry `name`, and `byId[childId]?.running` as its status fallback |
+| `useSessionStatus` | `SnapshotSelectorHook<SessionStatusSnapshot>` | `statuses.get(id)?.running` — the progress panel's running leaves and the shipped chat title cell's child running leaf |
 | `useTabInfo` | standard slot hook | `tab.visible` — pauses the elapsed interval when the progress tab is hidden; the shipped chat title cell also reads `tab.title` (captured fallback) and `tab.contentId` |
 | `sessionId` | `SessionId` | the bound Session and walk root |
-| `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (33 keys, en/zh parity) |
+| `t` | `PropsLocale<'subagent-on-right-sidebar'>` | the page dictionary (33 keys, en/zh parity); the shipped chat title cell uses `group.active` / `group.idle` for its Active/Inactive status label |
 | injected `chatPolicy` | `createChatPolicy(...)` result | `canOpen(address)`, `open(address)` — independent of the chat setting |
 | injected `chatSource` | `ObservableSnapshot<boolean>` | `getSnapshot()`, `subscribe(listener)` — the panel notice's live hook; the same source drives the composer-block effect |
 | injected `chatAvailability` | address-keyed availability cache | `isAvailable(address)`, `getSnapshot()` (revision), `subscribe(listener)` — backs `chatPolicy.canOpen`, and the panel re-renders when the tab registry invalidates it |
@@ -250,6 +250,16 @@ The panel reads the durable Session list through
   first, Session-row fallback); else `done` when
   `subagentTiming.lastTurnCompleted === true`, else `idle`; `external` is its
   own state and never reports running.
+- Every row leads with a `dsors-dot dsors-dot-<state>` span in the same style as
+  the chat tab title dot: `role="img"`, a localized `title` tooltip and
+  `aria-label` reading the row state label (`state.running` / `state.done` /
+  `state.idle` / `state.external`, i.e. Running/Done/Idle/External),
+  `data-dsors-state="<state>"`, `data-dsors-dot`, no text children, and no
+  `aria-hidden`. The visible `dsors-state` label, the Active/Finished/Inactive
+  grouping, and the Done/Idle/External distinctions are unchanged. Running rows
+  use the business token, Done rows the success token, and Idle/External rows
+  the tertiary token (`.dsors-dot-running`, `.dsors-dot-done`, `.dsors-dot-idle`,
+  `.dsors-dot-external` in the panel stylesheet). Row names remain raw text.
 - Elapsed ms is `settledMs + max(0, end - active.since)` where `end` is `now`
   for a running child and `active.through` for a settled child; with no
   `active` interval it is `settledMs`. If the value depends on `now` (a
@@ -306,8 +316,11 @@ cross-plugin key names every tab of that shipped chat definition while leaving
 the guide, plan, and this bundle's progress tab alone; the bundle imports no DSH
 package and replaces no body, tab type, or open call.
 
-It receives the standard `useTabInfo` and `useSessions` hooks. It parses
-`tab.contentId` (prefix `dsh-resource://subagentchat/session/`) into the decoded
+It receives the standard `useTabInfo`, `useSessions`, and `useSessionStatus`
+hooks, and its registration shares this bundle's `subagent-on-right-sidebar`
+dictionary for the localized status label (`group.active` / `group.idle`,
+Active / Inactive). It parses `tab.contentId` (prefix
+`dsh-resource://subagentchat/session/`) into the decoded
 child id and the optional decoded `parent` query. Malformed addresses and
 parent values are guarded; with no usable parent query it falls back to
 `byId[childId]?.parentId`. It then reads the actual name from the direct
@@ -318,9 +331,20 @@ progress-panel name and title name use the same real-name rule
 and differ, `name` when there is no captured title, and the captured
 `tab.title` otherwise (never null). Root/no-query tabs with no parent,
 malformed addresses, missing parents or entries, one-shot/unknown entries, and
-blank names all keep the captured title; a late-arriving name updates. Its
-selector returns only one name string with string equality, so unrelated
-Session updates do not rerender the title.
+blank names all keep the captured title; a late-arriving name updates.
+
+It also leads with a status dot before the name. The child is Active when
+`(statuses.get(childId)?.running ?? sessions.byId[childId]?.running) === true`
+and Inactive otherwise — a two-state indicator: finished and idle children both
+read Inactive. The dot is rendered as a `role="img"` element whose `title`
+tooltip and `aria-label` read the localized Active/Inactive label, carries
+`data-dsors-state="running"` or `"idle"` and the progress panel's running/idle
+tokens, and precedes the name; the text format stays `name · tab.title`. A
+malformed address has no child id and renders no status dot. The name selector
+returns only one name string and the status selectors return only the child's
+running boolean (live status first, Session-list fallback), all with primitive
+equality, so unrelated Session-list or status updates do not rerender the
+title, while a late-arriving name or running-state change does.
 
 ## 4. Chat action policy
 
@@ -496,8 +520,9 @@ so this is not panel-only gating.
 - Shipped chat title: another
   `ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title' ...))`
   registers the extra title cell under the shipped ui-subagent definition id
-  `@deepseek-ai/dsh-client-ui-subagent`. Disposal removes only that
-  contribution; the shipped tab type and body are never replaced.
+  `@deepseek-ai/dsh-client-ui-subagent`, with `locale: 'subagent-on-right-sidebar'`
+  for its localized status label. Disposal removes only that contribution; the
+  shipped tab type and body are never replaced.
 - Settings cell: `ctx.effect(() => ctx.slots.inject('plugins.bundle.config' ...))`
   with the form resolved once from the row namespace.
 - Composer blocks: one `ctx.effect` subscribes to `chatSource`,
@@ -550,8 +575,10 @@ a bound.
   rerender the panel. Chat-tab availability is cached per address and
   invalidated by `ctx.sidebarRightTabs.subscribe`; `canOpen` does not re-claim
   on each row render. The shipped chat title cell selects only the direct
-  parent catalog's agent-name string with string equality; unrelated Session
-  updates do not rerender that title, while a late-arriving name does.
+  parent catalog's agent-name string and the child's running boolean leaves
+  (live status and Session-list fallback) with primitive equality; unrelated
+  Session or status updates do not rerender that title, while a late-arriving
+  name or running-state change does.
 - The composer-block effect scans `byId` on each list emission (the target
   identity check), but per-target store lookup, subscription, and
   reconciliation run only when the ordered target set, off/on state,

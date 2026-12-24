@@ -15,9 +15,10 @@
  * WHAT it shows
  * Every reachable local descendant of the current Session, recursively, plus
  * external sub-agents as read-only rows. Active rows come first, then finished
- * rows, then inactive/external rows; each row shows its state, elapsed time,
- * and token total, and — when the parent catalog carries one — the agent name
- * first, then the creation description (`name · description`). A completed
+ * rows, then inactive/external rows; each row leads with a status dot whose
+ * tooltip and accessible label localize the row state, shows its state, elapsed
+ * time, and token total, and — when the parent catalog carries one — the agent
+ * name first, then the creation description (`name · description`). A completed
  * sub-agent stays visible so the list remains useful after it stops. Rows are
  * derived from the snapshots without mutating them.
  *
@@ -25,10 +26,12 @@
  * Besides the progress tab's own title, the bundle contributes one extra title
  * cell keyed by the shipped ui-subagent tab definition id. This is a deliberate
  * string-only coupling to that shipped definition, not an import or a tab-type
- * takeover: all tabs of that shipped definition show the agent name first and
- * the captured title second (because the chip masks its tail), falling back to
- * the captured title whenever no name resolves. The shipped tab type, chat
- * body, and open path remain DSH's.
+ * takeover: all tabs of that shipped definition show a leading status dot
+ * (Active while the child Session runs, Inactive otherwise; tooltip and
+ * accessible label localized), then the agent name first and the captured
+ * title second (because the chip masks its tail), falling back to the captured
+ * title whenever no name resolves. The shipped tab type, chat body, and open
+ * path remain DSH's.
  *
  * CHAT LOCK AND OPEN ACTION
  * `apply(ctx, config)` receives the row's shared volatile Config as
@@ -101,6 +104,8 @@ window.__ModuleLoader__.load({
     };
     /** Fallback reader when a bare mount omits the slot framework's tab-info hook. */
     function readNoTabInfo() { return undefined; }
+    /** Fallback reader when a bare title mount omits the slot framework's status hook. */
+    function readNoStatus(selector) { return selector(undefined); }
     /** Empty Sessions snapshot for a bare title mount that omits the standard hook. */
     const NO_SESSIONS_SNAPSHOT = { byId: {}, projectionsBySession: {} };
     /** Fallback reader when a bare title mount omits the standard Sessions hook. */
@@ -512,6 +517,45 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      */
     function sameTitleName(a, b) {
       return a === b;
+    }
+
+    /**
+     * Select only the child's Session-list running leaf for one shipped chat
+     * tab. It is the fallback when no live status entry exists, matching the
+     * progress panel's `statusRunning ?? summaryRunning` rule.
+     * @param {{ childId: string, parentId?: string } | undefined} target - parsed tab content.
+     * @returns {(sessions: object) => boolean | undefined} selector.
+     */
+    function createChatTitleRunningSelector(target) {
+      return function selector(sessions) {
+        if (target === undefined || target === null) return undefined;
+        const row = sessions?.byId?.[target.childId];
+        return row !== undefined && row !== null && typeof row.running === 'boolean' ? row.running : undefined;
+      };
+    }
+
+    /**
+     * Select only the child's live running leaf from the Session status table.
+     * A primitive selection keeps unrelated status updates from rerendering the
+     * title chip; the caller falls back to the Session-list running leaf.
+     * @param {{ childId: string, parentId?: string } | undefined} target - parsed tab content.
+     * @returns {(statuses: object) => boolean | undefined} selector.
+     */
+    function createChatTitleStatusSelector(target) {
+      return function selector(statuses) {
+        if (target === undefined || target === null) return undefined;
+        if (statuses === null || statuses === undefined || typeof statuses.get !== 'function') return undefined;
+        return statuses.get(target.childId)?.running;
+      };
+    }
+
+    /**
+     * @param {boolean | undefined} a - previous selected running leaf.
+     * @param {boolean | undefined} b - next selected running leaf.
+     * @returns {boolean} whether the selected running leaf is unchanged.
+     */
+    function sameTitleFlag(a, b) {
+      return Object.is(a, b);
     }
 
     /**
@@ -1019,6 +1063,9 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      * Render one progress row. A local child with an available chat type is a
      * button regardless of the chat setting; otherwise (external child or chat
      * type unavailable) the same row renders as plain read-only content.
+     * The leading status dot matches the chat tab title dot: an 8px state-colored
+     * circle with a localized `title` tooltip and a `role="img"` `aria-label`
+     * carrying the row's state (Running/Done/Idle/External), and no text children.
      * @param {object} row - merged row with cached openability.
      * @param {object} chatPolicy - row-open policy.
      * @param {Function} t - namespace translator.
@@ -1052,7 +1099,15 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         ...(row.depth > 0 ? { style: { paddingLeft: `${8 + row.depth * 14}px` } } : {}),
       };
       const children = [
-        h('span', { key: 'dot', className: `dsors-dot dsors-dot-${row.state}`, 'aria-hidden': true }),
+        h('span', {
+          key: 'dot',
+          className: `dsors-dot dsors-dot-${row.state}`,
+          role: 'img',
+          'aria-label': stateLabel,
+          title: stateLabel,
+          'data-dsors-dot': '',
+          'data-dsors-state': row.state,
+        }),
         h('span', { key: 'label', className: 'dsors-label' }, row.label),
         h('span', { key: 'state', className: 'dsors-state' }, stateLabel),
         h('span', { key: 'meta', className: 'dsors-meta' }, meta),
@@ -1239,15 +1294,22 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
      * Live chip title for every tab of the shipped ui-subagent chat definition.
      * The cell is keyed by that definition's id (not its kind, and not this
      * package's id), so it names all tabs of the shipped chat type without
-     * replacing its body or open path. It shows the catalog name first and the
-     * captured title second because the DockKit chip masks the tail; it falls
-     * back to the captured title whenever the name does not resolve.
+     * replacing its body or open path. It leads with a status dot before the
+     * name: the live status running leaf (else the Session-list running leaf)
+     * marks Active while the child Session runs and Inactive otherwise; the dot
+     * carries the localized tooltip and accessible label. It then shows the
+     * catalog name first and the captured title second because the DockKit chip
+     * masks the tail, falling back to the captured title whenever the name does
+     * not resolve. Malformed addresses carry no status dot, and the text format
+     * stays `name · captured title` (never null).
      * @param {object} props - standard title-slot props.
      * @param {Function} [props.useTabInfo] - tab-info hook.
      * @param {Function} [props.useSessions] - Sessions selector hook.
-     * @returns {string} the chip text, never null.
+     * @param {Function} [props.useSessionStatus] - live Session status selector hook.
+     * @param {Function} [props.t] - localized copy for this namespace.
+     * @returns {Array | string} the status dot and chip text, or the text alone.
      */
-    function SubagentChatTitle({ useTabInfo, useSessions }) {
+    function SubagentChatTitle({ useTabInfo, useSessions, useSessionStatus, t }) {
       const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : readNoTabInfo;
       const tabInfo = readTabInfo();
       const tab = tabInfo?.tab;
@@ -1258,12 +1320,53 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       );
       const readSessions = typeof useSessions === 'function' ? useSessions : readNoSessions;
       const name = readSessions(nameSelector, sameTitleName);
+      const runningSelector = useMemo(
+        () => createChatTitleRunningSelector(target),
+        [target?.childId],
+      );
+      const summaryRunning = readSessions(runningSelector, sameTitleFlag);
+      const statusSelector = useMemo(
+        () => createChatTitleStatusSelector(target),
+        [target?.childId],
+      );
+      const readStatus = typeof useSessionStatus === 'function' ? useSessionStatus : readNoStatus;
+      const liveRunning = readStatus(statusSelector, sameTitleFlag);
+      const running = (liveRunning ?? summaryRunning) === true;
       const captured = typeof tab?.title === 'string' ? tab.title : '';
+      let text;
       if (name !== undefined) {
-        if (captured === '') return name;
-        if (name !== captured) return `${name} · ${captured}`;
+        if (captured === '') text = name;
+        else if (name !== captured) text = `${name} · ${captured}`;
+        else text = captured;
+      } else {
+        text = captured;
       }
-      return captured;
+      if (target === undefined) return text;
+      const stateLabel = typeof t === 'function'
+        ? t(running ? 'group.active' : 'group.idle')
+        : (running ? 'Active' : 'Inactive');
+      return [
+        h('span', {
+          key: 'status',
+          className: `dsors-tab-status dsors-dot ${running ? 'dsors-dot-running' : 'dsors-dot-idle'}`,
+          role: 'img',
+          'aria-label': stateLabel,
+          title: stateLabel,
+          'data-dsors-tab-status': '',
+          'data-dsors-state': running ? 'running' : 'idle',
+          'data-dsors-active': running ? 'true' : 'false',
+          style: {
+            flex: 'none',
+            width: '8px',
+            height: '8px',
+            borderRadius: '50%',
+            backgroundColor: running
+              ? 'var(--dsw-alias-state-business-primary)'
+              : 'var(--dsw-alias-label-tertiary)',
+          },
+        }),
+        h('span', { key: 'text', style: { minWidth: 0 } }, text),
+      ];
     }
 
     /** The client plugin object the module loader mounts. */
@@ -1573,9 +1676,11 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         // Cross-plugin title cell for the shipped ui-subagent chat definition.
         // Keyed by its definition id (not its kind), it affects every tab of
         // that shipped type and nothing else; no import, body, or open change.
+        // It shares this bundle's dictionary for the Active/Inactive label.
         ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab.title',
           key: CHAT_TAB_ID,
+          locale: NS,
         }, SubagentChatTitle)), 'dsh-subagent-on-right-sidebar: chat tab title');
 
         // The settings cell edits the `subagent-on-right-sidebar` row's

@@ -1159,7 +1159,7 @@ function mountSettings(options = {}) {
 
 /**
  * Mount one real title-slot component selected by its registration key.
- * @param {object} [options] - language, registration key, tab record, sessions, and config overrides.
+ * @param {object} [options] - language, registration key, tab record, sessions, statuses, and config overrides.
  * @returns {object} the mounted title double plus its drivers.
  */
 function mountTitle(options = {}) {
@@ -1173,6 +1173,7 @@ function mountTitle(options = {}) {
     ? input => input
     : ctx.locale.bind(entryItem.options.locale)
   const sessionList = ctx.state.sessionList
+  const statusStore = fakeStatusList(options.statuses ?? new Map())
   const tab = options.tab ?? { title: '' }
   const useTabInfo = () => ({ tab })
   const useSessions = (selector, equality) => react.React.useSyncExternalStoreWithSelector(
@@ -1182,13 +1183,20 @@ function mountTitle(options = {}) {
     typeof selector === 'function' ? selector : state => state,
     equality,
   )
+  const useSessionStatus = (selector, equality) => react.React.useSyncExternalStoreWithSelector(
+    statusStore.subscribe,
+    statusStore.getSnapshot,
+    undefined,
+    typeof selector === 'function' ? selector : statuses => statuses,
+    equality,
+  )
   let titleRenders = 0
   const Title = props => {
     titleRenders += 1
     return entryItem.component(props)
   }
   const injected = typeof entryItem.options.inject === 'function' ? entryItem.options.inject() : {}
-  const instance = react.mount(Title, { t, useTabInfo, useSessions, ...injected })
+  const instance = react.mount(Title, { t, useTabInfo, useSessions, useSessionStatus, ...injected })
   return {
     ctx,
     entry: entryItem,
@@ -1198,6 +1206,8 @@ function mountTitle(options = {}) {
     text: () => renderedText(instance.tree),
     titleRenders: () => titleRenders,
     setSessions: next => ctx.setSessions(next),
+    setStatuses: next => statusStore.set(next),
+    statusNode: () => findAll(instance.tree, node => node.props?.['data-dsors-tab-status'] !== undefined)[0],
   }
 }
 
@@ -1550,7 +1560,8 @@ await check('apply registers the keyed body, both title cells, and the settings 
   assert.equal(settings.options.key, manifest.name, 'the settings cell is keyed by the package name')
   assert.equal(body.options.locale, 'subagent-on-right-sidebar')
   assert.equal(title.options.locale, 'subagent-on-right-sidebar')
-  assert.equal(chatTitle.options.locale, undefined, 'the shipped chat title cell needs no localized dictionary')
+  assert.equal(chatTitle.options.locale, 'subagent-on-right-sidebar',
+    'the shipped chat title cell shares the bundle dictionary for its Active/Inactive label')
   assert.equal(settings.options.locale, 'subagent-on-right-sidebar')
   assert.deepEqual(ctx.state.formNamespaces, ['subagent-on-right-sidebar'],
     'the settings form namespace is the row id, not the package name')
@@ -1818,6 +1829,48 @@ await check('rows show state, elapsed time, and token totals from the snapshot',
   assert.ok(textExt.includes('External'))
   assert.ok(textExt.includes('Remote agent'))
   assert.equal(textExt.includes('tokens'), false)
+})
+
+await check('list rows lead with state dots whose localized tooltip and accessible label match the tab-title style', () => {
+  const ui = mount()
+  const dotOf = (view, id) => findAll(view.row(id), node => node.props?.['data-dsors-dot'] !== undefined)[0]
+  const stateTextOf = id => renderedText(findAll(ui.row(id), node => node.props?.className === 'dsors-state')[0])
+  const expected = [
+    ['s-a', 'running', 'Running'],
+    ['s-c', 'running', 'Running'],
+    ['s-b', 'done', 'Done'],
+    ['s-d', 'idle', 'Idle'],
+    ['s-ext', 'external', 'External'],
+  ]
+  for (const [id, state, label] of expected) {
+    const dot = dotOf(ui, id)
+    assert.ok(dot !== undefined, `${id} must have a leading status dot`)
+    assert.equal(dot.type, 'span')
+    assert.equal(dot.props.role, 'img', `${id} dot must carry an image role for its accessible label`)
+    assert.equal(dot.props['aria-label'], label, `${id} dot accessible label must be its state`)
+    assert.equal(dot.props.title, label, `${id} dot tooltip must be its state`)
+    assert.equal(dot.props['data-dsors-state'], state)
+    assert.equal(dot.props['aria-hidden'], undefined, `${id} dot must expose its label to assistive tech`)
+    assert.ok(dot.props.className.includes('dsors-dot'), `${id} dot must reuse the panel dot class`)
+    assert.ok(dot.props.className.includes(`dsors-dot-${state}`), `${id} dot must carry its state color class`)
+    assert.equal(dot.children.length, 0, `${id} dot must have no text children`)
+    assert.equal(stateTextOf(id), label, `${id} visible state label must stay`)
+  }
+  // Grouping, order, names, and the open accessible name stay as before.
+  assert.deepEqual(ui.rows().map(row => row.props['data-dsors-id']), ['s-a', 's-c', 's-b', 's-d', 's-ext'])
+  assert.deepEqual(findAll(ui.tree(), node => node.type === 'h3').map(node => renderedText(node)),
+    ['Active', 'Finished', 'Inactive'])
+  assert.equal(ui.row('s-a').props['aria-label'],
+    'Open Build the widget in the right sidebar: Running, 1:05, 175 tokens')
+
+  // Non-button rows carry the same labeled dot, and Chinese localizes all four states.
+  const zh = mount({ language: 'zh' })
+  for (const [id, label] of [['s-a', '运行中'], ['s-b', '已完成'], ['s-d', '空闲'], ['s-ext', '外部']]) {
+    const dot = dotOf(zh, id)
+    assert.equal(dot.props['aria-label'], label, `${id} zh accessible label drifted`)
+    assert.equal(dot.props.title, label, `${id} zh tooltip drifted`)
+  }
+  assert.equal(zh.row('s-ext').type, 'div')
 })
 
 await check('rows show the agent name first, then the description on one line', () => {
@@ -2112,6 +2165,9 @@ await check('panel selectors ignore unrelated list and status facts and update r
     ui.setStatuses(stopped)
     assert.ok(ui.panelRenders() > relevantRenders, 'a changed running leaf must rerender the panel')
     assert.equal(ui.row('s-a').props['data-dsors-state'], 'idle')
+    const stoppedDot = findAll(ui.row('s-a'), node => node.props?.['data-dsors-dot'] !== undefined)[0]
+    assert.equal(stoppedDot.props['aria-label'], 'Idle', 'a status-only change must update the dot label')
+    assert.equal(stoppedDot.props.title, 'Idle')
     assert.equal(ui.ctx.state.claimCalls.length, initialClaims, 'a status-only rerender must not claim')
 
     const beforeCatalog = ui.ctx.state.claimCalls.length
@@ -2273,7 +2329,7 @@ await check('the shipped chat tab title shows the agent name first and falls bac
   const sessions = chatTitleSessions({ name: 'researcher' })
   const named = mountTitle({ key: CHAT_TAB_ID, sessions, tab: { title: 'Captured title', contentId: address('s-named') } })
   assert.equal(named.text(), 'researcher · Captured title', 'the agent name must come before the captured title')
-  assert.ok(named.text().startsWith('researcher '), 'the chip must lead with the name so the tail can mask')
+  assert.ok(named.text().startsWith('researcher '), 'the title text must lead with the name so the tail can mask')
 
   const alternate = chatTitleSessions({ name: 'researcher' })
   alternate.projectionsBySession['s-alt'] = {
@@ -2348,6 +2404,164 @@ await check('the shipped chat tab title updates on a late-arriving name but igno
 
     ui.setSessions(chatTitleSessions({ name: '   ' }))
     assert.equal(ui.text(), 'Captured title', 'the name disappearing must fall back to the captured title')
+  } finally {
+    ui.instance.unmount()
+  }
+})
+
+await check('the shipped chat tab title leads with an Active/Inactive status dot whose tooltip and accessible label localize', () => {
+  const contentId = child =>
+    `dsh-resource://subagentchat/session/${encodeURIComponent(child)}?parent=${encodeURIComponent(ROOT)}&mode=continuable`
+  const sessions = chatTitleSessions({ name: 'researcher' })
+  const tab = { title: 'Captured title', contentId: contentId('s-named') }
+
+  const active = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab,
+    statuses: new Map([['s-named', { running: true }]]),
+  })
+  try {
+    const dot = active.statusNode()
+    assert.ok(dot !== undefined, 'a running child must show a status dot')
+    assert.equal(dot.props.role, 'img', 'the status dot must carry an image role for its accessible label')
+    assert.equal(dot.props['aria-label'], 'Active', 'the accessible label must read Active while running')
+    assert.equal(dot.props.title, 'Active', 'the tooltip must read Active while running')
+    assert.equal(dot.props['data-dsors-state'], 'running')
+    assert.equal(dot.props['data-dsors-active'], 'true')
+    assert.ok(dot.props.className.includes('dsors-dot-running'), 'the running dot must reuse the panel dot class')
+    assert.equal(dot.props.style.backgroundColor, 'var(--dsw-alias-state-business-primary)',
+      'the running dot must use the panel running token')
+    assert.equal(active.text(), 'researcher · Captured title',
+      'the text format must stay name · captured title with no status word mixed in')
+    const tree = active.tree()
+    assert.ok(Array.isArray(tree) && tree[0]?.props?.['data-dsors-tab-status'] === '',
+      'the status dot must render before the title text')
+  } finally {
+    active.instance.unmount()
+  }
+
+  const inactive = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab,
+    statuses: new Map([['s-named', { running: false }]]),
+  })
+  try {
+    const dot = inactive.statusNode()
+    assert.equal(dot.props['aria-label'], 'Inactive', 'the accessible label must read Inactive when not running')
+    assert.equal(dot.props.title, 'Inactive', 'the tooltip must read Inactive when not running')
+    assert.equal(dot.props['data-dsors-state'], 'idle')
+    assert.equal(dot.props['data-dsors-active'], 'false')
+    assert.ok(dot.props.className.includes('dsors-dot-idle'), 'the inactive dot must reuse the panel dot class')
+    assert.equal(dot.props.style.backgroundColor, 'var(--dsw-alias-label-tertiary)',
+      'the inactive dot must use the panel idle token')
+    assert.equal(inactive.text(), 'researcher · Captured title')
+  } finally {
+    inactive.instance.unmount()
+  }
+
+  // Without a live status entry the Session-list running leaf is the fallback,
+  // and an explicit live false overrides a true list leaf.
+  const summaryRunning = chatTitleSessions({ name: 'researcher' })
+  summaryRunning.byId['s-named'].running = true
+  const fallback = mountTitle({ key: CHAT_TAB_ID, sessions: summaryRunning, tab })
+  try {
+    assert.equal(fallback.statusNode().props['aria-label'], 'Active',
+      'the Session-list running leaf must be the fallback')
+  } finally {
+    fallback.instance.unmount()
+  }
+  const overridden = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions: summaryRunning,
+    tab,
+    statuses: new Map([['s-named', { running: false }]]),
+  })
+  try {
+    assert.equal(overridden.statusNode().props['aria-label'], 'Inactive',
+      'a live not-running status must override a running Session-list leaf')
+  } finally {
+    overridden.instance.unmount()
+  }
+
+  // A child missing from both stores is inactive; a malformed address has no
+  // child to mark and keeps its captured title with no dot.
+  const missing = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab: { title: 'Missing entry', contentId: contentId('s-absent') },
+  })
+  try {
+    assert.equal(missing.statusNode().props['aria-label'], 'Inactive',
+      'a missing child summary must fall back to Inactive')
+  } finally {
+    missing.instance.unmount()
+  }
+  const malformed = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions,
+    tab: { title: 'Malformed', contentId: 'not-a-chat-address' },
+  })
+  try {
+    assert.equal(malformed.statusNode(), undefined, 'a malformed address must not invent a status dot')
+    assert.equal(malformed.text(), 'Malformed')
+  } finally {
+    malformed.instance.unmount()
+  }
+
+  // The dictionary's Active/Inactive labels localize in Chinese.
+  const zhActive = mountTitle({
+    key: CHAT_TAB_ID,
+    language: 'zh',
+    sessions,
+    tab,
+    statuses: new Map([['s-named', { running: true }]]),
+  })
+  try {
+    assert.equal(zhActive.statusNode().props['aria-label'], '运行中')
+    assert.equal(zhActive.statusNode().props.title, '运行中')
+    assert.equal(zhActive.text(), 'researcher · Captured title')
+  } finally {
+    zhActive.instance.unmount()
+  }
+  const zhInactive = mountTitle({
+    key: CHAT_TAB_ID,
+    language: 'zh',
+    sessions,
+    tab,
+    statuses: new Map([['s-named', { running: false }]]),
+  })
+  try {
+    assert.equal(zhInactive.statusNode().props['aria-label'], '未运行')
+    assert.equal(zhInactive.statusNode().props.title, '未运行')
+  } finally {
+    zhInactive.instance.unmount()
+  }
+})
+
+await check('the shipped chat tab title updates its status dot live but ignores unrelated status updates', () => {
+  const contentId = 'dsh-resource://subagentchat/session/s-named?parent=s-root&mode=continuable'
+  const ui = mountTitle({
+    key: CHAT_TAB_ID,
+    sessions: chatTitleSessions({ name: 'researcher' }),
+    tab: { title: 'Captured title', contentId },
+    statuses: new Map([['s-named', { running: true }]]),
+  })
+  try {
+    assert.equal(ui.statusNode().props['aria-label'], 'Active')
+    const before = ui.titleRenders()
+    ui.setStatuses(new Map([
+      ['s-named', { running: true }],
+      ['s-other', { running: true }],
+    ]))
+    assert.equal(ui.titleRenders(), before, 'unrelated status updates must not rerender the title')
+    assert.equal(ui.statusNode().props['aria-label'], 'Active')
+
+    ui.setStatuses(new Map([['s-named', { running: false }]]))
+    assert.ok(ui.titleRenders() > before, 'a running-state change must rerender the title')
+    assert.equal(ui.statusNode().props['aria-label'], 'Inactive')
+    assert.equal(ui.text(), 'researcher · Captured title')
   } finally {
     ui.instance.unmount()
   }
@@ -2669,6 +2883,8 @@ await check('README files and metadata describe the progress tab, native compose
     'entry.name', 'entry.label', 'displayTitle', 'late-arriving name',
     'Child-chat tab title', '@deepseek-ai/dsh-client-ui-subagent',
     'name · captured title', 'cross-plugin', 'never localized',
+    'status dot', 'tooltip', 'role="img"', 'data-dsors-state', 'Active', 'Inactive',
+    'Row state dots', 'Running', 'Done', 'Idle', 'External', 'Done/Idle/External',
   ]) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
@@ -2690,6 +2906,8 @@ await check('README files and metadata describe the progress tab, native compose
     'entry.name', 'entry.label', 'displayTitle', '延迟到达的名称',
     '子代理聊天标签页标题', '@deepseek-ai/dsh-client-ui-subagent',
     '名称 · 捕获标题', '跨插件', '不本地化',
+    '状态圆点', '工具提示', '无障碍标签', 'role="img"', 'data-dsors-state', '运行中', '未运行',
+    '行状态圆点', '已完成/空闲/外部',
   ]) {
     assert.ok(readmeZh.includes(needle), `README.zh.md is missing "${needle}"`)
   }
@@ -2711,6 +2929,8 @@ await check('README files and metadata describe the progress tab, native compose
     'Turning the bundle off removes the tab type, its composer blocks',
     'agent name first', 'sub-agent chat tab titles also lead with the agent name',
     'extra chat-tab title cell',
+    'status dot', 'tooltip', 'Active', 'Inactive',
+    'list rows', 'state-colored status dot', 'Running/Done/Idle/External',
   ]) {
     assert.ok(localeEn.meta.description.includes(needle), `en meta.description is missing "${needle}"`)
   }
@@ -2727,6 +2947,8 @@ await check('README files and metadata describe the progress tab, native compose
     '停用插件包会移除该标签类型、其输入框屏蔽与设置单元格',
     '优先显示代理名称', '子代理聊天标签页标题也会先显示代理名称',
     '额外的聊天标签页标题单元格',
+    '状态圆点', '工具提示', '无障碍标签', '运行中', '未运行',
+    '列表行', '状态色圆点', '运行中/已完成/空闲/外部',
   ]) {
     assert.ok(localeZh.meta.description.includes(needle), `zh meta.description is missing "${needle}"`)
   }
@@ -2762,6 +2984,10 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and nati
     'definition id', 'cross-plugin', 'tab.contentId', 'tab.title', 'parentId',
     'entry.name', 'displayTitle', 'name · description', 'name · tab.title',
     'late-arriving name', 'never null', 'unrelated Session',
+    'status dot', 'tooltip', 'role="img"', 'data-dsors-state',
+    'group.active', 'group.idle', 'two-state', 'Active', 'Inactive',
+    'data-dsors-dot', 'dsors-dot-done', 'state.running', 'state.done', 'state.idle',
+    'state.external', 'Done/Idle/External',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }
