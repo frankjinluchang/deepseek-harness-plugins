@@ -164,7 +164,7 @@ eleven. An untouched list is never rewritten by a route card, so a save cannot s
 while the string branch admits any non-empty provider-specific code, and `.min(1)` rejects an empty array;
 the resolver additionally rejects empty strings and duplicates (`retry-policy.ts:177-185`) — no layer
 checks membership. The executor compares exact code strings
-(`packages/llm/llm-retry/src/index.ts:213`). The six-code default is this plugin's own policy, not an
+(`packages/llm/llm-retry/src/index.ts:207`). The six-code default is this plugin's own policy, not an
 upstream limit; the eleven-code list is what this page offers, and a hand-stored code outside it is dropped
 from the draft only when the code list is actually rewritten (a route card writes only touched leaves; the
 global card's Save always rewrites its six default leaves, so it normalizes the plugin's own preset).
@@ -172,8 +172,8 @@ global card's Save always rewrites its six default leaves, so it normalizes the 
 **Never add `CONTEXT_WINDOW_EXCEEDED` or `IMAGE_OFFLOAD_REQUIRED`.** In `normal` mode a listed code is
 retried **before** the executor delegates to `next()`, so the failure never reaches the handlers that
 actually fix those cases — `compaction-basic`
-(`packages/compaction/compaction-basic/src/index.ts:240-244`) and `compaction-image-offload`
-(`packages/compaction/compaction-image-offload/src/index.ts:28`). Retrying them would burn attempts
+(`packages/compaction/compaction-basic/src/index.ts:241-250`) and `compaction-image-offload`
+(`packages/compaction/compaction-image-offload/src/index.ts:30`). Retrying them would burn attempts
 instead of compacting or offloading; they are deliberately not offered.
 
 ### Saving the global card
@@ -337,7 +337,7 @@ future DSH release may supersede it.
   patch next to its `package.json`). A row whose config a home patch overrides is written into the home
   patch instead (DSH `0.3.0`+). The plugin stores nothing itself.
 - A retry-policy change is meant for the **next model request**, with **no backend restart**: every
-  route's policy is captured at **registration** (`packages/llm/llm/src/index.ts:419-441`), and each
+  route's policy is captured at **registration** (`packages/llm/llm/src/index.ts:427-446`), and each
   provider re-registers its routes when the loader reports a changed volatile value (after a settings
   save). `llm-deepseek`/`llm-deepseek-account` do that in `llm-deepseek/src/host.ts:84-93`;
   `llm-pi-ai` includes `retryPolicy` in its registration facts and re-registers on
@@ -404,7 +404,7 @@ is the escape hatch. Only the first valid decision counts — a stale tab cannot
 The bar is host-authenticated and reachable only through the plugin's own `POST`+JSON route; headless or
 CLI runs and crash-closed turns never see it and fall back to the old behavior. A retried call may repeat
 side effects if the model re-issues the same tool calls, and the bar shows the provider, not the model
-(the failure payload carries no model field).
+(the retry desk keeps only the provider and failure fields).
 
 ## Troubleshooting
 
@@ -468,7 +468,7 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 Run from this repository's root (or from the plugin directory with the same variable exported). The
 suite is hermetic — plain Node, `node:assert/strict`, fake Context/form/React doubles in `node:vm`, no
 network, no server, no file writes — and resolves the **real** `@deepseek-ai/schemastery`, the
-vendored Cordis 4.2.2-alpha.3, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
+vendored Cordis 4.3.1-alpha.1, and the upstream `retry-policy.ts` through `$DSH_HARNESS_CHECKOUT`, so a schema,
 runtime, or constant drift fails loudly.
 It checks the manifest and bundle patch, the Host `Config` accept/reject matrix, the `validateTune()`
 rules, `apply()`, the client registration (one `plugins.bundle.config` cell keyed by the package name
@@ -540,12 +540,14 @@ The full list is in [CONTRACT.md](CONTRACT.md); the ones a user is most likely t
   outcome.
 - **A manual retry can repeat side effects.** Earlier tool results stay in the history, but the retried
   call may re-issue the same tool calls and execute them again; the feature does not deduplicate.
-- **The failure payload has no model field.** The bar shows the provider plus the failure code and
-  message, not the model.
+- **The retry bar shows no model.** The bar shows the provider plus the failure code and message,
+  not the model; the request-finish payload's `config` does carry `config.model`
+  (`packages/llm/llm/src/call-config.ts:30-33`), but the retry desk does not keep it.
 - **Per route, not per model.** DSH captures one retry policy per **provider route** when the adapter
-  registers it (`packages/llm/llm/src/index.ts:432-438`, `packages/llm/llm/src/retry-policy.ts:80-81`), and the agent/request-finish payload
-  carries the provider in `config.provider` but no model (`packages/core/agent/src/runtime-types.ts:171`). A per-model
-  override would be stored and rendered but never applied, so the page does not offer one.
+  registers it (`packages/llm/llm/src/index.ts:440-445`, `packages/llm/llm/src/retry-policy.ts:80-81`),
+  keyed on the provider only. The request-finish payload's `config` does carry both `config.provider`
+  and `config.model` (`packages/core/agent/src/runtime-types.ts:171`; `packages/llm/llm/src/call-config.ts:30-33`),
+  but a per-model override would be stored and rendered and never applied, so the page does not offer one.
 - **Dormant routes, routes without a settings namespace, and routes whose namespace is not served are
   not listed and not pickable.** Without a live config form their deviation cannot be proven, and
   writing a timeout leaf would materialize a partial provider profile and could activate a dormant

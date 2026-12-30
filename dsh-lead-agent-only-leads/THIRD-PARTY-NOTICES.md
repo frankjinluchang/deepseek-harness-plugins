@@ -6,12 +6,18 @@ plugins embed and the license that applies to it.
 
 ## DeepSeek Harness — MIT
 
-`dsh-lead-agent-only-leads/cordis.patch.yml` embeds the plan-mode system-prompt section of DeepSeek
-Harness, reproduced unchanged: 11 lines, 2,361 bytes, sha256
-`eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`.
+`dsh-lead-agent-only-leads/cordis.patch.yml` adapts the 11-line plan-mode system-prompt section of
+DeepSeek Harness: its third paragraph is replaced by this plugin's documented Timeline-routing override,
+and the other paragraphs are reproduced unchanged. As embedded (11 lines): 2,610 bytes without a
+trailing LF (sha256
+`f13bccea2cc4c416527fa57e14d0ba9d90d2a15ee10df383f755c308c459f29d`) or 2,611 bytes with a trailing LF
+(sha256 `a4e1527d6e4b0edb9abdac0d8598687cb59bb4de9d86e3a450c5402f2021129e`).
 
-Provenance: `packages/bundle/web-app/presets/standard.patch.yml:60` of the DeepSeek Harness repository
-(the same text also appears at `ptc.patch.yml:58` and `cordis.patch.yml:54` of that repository).
+Provenance: `packages/bundle/web-app/presets/standard.patch.yml:65` of the DeepSeek Harness repository
+(the unchanged upstream text also appears at `packages/bundle/web-app/presets/ptc.patch.yml:64` and
+`packages/bundle/base/cordis.patch.yml:382` of that repository); upstream it is 2,361 bytes without a
+trailing LF (sha256 `8b0eb8781e632179d861645688dedb1302e5b3aca904d7579f1adb1d02a2dd62`) or 2,362 bytes
+with one (sha256 `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`).
 DeepSeek Harness is licensed under the MIT License, reproduced in full below (source: the DeepSeek
 Harness `LICENSE` file, sha256
 `ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be`). The MIT License applies to that

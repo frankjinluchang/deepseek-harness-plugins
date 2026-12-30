@@ -16,9 +16,9 @@
  * step by the offline suite). The bundle seeds nothing: with no stored value the
  * tuner runs those code defaults, and the note above the fields says so. A field
  * whose code default is a concrete number but whose schema carries no
- * `.default()` (`retainRatio`) shows that effective default as the input's
- * placeholder while the empty value still means "unset upstream" — see
- * `DEFAULT_RETAIN_RATIO`.
+ * `.default()` (`retainRatio`, `headroomTokens`, and the derived `maxTokens` and
+ * `minSummaryTokens`) shows the value in force as the input's placeholder while
+ * the empty value still means "unset upstream" — see `DEFAULT_RETAIN_RATIO`.
  *
  * Plain browser bundle (no build step): it self-registers with the page's
  * module loader and requests React, the only module-table entry it needs.
@@ -36,8 +36,10 @@
  * and then submitted as a single `form.mutate(ops, revision)`, so a concurrent
  * writer that moved the revision is refused instead of half-applied.
  * A blank optional field is submitted as an `unset` op, because the tuner's own
- * schema deliberately gives `retainRatio`, `retainTokens` and `maxTokens` no
- * default: materializing one would make the XOR undetectable.
+ * schema deliberately gives `retainRatio`, `retainTokens`, `headroomTokens` and
+ * `maxTokens` no default: materializing one would make the XOR undetectable and
+ * would erase the configured-vs-default headroom distinction that decides
+ * upstream's `maxTokens` (`config.ts:110`).
  * `mutate` resolves `false` on a Host refusal; the controller then performs its
  * own recovery read, so this page only surfaces the refusal and re-seeds from
  * whatever the Host reports next.
@@ -76,15 +78,16 @@ window.__ModuleLoader__.load({
      * `TUNE_KEYS` order, each with its client-side input shape and numeric bound
      * (`ratio` -> `step(0.01).min(0.01).max(1)`, `integer` -> `step(1).min(min)`).
      * A blank field is submitted as `unset`; `retainRatio`, `retainTokens`,
-     * `maxTokens` and `minSummaryTokens` are legitimately blank (no schema
-     * default), and `retainRatio` carries its unset default as a placeholder.
+     * `headroomTokens`, `maxTokens` and `minSummaryTokens` are legitimately
+     * blank (no schema default), and each blank field carries the value in
+     * force as a placeholder.
      * `default` mirrors the host `OPTION_SPECS` code default (`index.js`
      * `OPTION_SPECS`, cited per entry) — only `react` may be required; `undefined`
      * = unset upstream.
      */
     const FIELDS = [
-      { key: 'thresholdRatio', kind: 'ratio', default: 0.8 },
-      { key: 'headroomTokens', kind: 'integer', min: 0, default: 65_536 },
+      { key: 'thresholdRatio', kind: 'ratio', default: 0.9 },
+      { key: 'headroomTokens', kind: 'integer', min: 0, default: 32_768 },
       { key: 'retainTail', kind: 'boolean', default: false },
       { key: 'retainRatio', kind: 'ratio', default: 0.16 },
       { key: 'retainTokens', kind: 'integer', min: 0, default: undefined },
@@ -110,7 +113,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The upstream `compaction-basic` code default of `retainRatio`
-     * (`packages/compaction/compaction-basic/src/config.ts:23`). The page needs
+     * (`packages/compaction/compaction-basic/src/config.ts:31`). The page needs
      * it because a blank ratio field means "unset", and the effective retention
      * is this default, which still has to stay below the threshold. The offline
      * suite compares it against the host `DEFAULT_TUNE`.
@@ -120,10 +123,15 @@ window.__ModuleLoader__.load({
     /**
      * The other upstream code defaults the cross-field checks fall back to when
      * a key is left unset by the Reset action (`DEFAULT_TUNE` in `index.js`).
-     * The offline suite pins them against the host literals.
+     * The offline suite pins them against the host literals. `maxTokens` falls
+     * back to `DEFAULT_SUMMARY_TOKENS` only while no headroom is configured;
+     * a configured headroom wins, matching upstream's resolution
+     * (`config.ts:110`).
      */
-    const DEFAULT_THRESHOLD_RATIO = 0.8;
-    const DEFAULT_HEADROOM_TOKENS = 65_536;
+    const DEFAULT_THRESHOLD_RATIO = 0.9;
+    const DEFAULT_HEADROOM_TOKENS = 32_768;
+    const DEFAULT_SUMMARY_TOKENS = 65_536;
+    const DEFAULT_MIN_SUMMARY_TOKENS = 16_384;
     /** The upstream code default of `retainTail`, used when Reset blanks it. */
     const DEFAULT_RETAIN_TAIL = false;
     /** The upstream summary tool-result defaults, and the cut-marker length. */
@@ -203,15 +211,15 @@ window.__ModuleLoader__.load({
     const en = {
       'title': 'Compaction tuner',
       'intro': 'One set of values for every agent preset in this profile. Sessions started after a save use them; a running session keeps the values it started with.',
-      'note.defaults': 'Each field notes the upstream compaction-basic code default. This bundle seeds nothing, so those code defaults are what this install runs until you edit a value; the field shows the stored value.',
+      'note.defaults': 'Each field notes the upstream compaction-basic code default, and a blank optional field shows the value in force as its placeholder. This bundle seeds nothing, so those defaults are what this install runs until you edit a value; a stored value is shown in the field.',
       'field.thresholdRatio.label': 'Compaction threshold',
       'field.thresholdRatio.description': 'Share of the context budget at which compaction triggers. The Host schema enforces a 0.01 step inside 0.01-1; compaction-basic itself accepts any finite value in (0, 1].',
       'field.thresholdRatio.unit': 'ratio in (0, 1], step 0.01',
-      'field.thresholdRatio.default': 'code default 0.8',
+      'field.thresholdRatio.default': 'code default 0.9',
       'field.headroomTokens.label': 'Pressure headroom',
-      'field.headroomTokens.description': 'Extra token headroom reserved beyond the routed output reservation before pressure is measured.',
+      'field.headroomTokens.description': 'Extra token headroom kept free before pressure is measured. Leave blank to use the upstream default 32768; a value set here also becomes the summary token cap while Summary token cap is blank.',
       'field.headroomTokens.unit': 'integer >= 0',
-      'field.headroomTokens.default': 'code default 65536',
+      'field.headroomTokens.default': 'code default: unset (upstream default 32768)',
       'field.retainTail.label': 'Retain verbatim tail',
       'field.retainTail.description': 'Keep the newest messages after the checkpoint as original messages, sized by retainRatio or retainTokens. When this is off, those keys are ignored and the checkpoint quotes recent dialogue instead.',
       'field.retainTail.unit': 'true or false',
@@ -249,9 +257,9 @@ window.__ModuleLoader__.load({
       'field.summarizationModel.unit': 'string; set together with the summary provider',
       'field.summarizationModel.default': "code default '' (inherit the routed target)",
       'field.maxTokens.label': 'Summary token cap',
-      'field.maxTokens.description': 'Provider generation cap for the summary request. Leave blank to derive it from the effective pressure headroom.',
-      'field.maxTokens.unit': 'integer >= 1; blank derives it from the headroom',
-      'field.maxTokens.default': 'code default: unset (derives from headroomTokens: 65536)',
+      'field.maxTokens.description': 'Provider generation cap for the summary request. Leave blank to use the pressure headroom you set; with no headroom set it resolves to 65536. An explicit value wins over both.',
+      'field.maxTokens.unit': 'integer >= 1; blank follows a set headroom, otherwise 65536',
+      'field.maxTokens.default': 'code default: unset (65536, or the pressure headroom when set)',
       'field.minSummaryTokens.label': 'Minimum summary output',
       'field.minSummaryTokens.description': 'Smallest output cap a summary request is sent with; when the request leaves less room in the summary model context window, the input is cut down first. Leave blank to derive min(16384, resolved maxTokens). An explicit value must not exceed the resolved maxTokens.',
       'field.minSummaryTokens.unit': 'integer >= 1; an explicit value must not exceed the resolved maxTokens',
@@ -313,7 +321,7 @@ window.__ModuleLoader__.load({
       'error.summaryOmissions': 'Maximum summary omissions must be a whole number from 0 to 9007199254740991 (the largest exact integer).',
       'error.pressureFailures': 'Maximum pressure failures must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
       'error.maxTokens': 'The summary token cap must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
-      'error.maxTokensResolved': 'With no summary token cap, the pressure headroom must resolve to a whole number from 1 to 9007199254740991, because the cap resolves to the headroom.',
+      'error.maxTokensResolved': 'With no summary token cap, a pressure headroom you set must be a whole number from 1 to 9007199254740991, because the cap follows it; with no headroom set, the cap resolves to 65536.',
       'error.minSummaryTokens': 'The minimum summary output must be a whole number from 1 to 9007199254740991 (the largest exact integer).',
       'error.minSummaryTokensCap': 'The minimum summary output must not exceed the resolved summary token cap.',
       'error.summaryToolResultLimits': 'The summary tool-result limits must be an object with in-range thresholdChars, headChars and tailChars whole numbers.',
@@ -346,15 +354,15 @@ window.__ModuleLoader__.load({
     const zh = {
       'title': '\u538b\u7f29\u8c03\u4f18',
       'intro': '\u4e3a\u5f53\u524d\u914d\u7f6e\u4e2d\u7684\u6bcf\u4e2a Agent \u9884\u8bbe\u7edf\u4e00\u8bbe\u7f6e\u3002\u4fdd\u5b58\u540e\u65b0\u5efa\u7684\u4f1a\u8bdd\u4f1a\u4f7f\u7528\u8fd9\u4e9b\u503c\uff1b\u6b63\u5728\u8fd0\u884c\u7684\u4f1a\u8bdd\u4fdd\u6301\u542f\u52a8\u65f6\u7684\u503c\u3002',
-      'note.defaults': '\u6bcf\u4e2a\u5b57\u6bb5\u90fd\u6807\u6ce8\u4e86\u4e0a\u6e38 compaction-basic \u7684\u4ee3\u7801\u9ed8\u8ba4\u503c\u3002\u672c\u63d2\u4ef6\u4e0d\u5199\u5165\u4efb\u4f55\u79cd\u5b50\u503c\uff0c\u56e0\u6b64\u5728\u4f60\u4fee\u6539\u4e4b\u524d\uff0c\u672c\u5b89\u88c5\u8fd0\u884c\u7684\u6b63\u662f\u8fd9\u4e9b\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1b\u5b57\u6bb5\u4e2d\u663e\u793a\u7684\u662f\u5df2\u4fdd\u5b58\u7684\u503c\u3002',
+      'note.defaults': '每个字段都标注了上游 compaction-basic 的代码默认值，空白的可选字段会把生效值显示为占位符。本插件不写入任何种子值，因此在你修改之前，本安装运行的正是这些代码默认值；已存储的值会显示在字段中。',
       'field.thresholdRatio.label': '\u538b\u7f29\u9608\u503c',
       'field.thresholdRatio.description': '\u89e6\u53d1\u538b\u7f29\u7684\u4e0a\u4e0b\u6587\u9884\u7b97\u5360\u6bd4\u3002\u5bbf\u4e3b schema \u5f3a\u5236 0.01 \u6b65\u957f\u4e14\u9650\u5236\u5728 0.01-1\uff1bcompaction-basic \u672c\u8eab\u63a5\u53d7 (0, 1] \u5185\u7684\u4efb\u610f\u6709\u9650\u6570\u503c\u3002',
       'field.thresholdRatio.unit': '0 \u5230 1 \u4e4b\u95f4\u7684\u6bd4\u4f8b\uff0c\u6b65\u957f 0.01',
-      'field.thresholdRatio.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 0.8',
+      'field.thresholdRatio.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 0.9',
       'field.headroomTokens.label': '\u538b\u529b\u4f59\u91cf',
-      'field.headroomTokens.description': '\u5728\u8def\u7531\u8f93\u51fa\u9884\u7559\u4e4b\u5916\uff0c\u7528\u4e8e\u8861\u91cf\u538b\u529b\u524d\u989d\u5916\u9884\u7559\u7684 token \u4f59\u91cf\u3002',
+      'field.headroomTokens.description': '在测量压力前额外保留的 token 余量。留空则使用上游默认值 32768；此处设置的值在「摘要 token 上限」留空时也会成为摘要上限。',
       'field.headroomTokens.unit': '\u4e0d\u5c0f\u4e8e 0 \u7684\u6574\u6570',
-      'field.headroomTokens.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c 65536',
+      'field.headroomTokens.default': '代码默认值：未设置（上游默认值 32768）',
       'field.retainTail.label': '保留原文尾部',
       'field.retainTail.description': '在检查点之后保留最新消息为原始消息，由 retainRatio 或 retainTokens 决定大小。关闭时这两个键会被忽略，检查点改为引用最近的对话。',
       'field.retainTail.unit': 'true 或 false',
@@ -392,9 +400,9 @@ window.__ModuleLoader__.load({
       'field.summarizationModel.unit': '\u5b57\u7b26\u4e32\uff1b\u4e0e\u6458\u8981\u63d0\u4f9b\u65b9\u6210\u5bf9\u8bbe\u7f6e',
       'field.summarizationModel.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c \'\'\uff08\u7ee7\u627f\u8def\u7531\u76ee\u6807\uff09',
       'field.maxTokens.label': '\u6458\u8981 token \u4e0a\u9650',
-      'field.maxTokens.description': '\u6458\u8981\u8bf7\u6c42\u7684\u63d0\u4f9b\u65b9\u751f\u6210\u4e0a\u9650\u3002\u7559\u7a7a\u5219\u7531\u751f\u6548\u7684\u538b\u529b\u4f59\u91cf\u63a8\u5bfc\u3002',
-      'field.maxTokens.unit': '\u4e0d\u5c0f\u4e8e 1 \u7684\u6574\u6570\uff1b\u7559\u7a7a\u5219\u4ece\u4f59\u91cf\u63a8\u5bfc',
-      'field.maxTokens.default': '\u4ee3\u7801\u9ed8\u8ba4\u503c\uff1a\u672a\u8bbe\u7f6e\uff08\u7531 headroomTokens \u63a8\u5bfc\uff1a65536\uff09',
+      'field.maxTokens.description': '摘要请求的提供方生成上限。留空则使用你设置的压力余量；未设置余量时解析为 65536。显式值优先于两者。',
+      'field.maxTokens.unit': '不小于 1 的整数；留空则跟随已设置的余量，否则为 65536',
+      'field.maxTokens.default': '代码默认值：未设置（65536，或设置的压力余量）',
       'field.minSummaryTokens.label': '摘要最小输出',
       'field.minSummaryTokens.description': '发送摘要请求时使用的最小输出上限；当请求在摘要模型的上下文窗口中留下的空间更少时，会先裁剪输入。留空则推导 min(16384, 解析后的 maxTokens)。显式值不得超过解析后的 maxTokens。',
       'field.minSummaryTokens.unit': '不小于 1 的整数；显式值不得超过解析后的 maxTokens',
@@ -456,7 +464,7 @@ window.__ModuleLoader__.load({
       'error.summaryOmissions': '最大摘要省略次数必须是 0 到 9007199254740991（最大精确整数）之间的整数。',
       'error.pressureFailures': '最大压力失败次数必须是 1 到 9007199254740991（最大精确整数）之间的整数。',
       'error.maxTokens': '\u6458\u8981 token \u4e0a\u9650\u5fc5\u987b\u662f 1 \u5230 9007199254740991\uff08\u6700\u5927\u7cbe\u786e\u6574\u6570\uff09\u4e4b\u95f4\u7684\u6574\u6570\u3002',
-      'error.maxTokensResolved': '\u672a\u8bbe\u7f6e\u6458\u8981 token \u4e0a\u9650\u65f6\uff0c\u538b\u529b\u4f59\u91cf\u5fc5\u987b\u89e3\u6790\u4e3a 1 \u5230 9007199254740991 \u4e4b\u95f4\u7684\u6574\u6570\uff0c\u56e0\u4e3a\u4e0a\u9650\u4f1a\u89e3\u6790\u4e3a\u4f59\u91cf\u3002',
+      'error.maxTokensResolved': '未设置摘要 token 上限时，你设置的压力余量必须是 1 到 9007199254740991（最大精确整数）之间的整数，因为上限会跟随它；未设置余量时，上限解析为 65536。',
       'error.minSummaryTokens': '摘要最小输出必须是 1 到 9007199254740991（最大精确整数）之间的整数。',
       'error.minSummaryTokensCap': '摘要最小输出不得超过解析后的摘要 token 上限。',
       'error.summaryToolResultLimits': '摘要工具结果上限必须是对象，且 thresholdChars、headChars、tailChars 均为允许范围内的整数。',
@@ -789,9 +797,7 @@ window.__ModuleLoader__.load({
       }
       const headroomText = typeof draft.headroomTokens === 'string' ? draft.headroomTokens.trim() : '';
       const headroomTokens = headroomText === '' ? undefined : parseInteger(fieldOf('headroomTokens'), headroomText);
-      if (headroomText === '') {
-        if (!blankMeansUnset) return { key: 'error.headroomTokens' };
-      } else if (headroomTokens === undefined) {
+      if (headroomText !== '' && headroomTokens === undefined) {
         return { key: 'error.headroomTokens' };
       }
       const readBoolean = (key) => {
@@ -838,8 +844,12 @@ window.__ModuleLoader__.load({
       const maxText = typeof draft.maxTokens === 'string' ? draft.maxTokens.trim() : '';
       const maxTokens = maxText === '' ? undefined : parseInteger(fieldOf('maxTokens'), maxText);
       if (maxText !== '' && maxTokens === undefined) return { key: 'error.maxTokens' };
-      const effectiveHeadroom = headroomTokens === undefined ? DEFAULT_HEADROOM_TOKENS : headroomTokens;
-      const resolvedMaxTokens = maxTokens === undefined ? effectiveHeadroom : maxTokens;
+      // An explicit maxTokens wins; otherwise a SET headroom is the cap, and
+      // with no headroom set the upstream fallback is 65536 — not the 32768
+      // default headroom (`config.ts:110`).
+      const resolvedMaxTokens = maxTokens !== undefined
+        ? maxTokens
+        : (headroomTokens !== undefined ? headroomTokens : DEFAULT_SUMMARY_TOKENS);
       if (!isSafeInteger(resolvedMaxTokens) || resolvedMaxTokens < 1) return { key: 'error.maxTokensResolved' };
       const minSummaryText = typeof draft.minSummaryTokens === 'string' ? draft.minSummaryTokens.trim() : '';
       const minSummaryTokens = minSummaryText === '' ? undefined : parseInteger(fieldOf('minSummaryTokens'), minSummaryText);
@@ -1738,12 +1748,26 @@ window.__ModuleLoader__.load({
        * input for `string`, a checkbox for `boolean`, and the provider/model
        * picker for the `modelPolicies` table. The head shows the allowed range,
        * and the footer shows the upstream code default beside the description.
-       * An empty `retainRatio` shows its effective code default as a
-       * placeholder, so the blank value and the value actually in force are
-       * both visible.
+       * An empty optional field shows the value actually in force as a
+       * placeholder, so the blank value and that value are both visible: a
+       * blank `headroomTokens` is 32768, a blank `maxTokens` follows a set
+       * headroom or is 65536, and a blank `minSummaryTokens` derives
+       * min(16384, resolved maxTokens). The draft's headroom and cap are read
+       * for exactly that display.
        * @param field - one FIELDS entry.
        * @returns the field row.
        */
+      const draftHeadroom = parseInteger(fieldOf('headroomTokens'), draft.headroomTokens);
+      const draftMaxTokens = parseInteger(fieldOf('maxTokens'), draft.maxTokens);
+      const resolvedMaxTokensDraft = draftMaxTokens !== undefined
+        ? draftMaxTokens
+        : (draftHeadroom === undefined ? DEFAULT_SUMMARY_TOKENS : draftHeadroom);
+      const maxTokensPlaceholder = draftMaxTokens === undefined
+        ? String(resolvedMaxTokensDraft)
+        : undefined;
+      const minSummaryTokensPlaceholder = String(
+        Math.min(DEFAULT_MIN_SUMMARY_TOKENS, resolvedMaxTokensDraft),
+      );
       const fieldRow = field => {
         const key = field.key;
         const describedBy = `${ids[key]}-description`;
@@ -1778,10 +1802,18 @@ window.__ModuleLoader__.load({
             min: field.kind === 'ratio' ? 0.01 : numeric ? field.min : undefined,
             max: field.kind === 'ratio' ? 1 : undefined,
             // A browser shows this only while the input is empty, so the
-            // effective code default of an unset `retainRatio` is visible
+            // effective code default of an unset optional field is visible
             // without loading the value into the field: the input still
             // submits `unset`, and the retention XOR stays expressible.
-            placeholder: field.key === 'retainRatio' ? String(DEFAULT_RETAIN_RATIO) : undefined,
+            placeholder: field.key === 'retainRatio'
+              ? String(DEFAULT_RETAIN_RATIO)
+              : field.key === 'headroomTokens'
+                ? String(DEFAULT_HEADROOM_TOKENS)
+                : field.key === 'maxTokens'
+                  ? maxTokensPlaceholder
+                  : field.key === 'minSummaryTokens'
+                    ? minSummaryTokensPlaceholder
+                    : undefined,
             value: draft[key],
             onChange: change(field),
           });

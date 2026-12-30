@@ -91,7 +91,7 @@ Native facts the page relies on (verified in the DSH checkout):
 
 The page lists the same **top-level conversations** as the stock sidebar. The stock
 Workspace browser's `sessionVisible()` hides `origin === 'subagent'` and
-`origin === 'side'` rows (`packages/client/ui-workspace/src/client/tree.ts:249-262`):
+`origin === 'side'` rows (`packages/client/ui-workspace/src/client/tree.ts:240-259`):
 a subagent child is shown under its parent's subagent catalog, and a side conversation
 opens from its source Session's Sidebar, so neither is a sidebar row.
 

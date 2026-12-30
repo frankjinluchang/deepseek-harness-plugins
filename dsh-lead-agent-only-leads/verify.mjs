@@ -110,7 +110,7 @@ const EXPECTED_TERMINAL_BUNDLE_TOOLS = []
  */
 const INHERITED_SURFACE = [
   'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'glob', 'grep',
-  'job_list', 'job_output', 'job_kill', 'schedule_create', 'schedule_edit',
+  'job_list', 'job_output', 'job_kill', 'cua_run_code', 'schedule_create', 'schedule_edit',
   'schedule_list', 'schedule_view',
   'subagent', 'subagent_fork', 'list_subagent_models', 'todo_write',
   'ask_user_question', 'web_search', 'web_fetch', 'present', 'skill', 'exit_plan_mode',
@@ -431,9 +431,9 @@ const roster = { tryMembership: agent => ({ role: agent.__role ?? 'lead' }) }
 
 // --- manifest ---------------------------------------------------------------
 
-check('the manifest pins the 0.4.0-alpha.1 version and engines', () => {
-  assert.equal(manifest.version, '0.4.0-alpha.1', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+check('the manifest pins the 0.4.1-alpha.1 version and engines', () => {
+  assert.equal(manifest.version, '0.4.1-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.4.1-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
 })
 
 check('both locale files declare a detail document that exists', () => {
@@ -805,9 +805,9 @@ check('Config declares a volatile tools dict and default-free volatile legacy ke
 })
 
 check('LEAD_TOOL_CATALOG has the frozen shape, classes, defaults, and order', () => {
-  assert.equal(LEAD_TOOL_CATALOG.length, 54)
+  assert.equal(LEAD_TOOL_CATALOG.length, 55)
   const by = klass => LEAD_TOOL_CATALOG.filter(entry => entry.klass === klass)
-  assert.equal(by('whitelist').length, 39)
+  assert.equal(by('whitelist').length, 40)
   assert.equal(by('guard').length, 9)
   assert.equal(by('none').length, 6)
   // The five Timeline planning tools: one whitelist block, right after

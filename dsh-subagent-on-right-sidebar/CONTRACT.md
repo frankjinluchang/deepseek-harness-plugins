@@ -17,8 +17,8 @@ it shows.
 | Fact | Value |
 | --- | --- |
 | Package name | `dsh-subagent-on-right-sidebar` |
-| Version | `0.4.0-alpha.1` |
-| `engines.dsh` | `^0.4.0-alpha.1` |
+| Version | `0.4.1-alpha.1` |
+| `engines.dsh` | `^0.4.1-alpha.1` |
 | Bundle patch row id | `subagent-on-right-sidebar` |
 | Bundle patch row name | `dsh-subagent-on-right-sidebar` (bare package name, so the client half attaches) |
 | Host half | `export const name = 'subagent-on-right-sidebar'`; `resolveSchemaLibrary()`; `Config`; guarded `child.settings.configure({ auto: false }, ctx.fiber)` |

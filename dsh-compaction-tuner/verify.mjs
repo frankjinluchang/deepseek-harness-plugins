@@ -394,8 +394,8 @@ const TUNE_ORDER = [
  * the host table cannot silently drift from `config.ts`.
  */
 const UPSTREAM_DEFAULTS = {
-  thresholdRatio: 0.8,
-  headroomTokens: 65_536,
+  thresholdRatio: 0.9,
+  headroomTokens: 32_768,
   retainTail: false,
   retainRatio: 0.16,
   retainTokens: undefined,
@@ -414,6 +414,12 @@ const UPSTREAM_DEFAULTS = {
   modelPolicies: [],
   auto: true,
 }
+
+/**
+ * The upstream `maxTokens` fallback when NO `headroomTokens` is configured
+ * (`config.ts:110`): a configured headroom wins over this value.
+ */
+const DEFAULT_SUMMARY_TOKENS = 65_536
 
 /**
  * The historical install seed `cordis.patch.yml` used to commit. The mount patch
@@ -702,8 +708,8 @@ function mountSection(snapshot, { nextResult = true, call, fetch: fetchImpl, cat
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-compaction-tuner', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.4.0-alpha.1', `version drifted to ${String(manifest.version)}`)
-  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.version, '0.4.1-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.engines?.dsh, '^0.4.1-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
@@ -1127,8 +1133,8 @@ await check('Config is a real schemastery object root, not a transform, refine, 
 
 await check('Config declares all nineteen options as volatile fields with the frozen shapes', () => {
   const expected = {
-    thresholdRatio: { step: 0.01, min: 0.01, max: 1, default: 0.8 },
-    headroomTokens: { step: 1, min: 0, default: 65_536 },
+    thresholdRatio: { step: 0.01, min: 0.01, max: 1, default: 0.9 },
+    headroomTokens: { step: 1, min: 0 },
     retainTail: { default: false },
     retainRatio: { step: 0.01, min: 0.01, max: 1 },
     retainTokens: { step: 1, min: 0 },
@@ -1167,9 +1173,10 @@ await check('Config declares all nineteen options as volatile fields with the fr
   }
   // The optional keys carry NO schema default on purpose: a schemastery
   // default is materialized into the running config, which would make the
-  // retainRatio XOR retainTokens rule undetectable and give per-model entries
-  // an explicit minSummaryTokens that can exceed their own cap.
-  for (const field of ['retainRatio', 'retainTokens', 'maxTokens', 'minSummaryTokens']) {
+  // retainRatio XOR retainTokens rule undetectable, give per-model entries an
+  // explicit minSummaryTokens that can exceed their own cap, and erase the
+  // configured-vs-default headroom distinction that decides upstream maxTokens.
+  for (const field of ['retainRatio', 'retainTokens', 'headroomTokens', 'maxTokens', 'minSummaryTokens']) {
     assert.equal(host.Config.dict[field].meta?.default, undefined, `${field} must not carry a schema default`)
   }
   assert.deepEqual(
@@ -1185,7 +1192,7 @@ await check('Config declares all nineteen options as volatile fields with the fr
 await check('Config({thresholdRatio: 0.5}) fills the code defaults and leaves the unset keys unset', () => {
   const parsed = host.Config({ thresholdRatio: 0.5 })
   assert.equal(host.volatileValue(parsed.thresholdRatio), 0.5, 'thresholdRatio was not parsed to 0.5')
-  assert.equal(host.volatileValue(parsed.headroomTokens), 65_536, 'headroomTokens default drifted')
+  assert.equal(host.volatileValue(parsed.headroomTokens), undefined, 'headroomTokens must stay unset: a materialized headroom would make maxTokens follow 32768 instead of resolving 65536')
   assert.equal(host.volatileValue(parsed.retainTail), false, 'retainTail default drifted')
   assert.equal(host.volatileValue(parsed.quoteRatio), 0.16, 'quoteRatio default drifted')
   assert.equal(host.volatileValue(parsed.quoteTokens), 32_768, 'quoteTokens default drifted')
@@ -1210,7 +1217,7 @@ await check('the schema refuses every out-of-shape per-field value before the pr
   const cases = [
     ['thresholdRatio: 0', { thresholdRatio: 0 }],
     ['thresholdRatio: 1.2', { thresholdRatio: 1.2 }],
-    ['retainRatio: 0.005', { thresholdRatio: 0.8, retainRatio: 0.005 }],
+    ['retainRatio: 0.005', { thresholdRatio: 0.9, retainRatio: 0.005 }],
     ['headroomTokens: -1', { headroomTokens: -1 }],
     ['headroomTokens: 1.5', { headroomTokens: 1.5 }],
     ['retainTokens: 1.5', { retainTokens: 1.5 }],
@@ -1385,8 +1392,8 @@ await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config
 await check('projectedTune projects the derived maxTokens and exactly one retention form', () => {
   const defaults = host.projectedTune({})
   assert.deepEqual(defaults, {
-    thresholdRatio: 0.8,
-    headroomTokens: 65_536,
+    thresholdRatio: 0.9,
+    headroomTokens: 32_768,
     retainTail: false,
     quoteRatio: 0.16,
     quoteTokens: 32_768,
@@ -1411,7 +1418,9 @@ await check('projectedTune projects the derived maxTokens and exactly one retent
   assert.equal(host.managesModelPolicies({ modelPolicies: [{ provider: 'o', model: 'm' }] }), true, 'a non-empty table must read as managed')
   assert.deepEqual(host.projectedTune({ modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies, [{ provider: 'o', model: 'm' }], 'a non-empty table must be projected')
   const lowerHeadroom = host.projectedTune({ headroomTokens: 32_768 })
-  assert.equal(lowerHeadroom.maxTokens, 32_768, 'an unset maxTokens must follow the effective headroomTokens, exactly like upstream `maxTokens ?? headroomTokens`')
+  assert.equal(lowerHeadroom.maxTokens, 32_768, 'an unset maxTokens must follow a CONFIGURED headroomTokens, exactly like upstream `maxTokens ?? headroomTokens ?? 65536`')
+  assert.equal(host.projectedTune({ headroomTokens: 40_000 }).maxTokens, 40_000, 'a configured headroom must become the unset maxTokens')
+  assert.equal(host.projectedTune({}).maxTokens, DEFAULT_SUMMARY_TOKENS, 'with no headroom configured an unset maxTokens must resolve 65536, not the 32768 default headroom')
   assert.equal(host.projectedTune({ maxTokens: 4096, headroomTokens: 32_768 }).maxTokens, 4096, 'an explicit maxTokens must win over the headroom')
   const tokenForm = host.projectedTune({ retainTokens: 1024 })
   assert.equal(tokenForm.retainTokens, 1024, 'the token retention form was not projected')
@@ -1420,6 +1429,8 @@ await check('projectedTune projects the derived maxTokens and exactly one retent
   const cleaned = host.tunedChildConfig({ compactionRetries: 2, minSummaryTokens: 2048, headroomTokens: 100 }, {})
   assert.equal(Object.hasOwn(cleaned, 'compactionRetries'), false, 'a stale compactionRetries must be removed from the child config')
   assert.equal(Object.hasOwn(cleaned, 'minSummaryTokens'), false, 'a stale explicit minSummaryTokens must be removed when the tune leaves it unset')
+  assert.equal(cleaned.headroomTokens, 32_768, 'a fresh tune must project the effective upstream default headroom 32768')
+  assert.equal(cleaned.maxTokens, DEFAULT_SUMMARY_TOKENS, 'a fresh tune must project maxTokens 65536, not the 32768 default headroom')
   assert.equal(host.tunedChildConfig({}, { minSummaryTokens: 1024 }).minSummaryTokens, 1024, 'an explicit tune minSummaryTokens must be installed')
 })
 
@@ -1792,7 +1803,7 @@ await check('a ready snapshot renders one labelled control per owned option, in 
   // defaults for the materialized ones, and blank for the three deliberately
   // unset ones.
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.5', 'thresholdRatio did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '65536', 'headroomTokens did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'headroomTokens').props.value, '32768', 'headroomTokens did not seed from the snapshot')
   assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not seed from the snapshot')
   assert.equal(controlOf(ui, 'retainTail').props.type, 'checkbox', 'retainTail must render as a checkbox')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.15', 'retainRatio did not seed from the snapshot')
@@ -1831,8 +1842,7 @@ await check('a fresh install (no stored row values) renders the code defaults an
   // mean "unset upstream"; `retainRatio` alone has a concrete effective default,
   // so its empty input displays that default as a placeholder.
   const fresh = {
-    thresholdRatio: 0.8,
-    headroomTokens: 65_536,
+    thresholdRatio: 0.9,
     retainTail: false,
     quoteRatio: 0.16,
     quoteTokens: 32_768,
@@ -1848,16 +1858,17 @@ await check('a fresh install (no stored row values) renders the code defaults an
     auto: true,
   }
   const ui = mountSection(readySnapshot(1, fresh))
-  assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.8', 'thresholdRatio did not render the code default')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '65536', 'headroomTokens did not render the code default')
+  assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'thresholdRatio did not render the code default')
+  assert.equal(controlOf(ui, 'headroomTokens').props.value, '', 'an unset headroomTokens must render blank')
+  assert.equal(controlOf(ui, 'headroomTokens').props.placeholder, '32768', 'the blank headroomTokens must display its effective code default')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '', 'an unset retainRatio must render blank')
   assert.equal(controlOf(ui, 'retainRatio').props.placeholder, '0.16', 'the blank retainRatio must display its effective code default')
   assert.equal(controlOf(ui, 'retainTokens').props.value, '', 'an unset retainTokens must render blank')
   assert.equal(controlOf(ui, 'retainTokens').props.placeholder, undefined, 'retainTokens has no concrete effective default to display')
   assert.equal(controlOf(ui, 'maxTokens').props.value, '', 'an unset maxTokens must render blank')
-  assert.equal(controlOf(ui, 'maxTokens').props.placeholder, undefined, 'maxTokens has no concrete effective default to display')
+  assert.equal(controlOf(ui, 'maxTokens').props.placeholder, '65536', 'the blank maxTokens must display the effective 65536 when no headroom is set')
   assert.equal(controlOf(ui, 'minSummaryTokens').props.value, '', 'an unset minSummaryTokens must render blank')
-  assert.equal(controlOf(ui, 'minSummaryTokens').props.placeholder, undefined, 'minSummaryTokens has no concrete effective default to display')
+  assert.equal(controlOf(ui, 'minSummaryTokens').props.placeholder, '16384', 'the blank minSummaryTokens must display the derived min(16384, 65536)')
   assert.equal(controlOf(ui, 'quoteRatio').props.value, '0.16', 'quoteRatio did not render the code default')
   assert.equal(controlOf(ui, 'quoteTokens').props.value, '32768', 'quoteTokens did not render the code default')
   assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not render the code default')
@@ -1867,12 +1878,13 @@ await check('a fresh install (no stored row values) renders the code defaults an
   assert.equal(ui.saveButton().props.disabled, true, 'a fresh install has nothing dirty to save')
   // Editing one field must NOT materialize the blank retention keys: they stay
   // `unset` ops, which is what keeps the retention XOR expressible.
-  setField(ui, 'thresholdRatio', '0.9')
+  setField(ui, 'thresholdRatio', '0.7')
   await clickSave(ui)
   assert.equal(ui.form.writes.length, 1, 'the fresh-install draft was not writable')
   const ops = Object.fromEntries(JSON.parse(JSON.stringify(ui.form.writes[0].ops)).map(op => [op.path[0], op]))
   assert.deepEqual(ops.retainRatio, { op: 'unset', path: ['retainRatio'] }, 'an untouched blank retainRatio must stay unset')
   assert.deepEqual(ops.retainTokens, { op: 'unset', path: ['retainTokens'] }, 'an untouched blank retainTokens must stay unset')
+  assert.deepEqual(ops.headroomTokens, { op: 'unset', path: ['headroomTokens'] }, 'an untouched blank headroomTokens must stay unset')
   assert.deepEqual(ops.maxTokens, { op: 'unset', path: ['maxTokens'] }, 'an untouched blank maxTokens must stay unset')
   assert.deepEqual(ops.minSummaryTokens, { op: 'unset', path: ['minSummaryTokens'] }, 'an untouched blank minSummaryTokens must stay unset')
 })
@@ -1901,7 +1913,7 @@ await check('a valid draft issues exactly ONE mutate with one op per option and 
   // across two Object prototypes.
   assert.deepEqual(JSON.parse(JSON.stringify(write.ops)), [
     { op: 'set', path: ['thresholdRatio'], value: 0.5 },
-    { op: 'set', path: ['headroomTokens'], value: 65_536 },
+    { op: 'set', path: ['headroomTokens'], value: 32_768 },
     { op: 'set', path: ['retainTail'], value: false },
     { op: 'set', path: ['retainRatio'], value: 0.1 },
     { op: 'unset', path: ['retainTokens'] },
@@ -2212,12 +2224,12 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.3', 'the retained tail did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'quoteTokens').props.value, '8192', 'the quoted dialogue token cap did not re-seed from the recovery snapshot')
   // Make the draft dirty again, then Save: this must be a NORMAL write.
-  setField(ui, 'headroomTokens', '32768')
+  setField(ui, 'headroomTokens', '65536')
   await clickSave(ui)
   assert.equal(ui.form.writes.length, 1, 'the post-recovery draft was not writable')
   const ops = Object.fromEntries(JSON.parse(JSON.stringify(ui.form.writes[0].ops)).map(op => [op.path[0], op]))
   assert.deepEqual(ops.thresholdRatio, { op: 'set', path: ['thresholdRatio'], value: 0.9 }, 'the recovery value was not submitted as a set')
-  assert.deepEqual(ops.headroomTokens, { op: 'set', path: ['headroomTokens'], value: 32_768 }, 'the edited headroom was not submitted as a set')
+  assert.deepEqual(ops.headroomTokens, { op: 'set', path: ['headroomTokens'], value: 65_536 }, 'the edited headroom was not submitted as a set')
   // The blank-string fields are the discriminator: a stale reset mode turns an
   // empty provider/model into `unset`, while a normal save sets the empty pair.
   assert.deepEqual(ops.summarizationProvider, { op: 'set', path: ['summarizationProvider'], value: '' }, 'a stale reset mode turned the summary provider into an unset')
@@ -2244,7 +2256,7 @@ await check('a cleared tuner row re-applies the code defaults in memory', async 
   assert.equal(child.quoteTokens, host.DEFAULT_TUNE.quoteTokens, 'the reset did not restore the default quoteTokens')
   assert.equal(child.quoteBeforeSummary, host.DEFAULT_TUNE.quoteBeforeSummary, 'the reset did not restore the default quoteBeforeSummary')
   assert.equal(child.includeFailedToolCalls, host.DEFAULT_TUNE.includeFailedToolCalls, 'the reset did not restore the default includeFailedToolCalls')
-  assert.equal(child.maxTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not derive maxTokens from the default headroom')
+  assert.equal(child.maxTokens, DEFAULT_SUMMARY_TOKENS, 'the reset did not resolve maxTokens to 65536: no headroom is configured, so the 32768 default headroom must not become the cap')
   assert.equal(child.maxSummaryOmissions, host.DEFAULT_TUNE.maxSummaryOmissions, 'the reset did not restore the default maxSummaryOmissions')
   assert.deepEqual(child.summaryToolResultLimits, host.DEFAULT_TUNE.summaryToolResultLimits, 'the reset did not restore the default summaryToolResultLimits')
   assert.equal(child.maxPressureFailures, host.DEFAULT_TUNE.maxPressureFailures, 'the reset did not restore the default maxPressureFailures')
@@ -2267,7 +2279,7 @@ await check('a Host refusal (mutate false) surfaces error.refused, then the reco
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'the threshold did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.3', 'the retained tail did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'quoteTokens').props.value, '8192', 'the quoted dialogue token cap did not re-seed from the recovery snapshot')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '65536', 'the headroom did not re-seed from the recovery snapshot')
+  assert.equal(controlOf(ui, 'headroomTokens').props.value, '32768', 'the headroom did not re-seed from the recovery snapshot')
 })
 
 await check('a locally-valid but sub-step ratio passes the page and surfaces the Host refusal', async () => {

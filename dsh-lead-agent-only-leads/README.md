@@ -16,6 +16,7 @@ and answer:
 | File writes (`write`, `edit`) | yes | **no** |
 | Reading and search (`read`, `read_image`, `glob`, `grep`) | yes | **no** |
 | Jobs, scheduling, web | yes | **no** |
+| Computer use (`cua_run_code`) | yes | **no** |
 | `ask_user_question`, planning | yes | yes — Timeline tools (`timeline_tree` … `timeline_reply`) when the Timeline bundle is enabled, otherwise `todo_write` |
 | Plan mode (`exit_plan_mode`) | yes | yes — the tool stays enabled; the contract neither mentions nor encourages planning |
 | `present` (file and image cards) | yes | yes |
@@ -188,13 +189,13 @@ plugin a reader sees.
 The toggles still fall into three mechanisms (the page labels guard rows and
 not-toggleable rows; the group headers are packages):
 
-- **Whitelist** (39) — preset-, global-, or dynamically offered tools; ON keeps
+- **Whitelist** (40) — preset-, global-, or dynamically offered tools; ON keeps
   the tool, OFF hides it. Defaults ON: `ask_user_question`, the five Timeline tools
   (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`,
   `timeline_reply`), `todo_write`, `bash`, `pwsh`, `exit_plan_mode`,
   `subagent_fork`, `list_subagent_models`, `present`;
   every other row — the four reading tools (`read`, `read_image`, `glob`, `grep`)
-  included — defaults OFF. `bash` and `pwsh` are visible only through the
+  and native Computer use (`cua_run_code`) included — defaults OFF. `bash` and `pwsh` are visible only through the
   escalation-only gate described above; turning them OFF is still the way to hide
   the escalation path entirely.
 
@@ -370,11 +371,16 @@ notice, not in the unchanged license text.
 
 Copyright (c) 2026 Luchang Jin.
 
-`cordis.patch.yml` embeds an 11-line plan-mode system-prompt section reproduced unchanged from DeepSeek
-Harness, which is licensed under the MIT License (Copyright (c) 2026 DeepSeek). The MIT License applies to
-that embedded text alone and does not extend to the rest of this bundle. Provenance:
-`packages/bundle/web-app/presets/standard.patch.yml:60`, 2,361 bytes, sha256
-`eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`. See
+`cordis.patch.yml` contains an 11-line plan-mode system-prompt section adapted from DeepSeek Harness:
+its third paragraph is this plugin's documented Timeline-routing override and the rest is reproduced
+unchanged. DeepSeek Harness is licensed under the MIT License (Copyright (c) 2026 DeepSeek); that
+license applies to the adapted text alone and does not extend to the rest of this bundle. Provenance:
+`packages/bundle/web-app/presets/standard.patch.yml:65`. The embedded 11-line block is 2,610 bytes
+without a trailing LF (sha256
+`f13bccea2cc4c416527fa57e14d0ba9d90d2a15ee10df383f755c308c459f29d`) or 2,611 bytes with one (sha256
+`a4e1527d6e4b0edb9abdac0d8598687cb59bb4de9d86e3a450c5402f2021129e`); the upstream text is 2,361/2,362
+bytes (sha256 `8b0eb8781e632179d861645688dedb1302e5b3aca904d7579f1adb1d02a2dd62` /
+`eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`). See
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the complete notice; the MIT text follows.
 
 ```text

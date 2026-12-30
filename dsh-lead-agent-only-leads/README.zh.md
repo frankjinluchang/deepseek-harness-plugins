@@ -10,6 +10,7 @@
 | 文件写入（`write`、`edit`） | 是 | **否** |
 | 读取与搜索（`read`、`read_image`、`glob`、`grep`） | 是 | **否** |
 | 作业、调度、web | 是 | **否** |
+| Computer use（`cua_run_code`） | 是 | **否** |
 | `ask_user_question`、规划工具 | 是 | 是——启用 Timeline 插件包时为 Timeline 工具（`timeline_tree` … `timeline_reply`），否则为 `todo_write` |
 | Plan 模式（`exit_plan_mode`） | 是 | 是——该工具保持启用；约定既不提及也不鼓励规划 |
 | `present`（文件与图片卡片） | 是 | 是 |
@@ -69,7 +70,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 开关仍然分为三类机制（页面会标出 guard 行与不可切换行；分组标题是包名）：
 
-- **Whitelist**（39）——预设/全局层或动态提供的工具；ON 保留该工具，OFF 隐藏它。默认 ON：`ask_user_question`、五个 Timeline 工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）、`todo_write`、`bash`、`pwsh`、`exit_plan_mode`、`subagent_fork`、`list_subagent_models`、`present`；其余每一行——包括四个读取工具（`read`、`read_image`、`glob`、`grep`）——默认 OFF。`bash` 与 `pwsh` 只能通过上文所述的仅限提权闸门使用；把它们关掉仍是彻底隐藏提权路径的方法。
+- **Whitelist**（40）——预设/全局层或动态提供的工具；ON 保留该工具，OFF 隐藏它。默认 ON：`ask_user_question`、五个 Timeline 工具（`timeline_tree`、`timeline_tasks`、`timeline_pull`、`timeline_read`、`timeline_reply`）、`todo_write`、`bash`、`pwsh`、`exit_plan_mode`、`subagent_fork`、`list_subagent_models`、`present`；其余每一行——包括四个读取工具（`read`、`read_image`、`glob`、`grep`）与原生 Computer use（`cua_run_code`）——默认 OFF。`bash` 与 `pwsh` 只能通过上文所述的仅限提权闸门使用；把它们关掉仍是彻底隐藏提权路径的方法。
 
   五个 Timeline 工具与 `todo_write` 是互斥的规划对：Timeline 插件包启用（任一 Timeline 工具可见）时，Timeline 工具就是规划工具，`todo_write` 让位；插件包未启用时，`todo_write` 作为回退被恢复，Lead 永远不会失去规划工具。显式开关在两种情况下都优先。
 - **Guard**（9）——委派工具与八个 Team 工具。即使某个 Team 行尚未被提供，它们也会被写进 Lead 的允许列表；OFF 时由守卫拒绝而不是隐藏。默认 ON：`subagent` 与七个受控 Team 控件。默认 OFF：`wait_agent`。
@@ -131,7 +132,7 @@ node verify.mjs
 
 Copyright (c) 2026 Luchang Jin.
 
-`cordis.patch.yml` 原样嵌入了 DeepSeek Harness 的一段 11 行 plan 模式系统提示词；DeepSeek Harness 以 MIT 许可证授权（Copyright (c) 2026 DeepSeek）。MIT 许可证仅适用于这段嵌入文本，不延伸到本插件包的其余部分。出处：`packages/bundle/web-app/presets/standard.patch.yml:60`，2,361 字节，sha256 `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`。完整声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；下方为 MIT 全文。
+`cordis.patch.yml` 包含一段改编自 DeepSeek Harness 的 11 行 plan 模式系统提示词：第三段是本插件文档化的 Timeline 路由改写，其余段落原样保留。DeepSeek Harness 以 MIT 许可证授权（Copyright (c) 2026 DeepSeek）；该许可证仅适用于这段改编文本，不延伸到本插件包的其余部分。出处：`packages/bundle/web-app/presets/standard.patch.yml:65`。嵌入的 11 行文本在无结尾 LF 时为 2,610 字节（sha256 `f13bccea2cc4c416527fa57e14d0ba9d90d2a15ee10df383f755c308c459f29d`），有结尾 LF 时为 2,611 字节（sha256 `a4e1527d6e4b0edb9abdac0d8598687cb59bb4de9d86e3a450c5402f2021129e`）；上游原文为 2,361/2,362 字节（sha256 `8b0eb8781e632179d861645688dedb1302e5b3aca904d7579f1adb1d02a2dd62` / `eab4c75ea563561b1b70dec5ec228564281b979f3b610ec0adacadb435c08951`）。完整声明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)；下方为 MIT 全文。
 
 ```text
 MIT License

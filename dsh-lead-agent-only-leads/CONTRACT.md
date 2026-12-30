@@ -62,12 +62,12 @@ The preset comes from the **authoritative live projection**,
 `presets.presetForSession(session)` — the `agentPreset` Session projection, which
 the registry initializes from the creation header and advances on every
 `agent-preset/selected` event
-(`packages/preset/agent-preset-registry/src/session.ts:38-46`, read through
-`packages/preset/agent-preset-registry/src/index.ts:115`). A session's header
-`agentPreset` is a **creation fact**, as the registry says in its own words:
-"The creation header names the preset a session STARTED with, and it is
-deep-frozen because that is a creation fact"
-(`packages/preset/agent-preset-registry/src/session.ts:1-15`). It is stamped at
+(`packages/preset/agent-preset-registry/src/session.ts:29-38`, read through
+`packages/preset/agent-preset-registry/src/index.ts:142`). A session's header
+`agentPreset` is a **creation fact**, as the registry's module header puts it:
+"The frozen header describes only the starting preset. Selection stays open
+until a turn runs under a recorded preset"
+(`packages/preset/agent-preset-registry/src/session.ts:2-3`). It is stamped at
 creation and never re-stamped — not on resume, not when a blank session is
 re-presetted — so it must never decide the current preset. The plugin does not
 read it for classification at all.
@@ -87,7 +87,7 @@ keeps its full surface either way.
 Service resolution is deliberately lazy. The preset registry is its own plugin
 row whose `Service.init` is async, so at this plugin's `apply()` the handle is
 legitimately absent — `ctx.get()` is strict and only returns a service whose
-provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:273-284`). The plugin
+provider fiber is ACTIVE (`vendor/cordis/src/reflect.ts:300-315`). The plugin
 therefore resolves the services at classification time, re-runs reconciliation
 when they become available (`ctx.inject(['agentPresets'], ...)` and, because a
 profile may have no Team bundle, `ctx.inject(['agentTeams'], ...)`), and
@@ -282,13 +282,13 @@ alone does not remount the plugin.
 ## Per-tool toggles (the detail page)
 
 `LEAD_TOOL_CATALOG` in `index.js` is the single source of truth for the tool
-universe: 54 entries of `{ name, klass, def }`, fixed order, `klass` ∈
+universe: 55 entries of `{ name, klass, def }`, fixed order, `klass` ∈
 `whitelist` | `guard` | `none`. The client half (`client.js`) mirrors the array
 verbatim and `verify.mjs` deep-compares the two.
 
 | Class | Count | Toggle effect |
 | --- | --- | --- |
-| `whitelist` | 39 | ON ⇒ the name joins the Lead's allow list; OFF ⇒ omitted (the allow list hides it). |
+| `whitelist` | 40 | ON ⇒ the name joins the Lead's allow list; OFF ⇒ omitted (the allow list hides it). |
 | `guard` | 9 | Always named in the allow list ⇒ stays listed; OFF ⇒ denied by the guard; ON ⇒ no denial. |
 | `none` | 6 | No effect. Rendered inoperative: `/goal`, `/plan`, `/compact` (commands, not tools), `plugin_manager`, `plugin_market` (disabled rows), `structured_output` (child-only). |
 
@@ -302,8 +302,9 @@ Defaults — ON is what the Lead can use today (13 + 8):
   and `subagent`, `send_message`, `list_agents`, `interrupt_agent`,
   `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`
   (guard).
-- OFF: `read`, `read_image`, `glob`, `grep` and every other `whitelist` row
-  except those above;
+- OFF: `read`, `read_image`, `glob`, `grep`, native Computer use
+  (`cua_run_code`, the tool the standard preset's `tool-cua` row exposes), and
+  every other `whitelist` row except those above;
   `wait_agent` (guard).
 
 Semantics. A `whitelist` tool is kept iff `tools[name] ?? def`; a `guard` tool is

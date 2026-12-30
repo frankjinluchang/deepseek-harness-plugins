@@ -88,9 +88,9 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 **可选语义。** 未勾选的扩展码不属于策略。页面只在你勾选并保存后才记住某个扩展码；已经存有扩展码的列表会保持勾选。若已存列表为空或不包含本页面认识的任何错误码，则回退到六个默认值——绝不会回退到十一个。未改动的列表不会被路由卡片重写，因此保存不会悄悄启用某个错误码。
 
-**上游并不限于五个。** 重试 schema 是 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`（`packages/llm/llm/src/retry-policy.ts:96-97`）：常量分支把内建错误码发布给表单，字符串分支仍接受任意非空的自定义错误码，`.min(1)` 拒绝空数组；解析器另外拒绝空字符串与重复项（`retry-policy.ts:177-185`）——任何一层都不校验成员资格。执行器按精确字符串比较错误码（`packages/llm/llm-retry/src/index.ts:213`）。六个错误码的默认值是本插件自己的策略，不是上游限制；十一个错误码是本页面提供的列表，手工存储的列表外错误码只会在错误码列表真正被重写时才从草稿中丢弃（路由卡片只写改动过的叶子；全局卡片的保存总是重写它的六个默认叶子，因此会把本插件自己的预设规范化）。
+**上游并不限于五个。** 重试 schema 是 `retryableCodes: z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)), z.string().min(1)])).min(1)`（`packages/llm/llm/src/retry-policy.ts:96-97`）：常量分支把内建错误码发布给表单，字符串分支仍接受任意非空的自定义错误码，`.min(1)` 拒绝空数组；解析器另外拒绝空字符串与重复项（`retry-policy.ts:177-185`）——任何一层都不校验成员资格。执行器按精确字符串比较错误码（`packages/llm/llm-retry/src/index.ts:207`）。六个错误码的默认值是本插件自己的策略，不是上游限制；十一个错误码是本页面提供的列表，手工存储的列表外错误码只会在错误码列表真正被重写时才从草稿中丢弃（路由卡片只写改动过的叶子；全局卡片的保存总是重写它的六个默认叶子，因此会把本插件自己的预设规范化）。
 
-**绝不要加入 `CONTEXT_WINDOW_EXCEEDED` 或 `IMAGE_OFFLOAD_REQUIRED`。** `normal` 模式下，命中列表的错误码会在执行器委托给 `next()` **之前**就被重试，因此该失败永远不会到达真正修复它们的处理器——`compaction-basic`（`packages/compaction/compaction-basic/src/index.ts:240-244`）与 `compaction-image-offload`（`packages/compaction/compaction-image-offload/src/index.ts:28`）。重试它们只会浪费重试次数，而不是压缩或卸载内容；因此页面刻意不提供它们。
+**绝不要加入 `CONTEXT_WINDOW_EXCEEDED` 或 `IMAGE_OFFLOAD_REQUIRED`。** `normal` 模式下，命中列表的错误码会在执行器委托给 `next()` **之前**就被重试，因此该失败永远不会到达真正修复它们的处理器——`compaction-basic`（`packages/compaction/compaction-basic/src/index.ts:241-250`）与 `compaction-image-offload`（`packages/compaction/compaction-image-offload/src/index.ts:30`）。重试它们只会浪费重试次数，而不是压缩或卸载内容；因此页面刻意不提供它们。
 
 ### 保存全局卡片
 
@@ -147,7 +147,7 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 ### 生效与持久化语义
 
 - 保存走共享设置表单 API——与模型页面相同的 `settings.mutate` 路径——设置服务会把变更持久化到活动 profile 的 `cordis.patch.yml`（profile 自己的 patch，与它的 `package.json` 相邻）；如果某个 home patch 覆盖了该行的配置，则写入该 home patch（DSH `0.3.0` 及以后）。插件自身不存储任何内容。
-- 重试策略的变更预期在**下一次模型请求**生效，**无需重启后端**：每条路由的策略在**注册时**捕获（`packages/llm/llm/src/index.ts:419-441`），各提供方在 loader 报告 volatile 值变化（即设置保存之后）时重新注册路由。`llm-deepseek`/`llm-deepseek-account` 在 `llm-deepseek/src/host.ts:84-93` 完成；`llm-pi-ai` 把 `retryPolicy` 纳入注册事实，并在 `loader/volatile-update` 时重新注册（`llm-pi-ai/src/index.ts:80-89,303-325`）。
+- 重试策略的变更预期在**下一次模型请求**生效，**无需重启后端**：每条路由的策略在**注册时**捕获（`packages/llm/llm/src/index.ts:427-446`），各提供方在 loader 报告 volatile 值变化（即设置保存之后）时重新注册路由。`llm-deepseek`/`llm-deepseek-account` 在 `llm-deepseek/src/host.ts:84-93` 完成；`llm-pi-ai` 把 `retryPolicy` 纳入注册事实，并在 `loader/volatile-update` 时重新注册（`llm-pi-ai/src/index.ts:80-89,303-325`）。
 - 已经在进行中的请求保持其开始时的策略。
 - 路由卡片上的超时修改持久化在提供方自己的命名空间中，并在下一次请求/路由注册时生效，无需重启后端；休眠路由或命名空间不可用的路由不会在此列出，因此无法被写入。
 - 抓取计时器的修改会在**下一次 HTTP 调度**时生效（包装会在每次请求时重新读取实时值），**无需重启后端**。这些值和其他 Host 设置一样持久化在本插件的设置命名空间中；清空（或重置）后恢复系统默认状态。
@@ -168,7 +168,7 @@ Host 监听 `agent/request-finish`，它在**每次**模型请求尝试结束后
 
 手动决定会**绕过重试策略的预算**：不会查询 `maxRetries` 与 `retryableCodes`，也不会记录 `llm/retry` 事件。唯一的限制是**每回合最多 5 次手动重试**和**每次尝试只能点击一次**（每次新的失败只会询问一次）。
 
-**忽略**会以正常的错误行结束该回合。90 秒的决定超时、取消回合、销毁插件，以及关闭页面（后者要等超时：重试条需要页面持续轮询 Host）同样如此。重试条显示期间回合仍在运行，因此输入框被禁用；**取消**是逃生通道。只有第一个有效决定生效——过期的标签页无法结算更新的提示。重试条经过 Host 认证，且只能通过本插件自己的 `POST`+JSON 路由访问；无头运行、CLI 运行以及已崩溃关闭的回合不会看到它，并回退到原有行为。如果模型再次发起相同的工具调用，重试可能重复副作用；重试条显示提供方而不是模型（失败负载中没有模型字段）。
+**忽略**会以正常的错误行结束该回合。90 秒的决定超时、取消回合、销毁插件，以及关闭页面（后者要等超时：重试条需要页面持续轮询 Host）同样如此。重试条显示期间回合仍在运行，因此输入框被禁用；**取消**是逃生通道。只有第一个有效决定生效——过期的标签页无法结算更新的提示。重试条经过 Host 认证，且只能通过本插件自己的 `POST`+JSON 路由访问；无头运行、CLI 运行以及已崩溃关闭的回合不会看到它，并回退到原有行为。如果模型再次发起相同的工具调用，重试可能重复副作用；重试条显示提供方而不是模型（重试台只保留提供方、错误码与消息，不保留模型）。
 
 ## 故障排查
 
@@ -192,7 +192,7 @@ Host 监听 `agent/request-finish`，它在**每次**模型请求尝试结束后
 DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/verify.mjs
 ```
 
-在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.2.2-alpha.3 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个以包名 `dsh-llm-api-call-tuning` 为键的 `plugins.bundle.config` 单元）、en/zh 文案一致性（134 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十一个可重试错误码与六个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection:authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器对非错误完成原因原样透传 `next()`、对失败尝试先等待它，并证明即使有活跃观察者也不会把成功的 `stop` 挂起；台面的观察窗口/超时/上限与 nonce/stale 处理，认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
+在本仓库根目录运行（或在插件目录内导出同一变量后运行）。套件是封闭的——纯 Node、`node:assert/strict`、`node:vm` 中的 Context/表单/React 替身，无网络、无服务器、无文件写入——并通过 `$DSH_HARNESS_CHECKOUT` 解析**真实的** `@deepseek-ai/schemastery`、内置 Cordis 4.3.1-alpha.1 与上游 `retry-policy.ts`，因此 schema、运行时或常量漂移会显式失败。它覆盖 manifest 与 bundle patch、Host `Config` 的接受/拒绝矩阵、`validateTune()` 规则、`apply()`、客户端注册（一个以包名 `dsh-llm-api-call-tuning` 为键的 `plugins.bundle.config` 单元）、en/zh 文案一致性（134 个键）、客户端与宿主的重试默认值镜像（`CODE_RETRY_DEFAULTS` 与宿主 `DEFAULT_TUNE` 深度相等）、提供的十一个可重试错误码与六个默认值（导出的扩展码顺序、`Config` 的 union/default 拆分以及 `validateTune` 的成员校验）、渲染出的两层布局（唯一的全局卡片位于各路由区之前；两个子分组都存在；旧的独立重试/超时区块已消失）、仅列出偏离路由的规则（与全局值相同的已存重试覆盖被隐藏、只存有超时的路由会被列出、选择器排除已列出路由、选中后新增一张卡片、空态会渲染）、精确操作形状（全局保存同时携带重试与抓取叶子、合并路由保存、重置与重置为全局设置（后者发出六个显式重试 `set` 加超时 `unset`）、路由重试保存只写改动过的叶子且绝不新增可选错误码、改回**默认**全局值的叶子发出 `unset` 而与非默认全局值相同则保持 `set`、全 unset 折叠、`always` 模式下隐藏错误码清单）、提供方超时元数据（冻结的键/默认值/边界/作用域及其镜像的上游 schema 与默认值）、校验、拒绝、逐写门控/跳过与 revision 重试路径、提供方目录合并与所有降级路径、路由卡片行为（按族显示字段、从用户层播种、协议显示、警告、仅激活门控、不限预设、拒绝 0）、抓取超时调度器对记录型假调度器与宿主真实 `undici` 全局对象的安装/填充/恢复/dispose/`NODE_USE_ENV_PROXY` 行为（含 `undici` 不可解析时的子进程场景），真实 Cordis 的准入冒烟测试（post-rc.5 的 traceable-service 失败形状、嵌套 `connection:authentication` 作用域、以及缺少该子服务的 rc.5-tag 回退），解析 README/CONTRACT 中每一条引用并对指向本插件包的引用核对所命名符号的闸门，手动同回合重试（监听器对非错误完成原因原样透传 `next()`、对失败尝试先等待它，并证明即使有活跃观察者也不会把成功的 `stop` 挂起；台面的观察窗口/超时/上限与 nonce/stale 处理，认证路由的守卫/信封/错误码，以及重试条的渲染/轮询/决定行为），以及本 README 与 CONTRACT.md 中的字段表。“由其他位置管理”分类只作为防御性单元路径用会 reject 的假表单测试；真实设置表单的拒绝会解析为 `false`。
 
 一次绿色运行会对全部检查报告 `0 failed, 0 skipped` 并以 `0` 退出。这是离线契约检查，不是真实 GUI 测试：它不启动 Host 或浏览器，也不会执行真实设置保存、真实导航行、下一请求延迟、一次真实 HTTP 请求在已安装调度器下真正超时的验证，或真实提供方路由因超时中止慢速首个 token 的验证。这些仍属于部署检查；套件证明的是线格式契约与调度器形状，而不是真实计时。
 
@@ -220,8 +220,8 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-llm-api-call-tuning/veri
 - **手动重试需要浏览器观察者。** 只有页面向 Host 轮询过（最近 20 秒内）的会话才会提供重试条；无头/CLI 运行、已关闭的标签页与断开的浏览器保留正常错误行为。
 - **崩溃关闭的回合与无头运行不会获得手动重试。** 已被 Host 崩溃/重启标记为 `interrupted` 的回合，以及任何没有活动浏览器页面的运行，都回退到自动链的结果。
 - **手动重试可能重复副作用。** 之前的工具结果仍保留在历史中，但重试的调用可能再次发起相同工具调用并再次执行；本功能不做去重。
-- **失败负载没有模型字段。** 重试条显示提供方与失败错误码/消息，而不是模型。
-- **按路由，而不是按模型。** DSH 在适配器注册时按**提供方路由**捕获一份重试策略（`packages/llm/llm/src/index.ts:432-438`、`packages/llm/llm/src/retry-policy.ts:80-81`），而 agent/request-finish 负载在 `config.provider` 中携带提供方、不携带模型（`packages/core/agent/src/runtime-types.ts:171`）。按模型覆盖会被存储和渲染，但永远不会生效，因此页面不提供该能力。
+- **重试条不显示模型。** 重试条显示提供方与失败错误码/消息，而不是模型；request-finish 负载的 `config` 虽也带有 `config.model`（`packages/llm/llm/src/call-config.ts:30-33`），但重试台不保留它。
+- **按路由，而不是按模型。** DSH 在适配器注册时按**提供方路由**捕获一份重试策略（`packages/llm/llm/src/index.ts:440-445`、`packages/llm/llm/src/retry-policy.ts:80-81`），且策略只按提供方键控（没有模型输入）。agent/request-finish 负载的 `config` 同时携带 `config.provider` 与 `config.model`（`packages/core/agent/src/runtime-types.ts:171`；`packages/llm/llm/src/call-config.ts:30-33`），但按模型覆盖会被存储和渲染，却永远不会生效，因此页面不提供该能力。
 - **休眠路由、没有设置命名空间的路由，以及命名空间不可用的路由不会被列出，也无法选择。** 没有生效的配置表单就无法证明其偏离，而写入超时叶子会生成不完整的提供方配置并可能激活休眠路由。
 - **与全局值相同的已存覆盖会被隐藏。** 列表是偏离列表，而不是存储状态列表：与全局重试值完全相同的 `retryPolicy`（或只存有等于包默认值的超时叶子）不会生成卡片。超时叶子仍按存在性视为偏离，因为没有全局对应值可比较。
 - **提供方目录每次挂载只读取一次**，没有实时刷新：页面保持打开时新增或移除的提供方需要刷新页面。

@@ -7,7 +7,7 @@
 每个选项都按需求中要求的**两项**事实来记录和渲染：
 
 - 它的**上游代码默认值**——即没有任何设置时 `compaction-basic` 自身解析出的值（`packages/compaction/compaction-basic/src/config.ts`），页面上逐字段说明，也见下方的*使用*表格；以及
-- 它的**允许范围**——即它在加载期运行的断言（`validatePolicy` `config.ts:373-428`、`assertRatio` `config.ts:512-516`），而它自己的 schema 并不携带这些范围：`Config` 声明的是**没有 `.max()`**，并把两个 ratio 节点留作裸 `z.number()`（`z.number()` `packages/compaction/compaction-basic/src/index.ts:107,110,112`）；只有 token/计数节点带 `.min(0)`/`.min(1)`（`.min(1)` `index.ts:118-119,126`）。因此 `(0, 1]` 的 ratio 边界只存在于 `assertRatio` 中，而调优器自己的 schema 带有自己的边界，其校验也镜像这些断言。
+- 它的**允许范围**——即它在加载期运行的断言（`validatePolicy` `config.ts:396-451`、`assertRatio` `config.ts:535-539`），而它自己的 schema 并不携带这些范围：`Config` 声明的是**没有 `.max()`**，并把两个 ratio 节点留作裸 `z.number()`（`z.number()` `packages/compaction/compaction-basic/src/index.ts:107,110,112`）；只有 token/计数节点带 `.min(0)`/`.min(1)`（`.min(1)` `index.ts:118-119,126`）。因此 `(0, 1]` 的 ratio 边界只存在于 `assertRatio` 中，而调优器自己的 schema 带有自己的边界，其校验也镜像这些断言。
 
 **不预先写入任何值（seedless）。** 该插件包插入调优器行时不带任何存储值，因此调优器自身的默认值**就是**上游 `compaction-basic` 的代码默认值，全新安装本身不会改动任何预设：如果某个预设的 `compaction-basic` 子项已经省略这十九个键，它本来就在按这些值运行，首轮应用会跳过它且不做更新。只有当用户在页面上编辑某个值时，调优才会改变；见下方的*初始值*与*安装行为变更*。
 
@@ -20,8 +20,8 @@
 
 | 键 | 内存中的应用对一个取值不同的预设做了什么 |
 | --- | --- |
-| `thresholdRatio` | 用调优器的值覆盖（全新安装时代码默认值是 `0.8`） |
-| `headroomTokens` | 用调优器的值覆盖（未设置时为 `65536`，因此 `1234 → 65536`） |
+| `thresholdRatio` | 用调优器的值覆盖（全新安装时代码默认值是 `0.9`） |
+| `headroomTokens` | 用调优器的值覆盖（全新安装时生效值是 `32768`，因此 `1234 → 32768`；设置的余量也会成为未设置的 `maxTokens`） |
 | `retainTail` | 用调优器的值覆盖（未设置时为 `false`；选择引用形式而不是原文尾部） |
 | `retainRatio` | 当调优器处于 ratio 形式时应用；过期的 `retainTokens` 从内存配置中删除 |
 | `retainTokens` | 当调优器处于 token 形式时应用；过期的 `retainRatio` 从内存配置中删除 |
@@ -31,7 +31,7 @@
 | `includeFailedToolCalls` | 用调优器的值覆盖（未设置时为 `false`） |
 | `summarizationProvider` | 用调优器的字符串覆盖；`''` 会清除预设的本地摘要路由（`"local" → ""`） |
 | `summarizationModel` | 用调优器的字符串覆盖，作为该配对的另一半 |
-| `maxTokens` | 用调优器解析出的上限覆盖（`maxTokens ?? headroomTokens`） |
+| `maxTokens` | 用调优器解析出的上限覆盖（`maxTokens ?? 已设置的 headroomTokens ?? 65536`；全新安装时为 `65536`） |
 | `minSummaryTokens` | 用调优器的显式值覆盖；未设置时删除该键，让上游按作用域推导 `min(16384, 解析后的 maxTokens)` |
 | `maxSummaryOmissions` | 用调优器的值覆盖（全新安装时 `3`；`0` 表示从不丢弃消息） |
 | `summaryToolResultLimits` | 用调优器的完整对象覆盖（默认 `2048 / 1536 / 448`） |
@@ -41,7 +41,7 @@
 
 `modelPolicies` 是刻意的例外：**空**的调优器表格不会改动每个项自己的表格（见*可选字段与保留策略的互斥关系*与页面说明），因此只有当用户输入非空表格时，各项的按模型覆盖才会在内存中被替换。
 
-上述具体后果都是离线套件所固定的 fixture：`auto: false → true`、`summarizationProvider: "local" → ""`、`maxOverflowRetries: 0 → 1`、`headroomTokens: 1234 → 65536`，以及项的 `retainTokens` 因改用 ratio 形式而被删除。套件还固定：项的原始 config 被修改，且不发生任何 profile 补丁写入。
+上述具体后果都是离线套件所固定的 fixture：`auto: false → true`、`summarizationProvider: "local" → ""`、`maxOverflowRetries: 0 → 1`、`headroomTokens: 1234 → 32768`，以及项的 `retainTokens` 因改用 ratio 形式而被删除。套件还固定：项的原始 config 被修改，且不发生任何 profile 补丁写入。
 
 ## 安装
 
@@ -74,8 +74,8 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 | 选项 | 含义 | 接受范围 | 代码默认值 |
 | --- | --- | --- | --- |
-| `thresholdRatio` | 触发压缩时所占上下文预算的比例。 | 取值范围 (0, 1]，步长 0.01；上游接受任意有限的 `(0, 1]` 比例，调优器 schema 只接受 0.01 的整数倍 | `0.8` |
-| `headroomTokens` | 在测量压力之前，于已路由的输出预留之外额外保留的 token 余量。 | 整数 >= 0 | `65536` |
+| `thresholdRatio` | 触发压缩时所占上下文预算的比例。 | 取值范围 (0, 1]，步长 0.01；上游接受任意有限的 `(0, 1]` 比例，调优器 schema 只接受 0.01 的整数倍 | `0.9` |
+| `headroomTokens` | 在测量压力之前额外保留的 token 余量。留空则使用上游默认值；设置的值也会成为未设置的 `maxTokens`。 | 整数 >= 0 | unset（上游默认值 32768） |
 | `retainTail` | 在检查点之后保留最新消息；关闭时改用引用最近对话的形式。 | true 或 false | `false` |
 | `retainRatio` | 在 `retainTail` 开启时，消息预算中作为原文尾部保留的比例。 | 取值范围 (0, 1]，步长 0.01；仅在 `retainTail` 开启时须小于 `thresholdRatio`；与 `retainTokens` 互斥 | `0.16` |
 | `retainTokens` | 在 `retainTail` 开启时，原文尾部的绝对 token 预算。 | 整数 >= 0；与 `retainRatio` 互斥；`retainTail` 开启时解析后的值必须低于目标 `thresholdTokens`（上游行为，取决于容量） | unset（由 retainRatio 的默认值 0.16 决定） |
@@ -85,7 +85,7 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 | `includeFailedToolCalls` | 在 `retainTail` 关闭时，把失败的工具调用记为 `[Tool error]` 而不是略去。 | true 或 false | `false` |
 | `summarizationProvider` | 撰写摘要的 provider。 | 任意字符串；必须与 `summarizationModel` 作为空对或非空对一起设置 | `''`（继承路由目标） |
 | `summarizationModel` | 撰写摘要的 model。 | 任意字符串；与 `summarizationProvider` 遵循同一配对规则 | `''`（继承路由目标） |
-| `maxTokens` | 摘要请求的 provider 生成上限。 | 整数 >= 1；未设置时解析为生效的 `headroomTokens` | unset（由 headroomTokens 推导：65536）——取**调优器**的余量，或调优器显式设置的上限 |
+| `maxTokens` | 摘要请求的 provider 生成上限。 | 整数 >= 1；未设置时在 `headroomTokens` 已设置时跟随它，否则为 65536 | unset（65536，或设置的压力余量）——显式上限优先；未设置余量时解析为 65536 |
 | `minSummaryTokens` | 发送摘要请求时使用的最小输出上限。 | 整数 >= 1；未设置时推导 min(16384, 解析后的 maxTokens)；显式值不得超过解析后的 maxTokens | unset（推导 min(16384, 解析后的 maxTokens)） |
 | `maxSummaryOmissions` | 一次压缩从放不下的摘要请求中丢弃最旧消息的最多次数。 | 整数 >= 0（`0` 表示从不丢弃消息） | `3` |
 | `summaryToolResultLimits` | 裁剪长工具参数与结果的字符预算。 | 对象 {thresholdChars 整数 >= 1, headChars 整数 >= 0, tailChars 整数 >= 0}；headChars + 39 + tailChars <= thresholdChars | thresholdChars 2048, headChars 1536, tailChars 448 |
@@ -116,23 +116,23 @@ summaryToolResultLimits, maxPressureFailures, maxOverflowRetries
 
 如果部署未暴露模型目录，页面会说明这一点（并区分「不可用」与「读取失败」），同时任何已保存的覆盖仍然有效；页面的其余部分不受影响。
 
-编辑任意字段并选择**保存**。页面会先在本地校验草稿（越界的比例、`retainTail` 开启时达到或超过阈值的保留尾部、同时出现两种保留形式、`minSummaryTokens` 超过解析后的上限、`summaryToolResultLimits` 不满足约束、越界的按模型输入框，或小数的计数，都会被本地化消息拒绝，且不调用宿主），然后以**每个选项一个 op** 的形式，用页面最后读到的 revision 作为**一次原子写入**提交。空白的*可选*字段（`retainRatio`、`retainTokens`、`maxTokens`、`minSummaryTokens`）会作为 `unset` op 提交——见*可选字段与保留策略的互斥关系*。**保存**在没有任何改动时、写入进行中时，以及部署报告该命名空间只读时保持禁用。保存成功**不会显示单独的确认行**——保存按钮下方的需要重启提示就是保存后的消息。存储的值对调优器自己的命名空间是准确的，但它们**并不**保证运行中 profile 的预设行会重新调优——见*保存与重载语义*。宿主的拒绝会显示本地化警告，字段会按宿主下一次报告的内容重新填充。如果部署不提供 `compaction-tuner` 命名空间，页面会说明这一点并禁用字段，而不是假装写入。
+编辑任意字段并选择**保存**。页面会先在本地校验草稿（越界的比例、`retainTail` 开启时达到或超过阈值的保留尾部、同时出现两种保留形式、`minSummaryTokens` 超过解析后的上限、`summaryToolResultLimits` 不满足约束、越界的按模型输入框，或小数的计数，都会被本地化消息拒绝，且不调用宿主），然后以**每个选项一个 op** 的形式，用页面最后读到的 revision 作为**一次原子写入**提交。空白的*可选*字段（`headroomTokens`、`retainRatio`、`retainTokens`、`maxTokens`、`minSummaryTokens`）会作为 `unset` op 提交——见*可选字段与保留策略的互斥关系*。**保存**在没有任何改动时、写入进行中时，以及部署报告该命名空间只读时保持禁用。保存成功**不会显示单独的确认行**——保存按钮下方的需要重启提示就是保存后的消息。存储的值对调优器自己的命名空间是准确的，但它们**并不**保证运行中 profile 的预设行会重新调优——见*保存与重载语义*。宿主的拒绝会显示本地化警告，字段会按宿主下一次报告的内容重新填充。如果部署不提供 `compaction-tuner` 命名空间，页面会说明这一点并禁用字段，而不是假装写入。
 
 ### 可选字段、保留策略互斥与 `retainTail`
 
-`retainRatio` 与 `retainTokens` 在上游是**互斥的**（`config.ts:397-399`）：同时设置二者是加载期错误，无论 `retainTail` 是否开启。调优器把它表达为「恰好一个可以持有值」：
+`retainRatio` 与 `retainTokens` 在上游是**互斥的**（`config.ts:420-422`）：同时设置二者是加载期错误，无论 `retainTail` 是否开启。调优器把它表达为「恰好一个可以持有值」：
 
-- **两个字段都不持有值**——调优使用 ratio 形式的代码默认值（`DEFAULT_RETAIN_RATIO` `config.ts:24`、`resolveRetention` `config.ts:291-298`），页面提交 `unset retainRatio` 和 `unset retainTokens`。
+- **两个字段都不持有值**——调优使用 ratio 形式的代码默认值（`DEFAULT_RETAIN_RATIO` `config.ts:31`、`resolveRetention` `config.ts:314-321`），页面提交 `unset retainRatio` 和 `unset retainTokens`。
 - **ratio 字段持有值**——调优处于 ratio 形式；`retainTokens` 未设置。
 - **token 字段持有值**——调优处于 token 形式；`retainRatio` 未设置。
 
-新增的 `retainTail` 键选择压缩如何保留最近的上下文。默认是 `false`，此时检查点把最近的对话和工具调用作为文本记录，并**忽略** `retainRatio`/`retainTokens`；新增的 `quoteRatio`/`quoteTokens`/`quoteBeforeSummary`/`includeFailedToolCalls` 控制这段引用。设为 `retainTail: true` 则把最新消息原文保留在检查点之后，不再引用对话，并让保留对生效；只有此时 `retainRatio` 才必须低于 `thresholdRatio`（上游仅在 `retainTail` 生效时检查，`validateRatioRetention` `config.ts:301-312`）。页面同样如此：勾选 `retainTail` 时拒绝达到或超过阈值的比例，未勾选时则接受。
+新增的 `retainTail` 键选择压缩如何保留最近的上下文。默认是 `false`，此时检查点把最近的对话和工具调用作为文本记录，并**忽略** `retainRatio`/`retainTokens`；新增的 `quoteRatio`/`quoteTokens`/`quoteBeforeSummary`/`includeFailedToolCalls` 控制这段引用。设为 `retainTail: true` 则把最新消息原文保留在检查点之后，不再引用对话，并让保留对生效；只有此时 `retainRatio` 才必须低于 `thresholdRatio`（上游仅在 `retainTail` 生效时检查，`validateRatioRetention` `config.ts:324-335`）。页面同样如此：勾选 `retainTail` 时拒绝达到或超过阈值的比例，未勾选时则接受。
 
-`maxTokens` 与 `minSummaryTokens` 是可选字段。`maxTokens` 留空表示「从生效的 `headroomTokens` 推导」，这正是上游的解析方式（`config.ts:103`）。`minSummaryTokens` 留空表示「省略该键，让上游推导 `min(16384, 解析后的 maxTokens)`」（`resolveMinSummaryTokens` `config.ts:329-337`）；显式值不得超过其作用域解析后的 `maxTokens`（顶层或每个按模型条目），调优器对两个作用域都会校验。因此空白的可选字段**必须**写成 `unset`，而调优器自己的 `Config` 刻意不给 `retainRatio`、`retainTokens`、`maxTokens`、`minSummaryTokens` 任何 schemastery `.default()`：物化出的 `retainRatio` 与显式的 `retainTokens` 并存会让互斥关系无法被检测，而物化出的顶层 `minSummaryTokens` 会被上限更小的按模型条目继承，导致无法加载。维护者若给这四者任一添加 `.default()`，就会静默破坏这条规则——离线套件会断言其不存在。
+`headroomTokens`、`maxTokens` 与 `minSummaryTokens` 是可选字段。`headroomTokens` 留空运行上游默认值 `32768`。`maxTokens` 留空时，如果设置了 `headroomTokens` 就跟随它，否则解析为 `65536`——正是上游的 `config.maxTokens ?? config.headroomTokens ?? 65536`（`config.ts:110`）。`minSummaryTokens` 留空表示「省略该键，让上游推导 `min(16384, 解析后的 maxTokens)`」（`resolveMinSummaryTokens` `config.ts:352-360`）；显式值不得超过其作用域解析后的 `maxTokens`（顶层或每个按模型条目），调优器对两个作用域都会校验。因此空白的可选字段**必须**写成 `unset`，而调优器自己的 `Config` 刻意不给 `retainRatio`、`retainTokens`、`headroomTokens`、`maxTokens`、`minSummaryTokens` 任何 schemastery `.default()`：物化出的 `retainRatio` 与显式的 `retainTokens` 并存会让互斥关系无法被检测，物化出的顶层 `minSummaryTokens` 会被上限更小的按模型条目继承，而物化出的 `headroomTokens` 会抹掉区分「已配置余量」与「默认余量」的信息，从而改变未设置 `maxTokens` 的解析结果（跟随余量还是 65536）。维护者若给这五者任一添加 `.default()`，就会静默破坏这条规则——离线套件会断言其不存在。
 
 由于调优器只投影一种保留形式，一个自己声明了 `retainTokens` 的预设会被迁移到 ratio 形式（反之亦然），除非调优器自己的字段选择了另一种形式。`tunedChildConfig()` 还会在调优未设置 `minSummaryTokens` 时删除过期的该键，并删除上游现在拒绝的过期键。这就是投影会做的全部删除。
 
-**`summaryToolResultLimits` 是受管对象，不是可选字段。** 调优器投影完整的 `{thresholdChars, headChars, tailChars}` 对象，在检查约束前先把存储的部分值合并到上游默认值之上（`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:33`、`mergeToolResultLimits` `config.ts:474-480`）：39 字符的裁剪标记（`PRUNE_MARKER_CHARS` `config.ts:42`）计入 `thresholdChars`，因此 `headChars + 39 + tailChars <= thresholdChars`（`assertToolResultLimitsFit` `config.ts:464-472`）。页面用三个独立输入框暴露这三个数，宿主对顶层和每个 `modelPolicies` 条目重新校验合并后的约束。未知子键会被拒绝（此处调优器刻意比上游更严，上游会忽略它们）。
+**`summaryToolResultLimits` 是受管对象，不是可选字段。** 调优器投影完整的 `{thresholdChars, headChars, tailChars}` 对象，在检查约束前先把存储的部分值合并到上游默认值之上（`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:40`、`mergeToolResultLimits` `config.ts:497-503`）：39 字符的裁剪标记（`PRUNE_MARKER_CHARS` `config.ts:49`）计入 `thresholdChars`，因此 `headChars + 39 + tailChars <= thresholdChars`（`assertToolResultLimitsFit` `config.ts:487-495`）。页面用三个独立输入框暴露这三个数，宿主对顶层和每个 `modelPolicies` 条目重新校验合并后的约束。未知子键会被拒绝（此处调优器刻意比上游更严，上游会忽略它们）。
 
 **`modelPolicies` 是另一个可选字段，空表示不受管。** 当调优器自己的表格为空（默认情况）时，投影会完全省略该键：每个已挂载项都保留自己的按模型覆盖，`sameTune()` 会把该键视为相等，因此因该规则产生的跳过不会与「已经调优一致」混淆。输入非空表格会用它替换每个已挂载项的表格。刻意**不**提供显式的「清空每个预设的表格」——空表格已经表示「没有意见」，再增加第二种空含义会造成歧义。因此，移除页面上最后一张覆盖卡片会回到默认的「没有意见」状态，而不是「清空预设」。每个条目恰好接受 `provider`、`model` 与上述十七个策略键；未知键（包括上游已移除的键）都会被拒绝。
 
@@ -140,12 +140,12 @@ summaryToolResultLimits, maxPressureFailures, maxOverflowRetries
 
 ### `maxTokens` 如何推导，以及由哪一处余量决定
 
-`maxTokens` 按**调优器行**的 `maxTokens ?? headroomTokens` 投影——这是上游自己的解析顺序（`config.maxTokens ?? headroomTokens` `config.ts:103`），但作用于调优器的值，而不是预设的值。对于一个其子项省略 `maxTokens` 的预设，具体后果是：
+`maxTokens` 按**调优器行**的 `maxTokens ?? config.headroomTokens ?? 65536` 解析——这是上游自己的解析顺序（`config.maxTokens ?? config.headroomTokens` `config.ts:110`，最后回退到 `DEFAULT_SUMMARY_TOKENS` 65536），但作用于调优器的值，而不是预设的值。具体后果是：
 
-- 当子项自己的 `headroomTokens` 与调优器相等时，子项解析出的上限会被保留（这是常见情况，当子项两者都省略时则总是如此）；
-- 当子项的 `headroomTokens` 不同时，由**调优器**的余量决定投影出的上限，子项旧的上限不会被保留。在调优器余量为 `65536` 的情况下，一个 `headroomTokens: 1800` 的子项会被投影为 `maxTokens: 65536`。
-
-调优器在推导上限时不会读取子项的余量。这是有文档记录的投影规则，而非意外；改变它就等于改变「所有预设共用一份调优」的含义。
+- 全新安装不设置调优器自己的 `headroomTokens`，因此调优器投影上游生效的 `headroomTokens: 32768` **以及** `maxTokens: 65536`；它不能把这个物化出的 32768 当作已配置余量来推导上限，否则上游会读到「已配置」余量并把上限解析为 32768；
+- 当调优器行设置了余量（任意值，包括 `32768`）时，未设置的 `maxTokens` 跟随该已配置余量，因此调优器 `headroomTokens: 40000` 会投影 `maxTokens: 40000`；
+- 显式设置的调优器 `maxTokens` 优先于两者；
+- 调优器在推导上限时不会读取子项的余量。一个 `headroomTokens: 1800` 的子项在全新调优下会被投影为 `headroomTokens: 32768` 与 `maxTokens: 65536`；在调优器 `headroomTokens: 40000` 下则为 `maxTokens: 40000`。这是有文档记录的投影规则，而非意外；改变它就等于改变「所有预设共用一份调优」的含义。
 `minSummaryTokens` 只在调优显式设置时才导出；未设置时该键会从子项中删除，让上游按作用域自行推导（以及按模型条目更小的上限）决定。显式的调优值若超过某个按模型条目的解析上限，会在应用前被拒绝。
 
 **保存后，已挂载的预设会立即更新。** 页面用粗体说明了这一点——*"保存会立即将调优应用到每个已挂载的预设。这些值不需要重启后端。"*（English: *"Saving applies the tune to every mounted preset immediately. A backend restart is not required for these values."*）——并仍然提供一个可选的**重启后端**快捷操作；调优变更并不需要它。见*保存与重载语义*。
@@ -160,15 +160,17 @@ summaryToolResultLimits, maxPressureFailures, maxOverflowRetries
 
 ## 初始值
 
-该插件包的挂载补丁**不写入任何种子值**：它在插入调优器行时不带 `config`，因此调优器自身的默认值就是上游 `compaction-basic` 的代码默认值（`DEFAULT_THRESHOLD_RATIO` `config.ts:21`、`DEFAULT_RETAIN_RATIO` `config.ts:24`、`DEFAULT_QUOTE_RATIO` `config.ts:27`、`DEFAULT_QUOTE_TOKENS` `config.ts:30`、`DEFAULT_MIN_SUMMARY_TOKENS` `config.ts:32`、`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:33`），这些值在 `index.js` `OPTION_SPECS` 中记录一次，并在上方的*使用*表格中连同范围一起说明。移除种子值是刻意的改动：需求是使用系统默认值，而不是安装时的选择。
+该插件包的挂载补丁**不写入任何种子值**：它在插入调优器行时不带 `config`，因此调优器自身的默认值就是上游 `compaction-basic` 的代码默认值（`DEFAULT_THRESHOLD_RATIO` `config.ts:22`、`DEFAULT_HEADROOM_TOKENS` `config.ts:25`、`DEFAULT_SUMMARY_TOKENS` `config.ts:28`、`DEFAULT_RETAIN_RATIO` `config.ts:31`、`DEFAULT_QUOTE_RATIO` `config.ts:34`、`DEFAULT_QUOTE_TOKENS` `config.ts:37`、`DEFAULT_MIN_SUMMARY_TOKENS` `config.ts:39`、`DEFAULT_SUMMARY_TOOL_RESULT_LIMITS` `config.ts:40`），这些值在 `index.js` `OPTION_SPECS` 中记录一次，并在上方的*使用*表格中连同范围一起说明。移除种子值是刻意的改动：需求是使用系统默认值，而不是安装时的选择。
 
-它们从来不是从某个随附预设补丁搬运来的。本文件早先的修订曾声称 `packages/bundle/web-app/presets/standard.patch.yml` 提交了这些数字；那是错误的。标准预设声明其 `compaction-basic` 子项时**没有**自带任何 config（`compaction-basic` `standard.patch.yml:78-79`），而对检出的所有 `*.yml`/`*.yaml` 做 grep，都找不到任何设置 **compaction-basic** 选项的预设或插件包行——只有 `snapshots/` 下的快照 fixture 设置了它们。（兄弟修剪器的 `thresholdChars` / `headChars` / `tailChars` **确实**由随附预设设置，例如 `tailChars` `standard.patch.yml:84-87`；本调优器不碰那个插件。）
+全新安装的生效值是 `thresholdRatio 0.9`、`headroomTokens 32768` 与 `maxTokens 65536`（没有配置余量时，默认余量不会成为上限）。调优器行本身不存储 `headroomTokens`；页面把它留空并以 `32768` 作为占位符显示；`maxTokens` 也留空并显示生效值（`65536`，或用户设置的余量，或显式上限），而空白的 `minSummaryTokens` 显示推导出的 `min(16384, 解析后的 maxTokens)`。投影会把 `headroomTokens: 32768` 与 `maxTokens: 65536` 物化到预设中，使生效值与上游默认值一致。
+
+它们从来不是从某个随附预设补丁搬运来的。本文件早先的修订曾声称 `packages/bundle/web-app/presets/standard.patch.yml` 提交了这些数字；那是错误的。标准预设声明其 `compaction-basic` 子项时**没有**自带任何 config（`compaction-basic` `standard.patch.yml:83-84`），而对检出的所有 `*.yml`/`*.yaml` 做 grep，都找不到任何设置 **compaction-basic** 选项的预设或插件包行——只有 `snapshots/` 下的快照 fixture 设置了它们。（兄弟修剪器的 `thresholdChars` / `headChars` / `tailChars` **确实**由随附预设设置，例如 `tailChars` `standard.patch.yml:90-92`；本调优器不碰那个插件。）
 
 这一后果是一个真实的行为陈述，而不是形式上的说明：因为应用会读取该行的实时值，并把它们投影到每个已挂载的 `compaction-basic` 项，所以一个不声明这些键中任何一个的项本来就已调优一致，并会**被跳过且不更新**。而一个为十八个始终受管的键中的某个键声明了不同值的项，会在内存中被覆盖为调优器的值（全新安装时即代码默认值）；见*安装行为变更*。
 
 比较是**整体投影比较，而非逐键比较**：`sameTune()` 比较调优所管理的每一个键，只有当它们全部已经匹配时，一轮处理才会不写入。只要有任意一个不同，`tunedChildConfig()` 就会写入整个投影集合——包括值已经等于默认值的键——因此一个只有一处过期键的预设会让十八个键全部被重写（其余键写入相同的值）。
 
-页面说明了这条规则：每个字段都在描述旁显示其上游代码默认值，字段上方的说明指出插件包不写入种子值，因此这些默认值就是全新安装所运行的值，直到某个值被编辑。`retainRatio` **不带** schema 默认值——以便保留策略的互斥关系仍能表达「未设置」——它的空输入会把生效的代码默认值 `0.16` 显示为占位符。
+页面说明了这条规则：每个字段都在描述旁显示其上游代码默认值，字段上方的说明指出插件包不写入种子值，因此这些默认值就是全新安装所运行的值，直到某个值被编辑。`retainRatio`、`retainTokens`、`headroomTokens`、`maxTokens` 与 `minSummaryTokens` **不带** schema 默认值——以便保留策略的互斥关系和余量/上限的解析关系仍能表达「未设置」——它们的空输入会把生效值显示为占位符（`0.16`、`32768`、`65536` 或已设置的余量、`min(16384, 解析后的 maxTokens)`）。
 
 **没有自动迁移。** 安装过本插件包早期版本的 profile 会在自己的 `cordis.patch.yml`（或 `--patch` 覆盖层）中存储 `thresholdRatio: 0.5`、`retainRatio: 0.15`，而已经投影过的预设子项会持有这些值。移除种子值不会重写任何一方：存储的行保留其值，调优器也继续投影它们，因此这样的 profile 只有在用户清除它时才会迁移到系统默认值——卸载也不会回退已写入的 profile 补丁，并且启动时不会运行任何东西。
 
@@ -177,8 +179,8 @@ summaryToolResultLimits, maxPressureFailures, maxOverflowRetries
 页面在**保存**旁边有一个次要的**恢复系统默认值**操作（启用/禁用规则与保存相同：未就绪或不可写，或写入进行中）。选择它会：
 
 1. 用**未设置**状态替换整个草稿——十九个受管字段全部清空，按模型覆盖表也清空——并**不写入任何内容**；
-2. 让用户先检查，然后**保存**会发出同样的一次原子 mutate，只是现在为**全部十九个**受管键各带一个 `unset` op。关键之处正在于此：页面在其他情况下总是设置十五个物化的代码默认值，而那些显式值恰恰是让旧行继续存在的原因。设置层会把每个 `unset` 针对 `inherited` 层解析，并应用删除或设置继承值（`packages/settings/settings/src/index.ts:375-376`）；当得到的 config 与该继承层深度相等时，config 编辑器会从 profile 补丁中移除该行的 `config`——当只剩 `id`/`name` 时还会删除该行本身（它在 `packages/boot/config-editor/src/index.ts:232-249` 推导出的 `next`）。对于本插件包无种子值的挂载补丁，继承的 config 是 `{}`，因此重置后完全不留下显式覆盖；
-3. 随后重新调优处理会解析代码默认值（空行上的 `liveTune`），并重写它所管理、仍持有其他值的每一个预设子项——正是这一步把过期的 `0.5 / 0.15` 子项迁移到上游代码默认值。它仍会写入显式的代码默认键，所以 profile 补丁**并不干净**：行为变成了默认行为；文件并未被清空。
+2. 让用户先检查，然后**保存**会发出同样的一次原子 mutate，只是现在为**全部十九个**受管键各带一个 `unset` op。关键之处正在于此：页面在其他情况下总是设置十四个物化的代码默认值，而那些显式值恰恰是让旧行继续存在的原因。设置层会把每个 `unset` 针对 `inherited` 层解析，并应用删除或设置继承值（`packages/settings/settings/src/index.ts:375-376`）；当得到的 config 与该继承层深度相等时，config 编辑器会从 profile 补丁中移除该行的 `config`——当只剩 `id`/`name` 时还会删除该行本身（它在 `packages/boot/config-editor/src/index.ts:232-249` 推导出的 `next`）。对于本插件包无种子值的挂载补丁，继承的 config 是 `{}`，因此重置后完全不留下显式覆盖；
+3. 随后重新调优处理会解析代码默认值（空行上的 `projectedTune`），并重写它所管理、仍持有其他值的每一个预设子项——正是这一步把过期的 `0.5 / 0.15` 子项迁移到上游代码默认值。它仍会写入显式的代码默认键，所以 profile 补丁**并不干净**：行为变成了默认行为；文件并未被清空。
 
 **生效点。** 调优器的 volatile 提交会触发 `loader/volatile-update`，下一轮应用会调用每个已挂载项的 `Entry.update()`，因此重置立即生效，无需重启。HMR 只监视 profile 补丁、home 补丁和 profile 的 `package.json`（`packages/boot/hmr/src/index.ts:384-385,406-407`），因此插件包代码的改动仍需要重组。
 
@@ -241,18 +243,18 @@ DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-compaction-tuner/verify.
 - **发现依赖 `loader/entry-init`。** 预设组合位于内存中的 `PresetTree`，插件无法从 profile Loader 枚举，因此该事件是发现接缝。如果某个预设树在本插件激活之前就已挂载，且之后没有新的挂载或调优变更，它就不会被看到；正常启动（以及五预设实测）会在预设树挂载前完成监听。
 - **跨字段规则不在 schema 里。** `retainTail` 开启时的 `retainRatio < thresholdRatio`、`retainRatio` 与 `retainTokens` 的互斥、摘要配对、推导出的 `maxTokens` 与 `minSummaryTokens` 边界、`summaryToolResultLimits` 的标记约束以及 `modelPolicies` 表格规则，都无法在不破坏设置表单的情况下用 schemastery 表达，因为 `volatileForm()` 只下钻纯对象根（`packages/settings/settings/src/schema.ts:37-47`）。它们由页面在写入前执行，并由 `tuneProblem()` 在应用前执行。绕过页面的直接 `settings.mutate` 可以把不一致的元组持久化进调优器自己的行；此后调优器会拒绝把它应用到任何项，并记录原因。
 - **目标 schema 的拒绝是按项处理的。** 投影后的 config 在 `Entry.update()` 之前用该项自己的 `fiber.resolveConfig()` 校验；被该项拒绝的 config 会被记录，其他项仍会收到调优。下一次调优变更会重试被拒绝的项。
-- **保留形式是单一开关，不是两个独立旋钮。** 应用 `retainTokens` 会从项中删除 `retainRatio`（反之亦然），因为上游拒绝二者并存（`config.ts:397-399`）。因此，声明了自己 `retainTokens` 的项会改用 ratio 形式，除非调优器设置了 `retainTokens`。
+- **保留形式是单一开关，不是两个独立旋钮。** 应用 `retainTokens` 会从项中删除 `retainRatio`（反之亦然），因为上游拒绝二者并存（`config.ts:420-422`）。因此，声明了自己 `retainTokens` 的项会改用 ratio 形式，除非调优器设置了 `retainTokens`。
 - **`retainTail` 决定哪一族键生效。** 默认 `retainTail: false` 时上游忽略 `retainRatio`/`retainTokens` 并引用最近对话；`retainTail: true` 时保留原文尾部并忽略 `quoteRatio`/`quoteTokens`/`quoteBeforeSummary`/`includeFailedToolCalls`。调优器仍会校验两族键的形状。
-- **保留容量规则无法在回合开始前检查。** 「解析后的 `retainTokens` 必须低于目标 `thresholdTokens`」（`config.ts:256-268`）需要已路由模型的上下文窗口。
+- **保留容量规则无法在回合开始前检查。** 「解析后的 `retainTokens` 必须低于目标 `thresholdTokens`」（`config.ts:267-291`）需要已路由模型的上下文窗口。
 - **`minSummaryTokens` 按作用域推导并被继承。** 上游默认把它推导为 `min(16384, 解析后的 maxTokens)`，并按各作用域解析后的上限校验显式值。调优器对顶层和每个 `modelPolicies` 条目各自校验；未设置时投影省略该键，使上限更小的按模型条目仍可加载。
 - **`summaryToolResultLimits` 是受管的完整对象，未知子键会被拒绝。** 调优器先把存储的部分值合并到默认值之上，再校验 `headChars + 39 + tailChars <= thresholdChars`；对未知子键会拒绝而不是像上游那样忽略。上游可接受的有效预算仍会原样加载。
 - **每个 `modelPolicies` 条目恰好接受 `provider`、`model` 与十七个策略键。** 未知键（包括上游已移除的键）会被页面和 `tuneProblem()` 拒绝；全空的覆盖在保存时被丢弃，非空表格会替换每个项的表格。
 - **`modelPolicies` 为空时不受管，非空时则是整表覆盖。** 空的调优器表格意味着「没有意见」：每个项保留自己的按模型覆盖。**非空**表格会替换每个项的表格。刻意无法表达「清空每个项的表格」：`[]` 已经表示「不要动它们」。
 - **调优器的整数范围比上游更窄。** 页面和 `tuneProblem()` 都对每个整数字段以及推导出的 `maxTokens` 使用 `Number.isSafeInteger`，因此 `9007199254740993` 和 `1e21` 会被拒绝而不是被静默取整，并且只接受十进制文本（`0x10` 不会被当作 `16`）。`compaction-basic` 自身接受这些值并在写入 YAML/JSON 时丢失精度；此处的拒绝是刻意的。`-0` 只在值已存在时归一化为 `0`，绝不会为不存在的可选字段物化。
-- **页面的预检查比宿主 schema 更粗。** 它接受 `(0, 1]` 内的任意 ratio，而 schema 要求 `0.01`–`1`、步长 `0.01`，因此不符合步长的值会由宿主以通用的拒绝文案拒绝。这一收窄是调优器自己的 schema：`compaction-basic` 自身接受 `(0, 1]` 内的任意有限 ratio（`config.ts:512-516`）。
+- **页面的预检查比宿主 schema 更粗。** 它接受 `(0, 1]` 内的任意 ratio，而 schema 要求 `0.01`–`1`、步长 `0.01`，因此不符合步长的值会由宿主以通用的拒绝文案拒绝。这一收窄是调优器自己的 schema：`compaction-basic` 自身接受 `(0, 1]` 内的任意有限 ratio（`config.ts:535-539`）。
 - **直接编辑预设行会在下一次触发时被重新覆盖。** 在安装期间，调优器掌管调优；直接编辑预设的 `compaction-basic` config 不是受支持的按预设覆盖方式。
 - **重启操作是可选的软依赖。** 调优变更实时生效，因此页面上的**重启后端**操作只是快捷方式，不是必需。它调用 `dsh-backend-restart` 的通道；没有该插件的部署仍会加载本插件，并显示手动文案。
-- **兄弟 pruner 是建议的后续工作，不是遗漏。** `compaction-basic` 面是完整的（全部十九个键，含按模型范围与 `summaryToolResultLimits`）。`@deepseek-ai/dsh-compaction-tool-result-pruner` 是另一个插件，有自己的 `Config` 和三个选项（`thresholdChars`、`headChars`、`tailChars`，默认 `8192` / `4096` / `1024`），以及一个单字段 schema 无法表达的约束（`headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`）。已发布的预设已经设置它们（`tailChars` `standard.patch.yml:84-87`），这是第二个行族，而本调优器只匹配 `@deepseek-ai/dsh-compaction-basic`，从不读写 pruner 行。使其可调优是另一项有独立契约的变更。
+- **兄弟 pruner 是建议的后续工作，不是遗漏。** `compaction-basic` 面是完整的（全部十九个键，含按模型范围与 `summaryToolResultLimits`）。`@deepseek-ai/dsh-compaction-tool-result-pruner` 是另一个插件，有自己的 `Config` 和三个选项（`thresholdChars`、`headChars`、`tailChars`，默认 `8192` / `4096` / `1024`），以及一个单字段 schema 无法表达的约束（`headChars + 39-codepoint PRUNE_MARKER + tailChars <= thresholdChars`）。已发布的预设已经设置它们（`tailChars` `standard.patch.yml:90-92`），这是第二个行族，而本调优器只匹配 `@deepseek-ai/dsh-compaction-basic`，从不读写 pruner 行。使其可调优是另一项有独立契约的变更。
 - **实时验证是 headless 的。** 五预设运行使用真实的上游版本 DSH 进程，但没有浏览器：这里不声称真实 DOM 渲染、详情页条目或页面驱动的保存往返。重启操作的元素树与通道行为由封闭套件固定；真实进程重启与真实 `location.reload()` 未在活动 profile 上执行。
 - **没有 `node_modules`。** 如果 `@deepseek-ai/schemastery` 无法从三个锚点中的任何一个解析，`Config` 为 `undefined`：加载器跳过校验，没有设置命名空间，页面显示不可用说明，而 `apply()` 仍会应用原始调优。
 

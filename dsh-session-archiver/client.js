@@ -5,10 +5,10 @@
  * WHY a page and not a store
  * The archive set is already durable and global: `workspace.json` ->
  * `global.archivedSessionIds`, written by `ctx.workspaceRegistry.archiveSession()`
- * / `unarchiveSession()` (`packages/workspace/workspace/src/index.ts:447,468,543`).
+ * / `unarchiveSession()` (`packages/workspace/workspace/src/index.ts:568,589,664`).
  * This bundle owns no archive state, no file, and no migration. It reads the
  * stock `sessions` and `workspaces` snapshots and writes through the stock
- * `uiWorkspace` client service (`packages/client/ui-workspace/src/client/navigation.ts:418-425`),
+ * `uiWorkspace` client service (`packages/client/ui-workspace/src/client/navigation.ts:461-468`),
  * so the stock session list, the "Archived only" filter, the row actions, and
  * the Undo toast keep working exactly as before, and uninstalling the bundle
  * leaves every archived session archived.
@@ -27,7 +27,7 @@
  * WHAT rows it lists
  * The page lists the same conversations as the stock sidebar: Sessions whose
  * `origin` is neither `subagent` nor `side` (`packages/client/ui-workspace/src/
- * client/tree.ts:255`). The `sessions` catalog also carries delegated child
+ * client/tree.ts:246`). The `sessions` catalog also carries delegated child
  * Sessions, which the stock list attaches under their parent instead of
  * showing as rows, so they are hidden here by default; "Include subagent
  * sessions" reveals them for archive management. Ordinary forks stay listed:
@@ -347,7 +347,7 @@ window.__ModuleLoader__.load({
 
     /**
      * `updatedAt` is `max(createdAt, lastPromptAt)` in epoch milliseconds
-     * (`packages/api/session-controller/src/list.ts:339-341`). A malformed row
+     * (`packages/api/session-controller/src/list.ts:279-280`). A malformed row
      * reads as "no activity" rather than sorting as 1970.
      * @param {object | undefined} row - a `SessionSummary`.
      * @returns {number} epoch milliseconds, or 0 when unknown.

@@ -126,6 +126,18 @@ const DEFAULT_SUMMARY_TOOL_RESULT_LIMITS = Object.freeze({
 /** Code-point length of the tool-result pruner's cut marker. */
 const PRUNE_MARKER_CHARS = 39
 
+/**
+ * Upstream `compaction-basic` effective defaults
+ * (`packages/compaction/compaction-basic/src/config.ts:22,25,28`).
+ * `DEFAULT_SUMMARY_TOKENS` is the `maxTokens` fallback only when NO
+ * `headroomTokens` is configured: an explicit headroom wins over it
+ * (`config.ts:110`), so the freshest install's `maxTokens` is 65536 rather
+ * than the 32768 default headroom.
+ */
+const DEFAULT_THRESHOLD_RATIO = 0.9
+const DEFAULT_HEADROOM_TOKENS = 32_768
+const DEFAULT_SUMMARY_TOKENS = 65_536
+
 /** The three accepted `summaryToolResultLimits` subkeys. */
 const SUMMARY_TOOL_RESULT_LIMIT_KEYS = Object.freeze(['thresholdChars', 'headChars', 'tailChars'])
 
@@ -140,45 +152,51 @@ const SUMMARY_TOOL_RESULT_LIMIT_KEYS = Object.freeze(['thresholdChars', 'headCha
  * upstream load-time assert, because that plugin's own schema carries no bounds:
  *
  * - `thresholdRatio`, `retainRatio`, `quoteRatio`: `assertRatio`, `(0, 1]`
- *   (config.ts:512-516, called at :392-401); `retainRatio` must resolve below
- *   `thresholdRatio` only when `retainTail` is true (config.ts:301-312, called
- *   at :108,:124), and is mutually exclusive with `retainTokens`
- *   (config.ts:397-399). The tuner's own schema narrows the ratios to a `0.01`
+ *   (config.ts:535-539, called at :415-423); `retainRatio` must resolve below
+ *   `thresholdRatio` only when `retainTail` is true (config.ts:324-335, called
+ *   at :115,:132), and is mutually exclusive with `retainTokens`
+ *   (config.ts:420-422). The tuner's own schema narrows the ratios to a `0.01`
  *   step inside `0.01`-`1`, so the page's copy says so.
  * - `headroomTokens`, `retainTokens`, `quoteTokens`: non-negative integers
- *   (config.ts:498-502, called at :393,:396,:401).
- * - `retainTail` `false` (config.ts:106), `quoteBeforeSummary` `false`
- *   (config.ts:149), `includeFailedToolCalls` `false` (config.ts:150): booleans
- *   (config.ts:504-510).
- * - `maxTokens`: `config.maxTokens ?? headroomTokens` (config.ts:103), so its
- *   code default is DERIVED, not a constant: `65536` only while headroom is
- *   65536. The resolved value must be a positive integer (config.ts:492-496,
- *   :104).
+ *   (config.ts:521-525, called at :416,:419,:424).
+ * - `retainTail` `false` (config.ts:113), `quoteBeforeSummary` `false`
+ *   (config.ts:156), `includeFailedToolCalls` `false` (config.ts:157): booleans
+ *   (config.ts:527-533).
+ * - `maxTokens`: `config.maxTokens ?? config.headroomTokens ?? 65536`
+ *   (config.ts:110), so its code default is DERIVED, not a constant: a
+ *   configured `headroomTokens` wins, while no configured headroom resolves to
+ *   `65536` — NOT to the `32768` default headroom. The resolved value must be
+ *   a positive integer (config.ts:515-519, :111).
  * - `minSummaryTokens`: DERIVED as `min(16384, resolved maxTokens)`
- *   (config.ts:329-337, :131-135,:154); an explicit value is a positive integer
+ *   (config.ts:352-360, :138-142,:161); an explicit value is a positive integer
  *   that must not exceed the resolved `maxTokens` of its scope.
- * - `maxSummaryOmissions` `3` (config.ts:155), `maxOverflowRetries` `1`
- *   (config.ts:158): non-negative integers (config.ts:406-408,:422-425).
- * - `maxPressureFailures` `3` (config.ts:157): positive integer
- *   (config.ts:422).
+ * - `maxSummaryOmissions` `3` (config.ts:162), `maxOverflowRetries` `1`
+ *   (config.ts:165): non-negative integers (config.ts:429-431,:445-448).
+ * - `maxPressureFailures` `3` (config.ts:164): positive integer
+ *   (config.ts:445).
  * - `summaryToolResultLimits`: defaults `{thresholdChars: 2048, headChars: 1536,
- *   tailChars: 448}` (config.ts:33); its `headChars + 39 + tailChars` must fit
- *   `thresholdChars` (config.ts:464-472, marker length :42).
- * - `summarizationProvider`/`summarizationModel`: `''` (config.ts:151-152), set
- *   together as an empty or non-empty pair (config.ts:431-451).
- * - `modelPolicies` `[]` (config.ts:340-358): array of exact-target overrides
- *   with non-empty, duplicate-free provider/model (config.ts:361-370, :486-490).
- * - `auto` `true` (config.ts:160): boolean (config.ts:98-100).
+ *   tailChars: 448}` (config.ts:40); its `headChars + 39 + tailChars` must fit
+ *   `thresholdChars` (config.ts:487-495, marker length :49).
+ * - `summarizationProvider`/`summarizationModel`: `''` (config.ts:158-159), set
+ *   together as an empty or non-empty pair (config.ts:454-474).
+ * - `modelPolicies` `[]` (config.ts:166,363-381): array of exact-target overrides
+ *   with non-empty, duplicate-free provider/model (config.ts:384-393, :509-513).
+ * - `auto` `true` (config.ts:167): boolean (config.ts:105-107).
  *
- * `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` deliberately
- * carry NO schema default: their absence is meaningful (retention falls back to
- * `retainRatio`, `maxTokens` falls back to `headroomTokens`, `minSummaryTokens`
- * derives from that cap), and a schemastery `.default()` would be materialized
- * into the running config, which would make the `retainRatio` XOR `retainTokens`
- * rule undetectable and would give every per-model entry an explicit
- * `minSummaryTokens` that can exceed its own smaller `maxTokens`.
+ * `retainRatio`, `retainTokens`, `headroomTokens`, `maxTokens` and
+ * `minSummaryTokens` deliberately carry NO schema default: their absence is
+ * meaningful. Retention falls back to `retainRatio`, `minSummaryTokens` derives
+ * from the resolved cap, and `headroomTokens` must stay absent until set
+ * because upstream's `maxTokens` resolves to a CONFIGURED headroom but to
+ * `65536` when none is configured (`config.ts:110`): a materialized `32768`
+ * would silently turn a fresh install's cap into `32768`. A schemastery
+ * `.default()` would be materialized into the running config, which would make
+ * the `retainRatio` XOR `retainTokens` rule undetectable, give every per-model
+ * entry an explicit `minSummaryTokens` that can exceed its own smaller
+ * `maxTokens`, and erase the configured-vs-default headroom distinction.
  * `DEFAULT_TUNE` still records their code default as `undefined` — "unset,
- * resolved upstream".
+ * resolved upstream" — except `headroomTokens`, whose code default `32768`
+ * stays a default rather than a stored choice.
  *
  * `field(z)` is the exact schemastery field, `.volatile()` included: a settings
  * edit commits into the running fiber without a remount.
@@ -187,18 +205,18 @@ const OPTION_SPECS = Object.freeze([
   {
     key: 'thresholdRatio',
     kind: 'ratio',
-    default: 0.8,
-    defaultText: '0.8',
+    default: DEFAULT_THRESHOLD_RATIO,
+    defaultText: '0.9',
     range: 'ratio in (0, 1], step 0.01',
-    field: z => z.number().step(0.01).min(0.01).max(1).default(0.8).volatile(),
+    field: z => z.number().step(0.01).min(0.01).max(1).default(DEFAULT_THRESHOLD_RATIO).volatile(),
   },
   {
     key: 'headroomTokens',
     kind: 'nonNegativeInteger',
-    default: 65_536,
-    defaultText: '65536',
+    default: DEFAULT_HEADROOM_TOKENS,
+    defaultText: 'unset (upstream default 32768)',
     range: 'integer >= 0',
-    field: z => z.number().step(1).min(0).default(65_536).volatile(),
+    field: z => z.number().step(1).min(0).volatile(),
   },
   {
     key: 'retainTail',
@@ -276,8 +294,8 @@ const OPTION_SPECS = Object.freeze([
     key: 'maxTokens',
     kind: 'positiveInteger',
     default: undefined,
-    defaultText: 'unset (derives from headroomTokens: 65536)',
-    range: 'integer >= 1; when unset it resolves to the effective headroomTokens',
+    defaultText: 'unset (65536, or the pressure headroom when set)',
+    range: 'integer >= 1; when unset it resolves to headroomTokens when headroomTokens is set, otherwise 65536',
     field: z => z.number().step(1).min(1).volatile(),
   },
   {
@@ -389,10 +407,11 @@ export const TUNE_OPTIONS = Object.freeze(OPTION_SPECS.map(option => Object.free
 /**
  * Upstream `compaction-basic` code defaults, used for every key a preset's
  * `compaction-basic` child does not declare
- * (`packages/compaction/compaction-basic/src/config.ts:21,24,27,30,32,33,103,106,147-160,340,342`).
+ * (`packages/compaction/compaction-basic/src/config.ts:22,25,28,31,34,37,39,40,110,113,154-167`).
  * `undefined` means "unset upstream": retention then falls back to
- * `retainRatio`, `maxTokens` resolves to `headroomTokens`, and
- * `minSummaryTokens` derives `min(16384, resolved maxTokens)`.
+ * `retainRatio`, `minSummaryTokens` derives `min(16384, resolved maxTokens)`,
+ * and `maxTokens` resolves to a configured `headroomTokens` or, when none is
+ * configured, to `65536` (`config.ts:110`).
  */
 export const DEFAULT_TUNE = Object.freeze(Object.fromEntries(
   OPTION_SPECS.map(option => [option.key, option.default]),
@@ -546,11 +565,11 @@ function deepClone(value) {
 }
 
 /**
- * Read the live values from this plugin's own (possibly wrapped) config.
+ * Read the live values from this plugin's own (possibly wrapped) config,
+ * filling absent keys with `DEFAULT_TUNE`; a volatile in-place edit is visible on read.
  *
- * Called at pass time, not captured at `apply()` time: a volatile settings edit
- * is committed into the same config object in place, so this sees the newest
- * value without the plugin having been remounted.
+ * Exported helper used by `verify.mjs`, not by the apply pass, which reads the
+ * raw row config itself (`ctx.fiber?.config ?? config`) to keep absent keys distinct.
  * @param {object} [config] - the row config.
  * @returns {Record<string, unknown>} the live values, with `DEFAULT_TUNE` for
  *   absent keys.
@@ -569,19 +588,22 @@ export function liveTune(config = {}) {
  * - the retention pair is atomic. When a live `retainTokens` exists the result
  *   carries `retainTokens` and NO `retainRatio`; otherwise it carries
  *   `retainRatio` and NO `retainTokens`, because upstream rejects the two
- *   together (`packages/compaction/compaction-basic/src/config.ts:397-399`).
+ *   together (`packages/compaction/compaction-basic/src/config.ts:420-422`).
  * - `maxTokens` is DERIVED when unset, exactly as upstream resolves it:
- *   `config.maxTokens ?? headroomTokens` (`config.ts:103`). It is derived from
- *   the TUNER ROW's effective headroom (or an explicit tuner `maxTokens`), not
- *   from the child's: preserving a child's own resolved cap holds only when the
- *   child's `headroomTokens` equals the tuner's (see CONTRACT "maxTokens
- *   derivation").
+ *   `config.maxTokens ?? config.headroomTokens ?? 65536` (`config.ts:110`).
+ *   The tuner materializes the upstream effective defaults into the child:
+ *   when the tuner row leaves `headroomTokens` unset it projects the upstream
+ *   default `32768`, and then projects `maxTokens: 65536` (NOT `32768`, which
+ *   is what upstream would derive if the child received an explicit `32768`
+ *   headroom). When the tuner row sets `headroomTokens`, an unset `maxTokens`
+ *   follows that headroom. It never reads the child's headroom (see CONTRACT
+ *   "maxTokens derivation").
  * - `minSummaryTokens` is omitted while unset so upstream derives it per scope
- *   (`min(16384, resolved maxTokens)`, `config.ts:329-337`); a tune that gives
+ *   (`min(16384, resolved maxTokens)`, `config.ts:352-360`); a tune that gives
  *   it explicitly projects that value.
  * - `summaryToolResultLimits` is projected as a FULL object: missing members of
  *   a partial stored value inherit the upstream defaults
- *   (`config.ts:33,109-113`), so the child never sees a different merge.
+ *   (`config.ts:40,116-120`), so the child never sees a different merge.
  * - `modelPolicies` is UNMANAGED while the live table is empty: the key is
  *   omitted, so a preset's own per-model table is neither replaced nor removed
  *   (`managesModelPolicies()`). A non-empty live table is projected as one
@@ -591,9 +613,20 @@ export function liveTune(config = {}) {
  *   except the optional `minSummaryTokens`, which is omitted while unset.
  */
 export function projectedTune(values = {}) {
-  const headroomTokens = tuneValue(values, 'headroomTokens')
+  // Read the RAW headroom and maxTokens: an absent `headroomTokens` is "no
+  // configured headroom" and makes an unset `maxTokens` fall back to
+  // `DEFAULT_SUMMARY_TOKENS`, while an explicit `32768` makes it follow that
+  // headroom, exactly as upstream resolves `config.maxTokens ?? config.headroomTokens
+  // ?? 65536` (`config.ts:110`).
+  const rawHeadroom = volatileValue(values?.headroomTokens)
+  const rawMaxTokens = volatileValue(values?.maxTokens)
+  const headroomTokens = rawHeadroom === undefined
+    ? DEFAULT_HEADROOM_TOKENS
+    : (rawHeadroom === 0 ? 0 : rawHeadroom)
   const retainTokens = tuneValue(values, 'retainTokens')
-  const maxTokens = tuneValue(values, 'maxTokens')
+  const maxTokens = rawMaxTokens !== undefined
+    ? (rawMaxTokens === 0 ? 0 : rawMaxTokens)
+    : (rawHeadroom === undefined ? DEFAULT_SUMMARY_TOKENS : headroomTokens)
   const minSummaryTokens = tuneValue(values, 'minSummaryTokens')
   const projected = {
     thresholdRatio: tuneValue(values, 'thresholdRatio'),
@@ -605,7 +638,7 @@ export function projectedTune(values = {}) {
     includeFailedToolCalls: tuneValue(values, 'includeFailedToolCalls'),
     summarizationProvider: tuneValue(values, 'summarizationProvider'),
     summarizationModel: tuneValue(values, 'summarizationModel'),
-    maxTokens: maxTokens === undefined ? headroomTokens : maxTokens,
+    maxTokens,
     maxSummaryOmissions: tuneValue(values, 'maxSummaryOmissions'),
     summaryToolResultLimits: tuneValue(values, 'summaryToolResultLimits'),
     maxPressureFailures: tuneValue(values, 'maxPressureFailures'),
@@ -675,7 +708,7 @@ function isPositiveInteger(value) {
 /** The seventeen policy keys an exact-target `modelPolicies` entry may mirror. */
 const POLICY_TUNE_KEYS = Object.freeze(TUNE_KEYS.filter(key => key !== 'modelPolicies' && key !== 'auto'))
 
-/** The complete accepted key set of one `modelPolicies` entry (config.ts:73-77). */
+/** The complete accepted key set of one `modelPolicies` entry (config.ts:80-84). */
 const MODEL_POLICY_KEYS = Object.freeze(['provider', 'model', ...POLICY_TUNE_KEYS])
 
 /** Whether a value is a non-null, non-array object. */
@@ -685,7 +718,7 @@ function isPlainRecord(value) {
 
 /**
  * Merge a partial `summaryToolResultLimits` override over a base, mirroring
- * upstream `mergeToolResultLimits()` (config.ts:474-480).
+ * upstream `mergeToolResultLimits()` (config.ts:497-503).
  * @param {{thresholdChars: number, headChars: number, tailChars: number}} base - inherited budgets.
  * @param {unknown} override - a possibly partial override.
  * @returns {{thresholdChars: number, headChars: number, tailChars: number}} the merged budgets.
@@ -702,7 +735,7 @@ function mergeToolResultLimits(base, override) {
 /**
  * Validate one `summaryToolResultLimits` object and the `head + marker + tail`
  * fit, mirroring `validatePolicy()` + `assertToolResultLimitsFit()`
- * (config.ts:409-421,:464-472).
+ * (config.ts:432-444,:487-495).
  * @param {unknown} value - the candidate object.
  * @param {string} name - the diagnostic name of this scope.
  * @param {{thresholdChars: number, headChars: number, tailChars: number}} base - the inherited budgets.
@@ -734,10 +767,10 @@ function summaryToolResultLimitsProblem(value, name, base) {
 
 /**
  * Validate the policy fields shared by the top level and one `modelPolicies`
- * entry, mirroring `validatePolicy()` (`config.ts:373-428`),
- * `validateSummarizationPair()` (`config.ts:431-451`), the retained-ratio check
- * (`config.ts:301-312`), and the minimum-summary-output check
- * (`config.ts:329-337`).
+ * entry, mirroring `validatePolicy()` (`config.ts:396-451`),
+ * `validateSummarizationPair()` (`config.ts:454-474`), the retained-ratio check
+ * (`config.ts:324-335`), and the minimum-summary-output check
+ * (`config.ts:352-360`).
  * @param {object} source - the candidate policy fields.
  * @param {string} name - the diagnostic name of this scope.
  * @param {{thresholdRatio: number, retainTail: boolean, retainTokens: unknown,
@@ -795,7 +828,7 @@ function policyProblem(source, name, ctx) {
   if (source.maxTokens !== undefined && !isPositiveInteger(source.maxTokens)) {
     return `${name}.maxTokens must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(source.maxTokens)}`
   }
-  // Mirror `resolveConfig()`'s per-entry cap resolution (config.ts:115-123): an
+  // Mirror `resolveConfig()`'s per-entry cap resolution (config.ts:122-130): an
   // entry that omits maxTokens takes the top-level cap, except that when the top
   // level itself leaves maxTokens unset an entry with headroomTokens derives its
   // cap from that headroom. Validating it HERE means the tuner never projects a
@@ -852,7 +885,7 @@ function policyProblem(source, name, ctx) {
 
 /**
  * Validate an exact-target `modelPolicies` table, mirroring
- * `resolveModelPolicies()`/`assertModelPolicy()` (`config.ts:340-370`): an array
+ * `resolveModelPolicies()`/`assertModelPolicy()` (`config.ts:363-393`): an array
  * of objects with non-empty `provider`/`model`, no unknown keys, and no
  * duplicate provider/model target.
  * @param {unknown} configured - the candidate table.
@@ -892,13 +925,13 @@ function modelPoliciesProblem(configured, ctx) {
  * This is where every CROSS-field rule lives, because no single schemastery
  * field can express them and the root has to stay a plain object:
  * `retainRatio < thresholdRatio` when `retainTail` is true
- * (`config.ts:301-312`), `retainRatio` XOR `retainTokens` (`config.ts:397-399`),
- * the summarization pair (`config.ts:431-451`), the derived `maxTokens`
- * positive-integer rule (`config.ts:103-104`), `minSummaryTokens <= maxTokens`
- * per scope (`config.ts:329-337,:131-135`), the `summaryToolResultLimits` fit
- * (`config.ts:464-472`), and the `modelPolicies` table rules
- * (`config.ts:340-370`). The capacity-dependent rule "resolved `retainTokens`
- * must stay below the target `thresholdTokens`" (`config.ts:256-268`) cannot be
+ * (`config.ts:324-335`), `retainRatio` XOR `retainTokens` (`config.ts:420-422`),
+ * the summarization pair (`config.ts:454-474`), the derived `maxTokens`
+ * positive-integer rule (`config.ts:110-111`), `minSummaryTokens <= maxTokens`
+ * per scope (`config.ts:352-360,:138-142`), the `summaryToolResultLimits` fit
+ * (`config.ts:487-495`), and the `modelPolicies` table rules
+ * (`config.ts:363-393`). The capacity-dependent rule "resolved `retainTokens`
+ * must stay below the target `thresholdTokens`" (`config.ts:267-291`) cannot be
  * checked here: it needs the routed model's context window, which is not
  * available before a turn starts.
  * @param {object} [values] - a tune (possibly volatile-wrapped).
@@ -949,9 +982,14 @@ export function tuneProblem(values = {}) {
   if (typeof includeFailedToolCalls !== 'boolean') {
     return `includeFailedToolCalls must be a boolean, got ${describe(includeFailedToolCalls)}`
   }
-  const maxTokens = raw.maxTokens === undefined ? headroomTokens : raw.maxTokens
+  // An explicitly configured headroom is the cap when maxTokens is unset; with
+  // NO configured headroom, upstream resolves maxTokens to 65536 rather than
+  // the 32768 default headroom (`config.ts:110`).
+  const maxTokens = raw.maxTokens !== undefined
+    ? raw.maxTokens
+    : (raw.headroomTokens !== undefined ? raw.headroomTokens : DEFAULT_SUMMARY_TOKENS)
   if (!isPositiveInteger(maxTokens)) {
-    return `maxTokens must resolve to a positive integer no greater than ${SAFE_INTEGER_MAX} (maxTokens ?? headroomTokens), got ${describe(maxTokens)}`
+    return `maxTokens must resolve to a positive integer no greater than ${SAFE_INTEGER_MAX} (maxTokens ?? a configured headroomTokens ?? 65536), got ${describe(maxTokens)}`
   }
   if (raw.minSummaryTokens !== undefined && !isPositiveInteger(raw.minSummaryTokens)) {
     return `minSummaryTokens must be a positive integer no greater than ${SAFE_INTEGER_MAX}, got ${describe(raw.minSummaryTokens)}`
@@ -1078,9 +1116,9 @@ function sameTune(entryConfig, values) {
  * The spread keeps every key this tuner does not own — a summarizer override,
  * an expression map, any future field — exactly as the entry declared it. Both
  * retention keys are removed first, so the result can never carry
- * `retainRatio` and `retainTokens` side by side (`config.ts:397-399`). A stale
+ * `retainRatio` and `retainTokens` side by side (`config.ts:420-422`). A stale
  * `compactionRetries` is also removed, because upstream now rejects that key
- * (`compactionRetries` is absent from `POLICY_CONFIG_KEYS`, `config.ts:45-63`),
+ * (`compactionRetries` is absent from `POLICY_CONFIG_KEYS`, `config.ts:52-70`),
  * and an optional `minSummaryTokens` is removed when the tune leaves it unset.
  * @param {object} [config] - the entry's current raw config.
  * @param {object} [values] - the live tune.

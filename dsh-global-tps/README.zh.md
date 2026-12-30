@@ -124,11 +124,11 @@ dsh plugin --profile web add link:"$PWD/dsh-global-tps"
 除本地检出外，该插件包也可以不经注册表分发：在本目录运行 `npm pack` 会生成一个本地 tarball，可经绝对路径（或 `https:` URL）安装。本仓库不会向 npm 注册表发布任何内容。
 
 ```sh
-npm pack    # -> dsh-global-tps-0.5.0-rc.4.tgz (local only; nothing is published)
+npm pack    # -> dsh-global-tps-0.5.0-rc.5.tgz (local only; nothing is published)
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.5.0-rc.4.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-global-tps-0.5.0-rc.5.tgz" })
 ```
 
 ## 校验

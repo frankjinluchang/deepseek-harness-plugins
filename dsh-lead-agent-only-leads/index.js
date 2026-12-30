@@ -191,7 +191,7 @@ const DEFAULT_DENIED_TOOLS = Object.freeze(['wait_agent'])
  * klass/def); `verify.mjs` deep-compares the two so they cannot drift.
  */
 export const LEAD_TOOL_CATALOG = Object.freeze([
-  // whitelist (39)
+  // whitelist (40)
   { name: 'read', klass: 'whitelist', def: false },
   { name: 'read_image', klass: 'whitelist', def: false },
   { name: 'glob', klass: 'whitelist', def: false },
@@ -219,6 +219,9 @@ export const LEAD_TOOL_CATALOG = Object.freeze([
   { name: 'job_output', klass: 'whitelist', def: false },
   { name: 'job_list', klass: 'whitelist', def: false },
   { name: 'job_kill', klass: 'whitelist', def: false },
+  // Native Computer use: the preset mounts tool-cua with `cua_run_code`; the
+  // Lead delegates desktop work like any other job, so the row stays OFF.
+  { name: 'cua_run_code', klass: 'whitelist', def: false },
   { name: 'schedule_create', klass: 'whitelist', def: false },
   { name: 'schedule_list', klass: 'whitelist', def: false },
   { name: 'schedule_edit', klass: 'whitelist', def: false },

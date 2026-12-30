@@ -3,7 +3,7 @@
  *
  * It is hermetic: no network, no server, no filesystem writes, and no DSH
  * instance. Every check runs against the plugin's own files plus the REAL
- * `@deepseek-ai/schemastery`, the vendored Cordis 4.2.2-alpha.3, and the upstream
+ * `@deepseek-ai/schemastery`, the vendored Cordis 4.3.1-alpha.1, and the upstream
  * `retry-policy.ts` resolved through `$DSH_HARNESS_CHECKOUT`, so a schema,
  * runtime, or constant regression cannot hide behind a stand-in. If any cannot
  * be resolved this file FAILS loudly
@@ -759,10 +759,10 @@ function providersCard(page) {
 
 await check('the manifest declares the frozen identity, bundle patch, engines, and web client', () => {
   assert.equal(manifest.name, 'dsh-llm-api-call-tuning', `package name drifted to ${String(manifest.name)}`)
-  assert.equal(manifest.version, '0.4.0-alpha.1', `version drifted to ${String(manifest.version)}`)
+  assert.equal(manifest.version, '0.4.1-alpha.1', `version drifted to ${String(manifest.version)}`)
   assert.equal(manifest.private, false, 'the package must be publicly publishable')
   assert.equal(manifest.type, 'module', `type drifted to ${String(manifest.type)}`)
-  assert.equal(manifest.engines?.dsh, '^0.4.0-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
+  assert.equal(manifest.engines?.dsh, '^0.4.1-alpha.1', `engines.dsh drifted to ${String(manifest.engines?.dsh)}`)
   assert.equal(manifest.dsh?.bundle?.patch, './cordis.patch.yml', `dsh.bundle.patch drifted to ${String(manifest.dsh?.bundle?.patch)}`)
   assert.equal(manifest.dsh?.client?.platform, 'web', `dsh.client.platform drifted to ${String(manifest.dsh?.client?.platform)}`)
   assert.deepEqual(
@@ -5005,13 +5005,13 @@ function ctxEffectsOf(ctx) {
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */
 
-/* ══ 18. real Cordis 4.2.2-alpha.3: scoped admission and the rc.5-tag fallback ═════ */
+/* ══ 18. real Cordis 4.3.1-alpha.1: scoped admission and the rc.5-tag fallback ═════ */
 
 /** The checkout's vendored Cordis entry: the exact runtime the Host runs. */
 const cordisPath = join(checkout, 'vendor/cordis/lib/index.js')
 
 /**
- * Load the checkout's vendored `@deepseek-ai/cordis` (4.2.2-alpha.3). Loud, never a
+ * Load the checkout's vendored `@deepseek-ai/cordis` (4.3.1-alpha.1). Loud, never a
  * skip: these checks exist because the unit doubles cannot model traceable
  * services, the blind spot that hid the post-rc.5 admission regression.
  * @returns the real `Context` and `Service` constructors.
@@ -5105,7 +5105,7 @@ async function callRealCordisRoute(route) {
   return res.out
 }
 
-await check('real Cordis 4.2.2-alpha.3: admission re-resolves connection:authentication on the calling context', async () => {
+await check('real Cordis 4.3.1-alpha.1: admission re-resolves connection:authentication on the calling context', async () => {
   const { Context, Service } = loadRealCordis()
   const app = new Context()
   class ShapeAuthentication extends Service {

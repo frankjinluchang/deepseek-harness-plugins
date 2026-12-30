@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | `dsh-backend-restart` | 增加一个 **重启后端**操作：通过 `/backend-restart` RPC 通道请求 Host 替换自身，并在后继进程应答后重新加载页面。 | 插件 → **DSH 后端重启** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-backend-restart/README.md) · [中文](dsh-backend-restart/README.zh.md) |
 | `dsh-compaction-tuner` | 一个页面，掌管完整的十九键 `compaction-basic` 策略，并在内存中把调优应用到当前 profile 里每个已挂载的 agent 预设。 | 插件 → **压缩调优** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-compaction-tuner/README.md) · [中文](dsh-compaction-tuner/README.zh.md) |
-| `dsh-global-tps` | 在侧边栏底部增加一个紧凑区块，显示全局输出、非缓存输入与缓存输入的 Token 速率，覆盖 3 秒、1 分钟、10 分钟、1 小时、1 天和 7 天窗口，实时成形并校正为精确用量，长窗口按 profile 持久化以跨重启保留，并在详情页提供底部位置设置（在底部区域独占一行，默认开启且始终最先注册；底部顺序仅内联时生效，默认 -10）。 | 侧边栏底部、设置上方（宽区块；36px 窄栏图标；点击展开矩阵卡片；位置可在详情页调整） | [English](dsh-global-tps/README.md) · [中文](dsh-global-tps/README.zh.md) |
+| `dsh-global-tps` | 在侧边栏底部增加一个紧凑区块，显示全局输出、非缓存输入与缓存输入的 Token 速率，覆盖 3 秒、10 秒、1 分钟、10 分钟、1 小时、8 小时、1 天、7 天、30 天和 1 年窗口，实时成形并校正为精确用量，长窗口按 profile 持久化以跨重启保留，并在详情页提供底部位置设置（在底部区域独占一行，默认开启且始终最先注册；底部顺序仅内联时生效，默认 -10）。 | 侧边栏底部、设置上方（宽区块；36px 窄栏图标；点击展开矩阵卡片；位置可在详情页调整） | [English](dsh-global-tps/README.md) · [中文](dsh-global-tps/README.zh.md) |
 | `dsh-lead-agent-only-leads` | 增加 **Lead 只负责带领**预设——一个把每项工作都委派出去、从不等待 teammate 的 Team Lead——外加执行工具限制的 host 插件。 | 会话预设选择器（预设）；工具开关在 插件 → **Lead 只负责带领** 详情页 | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
 | `dsh-llm-api-call-tuning` | 插件详情页上的一个页面，统一管理每个已激活模型提供方路由的模型请求重试策略——重试模式、最大重试次数、退避延迟、抖动与可重试错误码——以及按路由生效的提供方超时（流空闲、SDK 请求、文件 API）与所有提供方、联网搜索和 HTTP MCP 服务器共用的两个进程级 HTTP 抓取超时。 | 插件 → **LLM API 调用调优** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
 | `dsh-session-archiver` | 增加一个 Web 界面的 **会话归档** 页面，管理 DSH 原生的归档标记：多选与批量归档、按时间选择（默认 30 天）、搜索与恢复。 | 插件 → **会话归档** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-session-archiver/README.md) · [中文](dsh-session-archiver/README.zh.md) |
@@ -17,7 +17,7 @@
 
 ## 要求
 
-- **DSH `^0.4.0-alpha.1`** —— 在每个 manifest 中都声明为 `engines.dsh`，因此超出该范围的 DSH 宿主会拒绝安装。
+- **DSH `^0.4.1-alpha.1`** —— 在每个 manifest 中都声明为 `engines.dsh`，因此超出该范围的 DSH 宿主会拒绝安装。
 - 这些包没有单独声明 Node.js 版本。它们的校验脚本是普通 ESM，用你运行 DSH 时已经在用的 `node` 二进制即可执行。
 
 ## 安装
@@ -48,11 +48,11 @@ plugin_manager({ action: "install_bundle", target: "/abs/path/to/deepseek-harnes
 
 ```sh
 cd dsh-backend-restart
-npm pack    # -> dsh-backend-restart-0.4.0-alpha.1.tgz
+npm pack    # -> dsh-backend-restart-0.4.1-alpha.1.tgz
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.4.0-alpha.1.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-backend-restart-0.4.1-alpha.1.tgz" })
 ```
 
 ### 从 Git 安装（子目录选择器）

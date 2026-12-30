@@ -58,11 +58,11 @@ page load (`dsh web`). Nothing is published to a registry: `npm pack` in this di
 produces a local tarball that can be installed by absolute path.
 
 ```sh
-npm pack    # -> dsh-session-archiver-0.4.0-alpha.1.tgz (local only; nothing is published)
+npm pack    # -> dsh-session-archiver-0.4.1-alpha.1.tgz (local only; nothing is published)
 ```
 
 ```js
-plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiver-0.4.0-alpha.1.tgz" })
+plugin_manager({ action: "install_bundle", target: "/abs/path/dsh-session-archiver-0.4.1-alpha.1.tgz" })
 ```
 
 ## Use

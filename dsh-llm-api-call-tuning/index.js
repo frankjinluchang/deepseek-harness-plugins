@@ -127,7 +127,7 @@ function hostAnchors() {
  * Resolution anchors the RUNNING Host offers, ahead of the module anchors.
  *
  * `ctx.baseUrl` is the Host's own base URL: the boot path sets it to the
- * profile directory (`packages/boot/app-boot/src/index.ts:1290`), and every
+ * profile directory (`packages/boot/app-boot/src/index.ts:1377`), and every
  * plugin context inherits it. That directory is where the Host actually
  * resolves its plugins from, so `<profile>/node_modules` holds the packages a
  * real deployment uses (including `undici`), which `createRequire` reaches by
@@ -258,7 +258,7 @@ export const RETRY_MODES = Object.freeze(['normal', 'always'])
  * Upstream does NOT restrict the array to these six: its schema is
  * `z.array(z.union([...RETRY_CODE_CHOICES.map(code => z.const(code)),
  * z.string().min(1)])).min(1)` (`retry-policy.ts:96-97`) and the executor
- * matches exact code strings (`packages/llm/llm-retry/src/index.ts:213`). The
+ * matches exact code strings (`packages/llm/llm-retry/src/index.ts:207`). The
  * narrowing lives
  * only in this plugin, so it can widen what the page offers without changing
  * what an unconfigured policy resolves to.
@@ -276,11 +276,11 @@ export const RETRYABLE_CODES = Object.freeze([
  * The codes the settings page OFFERS, in checkbox order: the six upstream
  * defaults, then five opt-in extras.
  *
- * `STREAM_CLOSED` / `MALFORMED_RESPONSE` / `PI_AI_ERROR` are the llm-pi-ai
- * failure codes (`packages/llm/llm-pi-ai/src/stream.ts:75`,
- * `packages/llm/llm-pi-ai/src/stream.ts:228,253`); `HTTP_408` / `HTTP_409` are
- * the status-shaped codes the DeepSeek transport produces
- * (`packages/llm/llm-deepseek/src/transport.ts:47`).
+ * `STREAM_CLOSED` / `MALFORMED_RESPONSE` / `PI_AI_ERROR` are upstream failure
+ * codes (`packages/llm/llm/src/error.ts:51,58,65`); `llm-pi-ai` raises
+ * `STREAM_CLOSED` / `PI_AI_ERROR` (`packages/llm/llm-pi-ai/src/stream.ts:99,353`)
+ * and a `MALFORMED_RESPONSE` stop reason maps to `SERVER` (`stream.ts:93`);
+ * `HTTP_408` / `HTTP_409` are the DeepSeek transport's HTTP_<status> codes (`packages/llm/llm-deepseek/src/transport.ts:73`).
  *
  * OPT-IN ONLY: every default, every fallback and every unset leaf still
  * resolves to `RETRYABLE_CODES`, so a fresh install and every existing stored
@@ -1475,7 +1475,7 @@ function handleRetryRequest(desk, endpoint, payload) {
  * channel-relative endpoint, JSON media type, bounded body), the
  * `client-request` envelope parse, and the `server-response` framing.
  *
- * On Cordis 4.2.2-alpha.3 `admit()` re-resolves `connection:authentication` on
+ * On Cordis 4.3.1-alpha.1 `admit()` re-resolves `connection:authentication` on
  * the CALLING plugin's context, so the caller passes the admission bound to a
  * scope that injected that sub-service; Hosts without it (the released rc.5
  * tag) keep the direct call, which needs no inject there.
@@ -1503,7 +1503,7 @@ function registerRetryChannel(ctx, desk, scoped = { value: undefined }) {
       // admission's rejection status is the refusal Connection would have
       // reported, and 503 means no authentication provider could decide.
       // The scoped callable exists where the Host exposes
-      // `connection:authentication`; Cordis 4.2.2-alpha.3 resolves that registry
+      // `connection:authentication`; Cordis 4.3.1-alpha.1 resolves that registry
       // on the calling context, so the direct call is only safe on older Hosts.
       const admission = scoped.value === undefined
         ? connection.admit({ headers: req.headers, method: req.method, url: req.url })
@@ -1680,7 +1680,7 @@ export function apply(ctx, config = {}) {
   if (typeof ctx.inject === 'function') {
     ctx.inject(['connection', 'webServer'], child => child.effect(() => {
       // Bind the admission to a scope that injected the credential registry:
-      // on Cordis 4.2.2-alpha.3 the `admit()` property read re-resolves
+      // on Cordis 4.3.1-alpha.1 the `admit()` property read re-resolves
       // `connection:authentication` on the CALLING context, so a scope that
       // injected only `connection` throws and the web server blanks the reply
       // to an empty 400. The nested scope is registered only where the

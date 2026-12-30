@@ -47,7 +47,7 @@
  * value out of the provider form's snapshot and writes leaf-path operations
  * back through the same form. The entity is the PROVIDER ROUTE, never a model:
  * DSH resolves retry and timeout policy once per route, with no per-model hook
- * (`packages/llm/llm/src/index.ts:432-438`,
+ * (`packages/llm/llm/src/index.ts:440-445`,
  * `packages/llm/llm/src/retry-policy.ts:80-81`), so no per-model config
  * dict is stored or rendered.
  *
@@ -271,7 +271,7 @@ window.__ModuleLoader__.load({
 
     /**
      * The config-editor refusal a home patch or command-line overlay produces
-     * (`packages/boot/config-editor/src/index.ts:138`); the settings RPC wraps
+     * (`packages/boot/config-editor/src/index.ts:384-386`); the settings RPC wraps
      * it as `settings/rejected`. Either form means the value is managed
      * outside this page, so it gets its own copy instead of "refused".
      */
@@ -1365,7 +1365,7 @@ window.__ModuleLoader__.load({
      *
      * DEFENSIVE-ONLY in this DSH release: `ConfigFormController.mutate`
      * converts every failed `settings/mutate` reply into `false` after its own
-     * recovery read (`ui-settings/src/client/config-form.ts:129-151`), so a
+     * recovery read (`ui-settings/src/client/config-form.ts:123-142`), so a
      * home-patch or `--patch` overlay refusal normally reaches the page as the
      * generic refusal copy, and this branch is reachable only when the form
      * call rejects outright (an assembly/transport fault, or a future API that
@@ -1459,7 +1459,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Join the directive directory with the live routes, exactly like the
-     * Models page (`ui-settings-models/src/client/store.ts:45-76`): declared
+     * Models page (`ui-settings-models/src/client/store.ts:78-109`): declared
      * providers keep their declaration order, undeclared live routes are
      * appended, and only a route present in `listProviders()` is active.
      * @param registered - live provider routes.
@@ -1535,7 +1535,7 @@ window.__ModuleLoader__.load({
      * Resolve each editable row's config form once, when the directory loads.
      * `ConfigForms.get()` never throws for an unserved namespace: it returns a
      * controller whose snapshot reports `unavailable` itself
-     * (`ui-settings/src/client/config-form.ts:187-192`), which the row renders
+     * (`ui-settings/src/client/config-form.ts:181-186`), which the row renders
      * as its own note. No per-row catch is needed.
      * @param state - the directory state.
      * @param getForm - namespace -> shared config form.
@@ -1560,7 +1560,7 @@ window.__ModuleLoader__.load({
      * because `ConfigFormController.mutate` forwards an `undefined`
      * expectedRevision to `settings.mutate`, and the Host treats a missing
      * revision as an UNCONDITIONAL write
-     * (`api/settings-controller/src/index.ts:111,128,147,152`). A row that
+     * (`packages/api/settings-controller/src/index.ts:115,132,151`; `packages/settings/settings/src/index.ts:396`). A row that
      * cannot supply a fence is therefore skipped, never written.
      * @param row - one joined provider row.
      * @param snapshot - the row's current form snapshot; read freshly when omitted.

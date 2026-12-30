@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-archiver",
-  "version": "0.4.0-alpha.1",
+  "version": "0.4.1-alpha.1",
   "private": false,
   "type": "module",
   "description": "Web-GUI archive manager over DSH's native session archive flag: multi-select, bulk archive, and restore.",
@@ -16,7 +16,7 @@
   },
   "homepage": "https://github.com/jinluchang/deepseek-harness-plugins/tree/main/dsh-session-archiver",
   "bugs": { "url": "https://github.com/jinluchang/deepseek-harness-plugins/issues" },
-  "engines": { "dsh": "^0.4.0-alpha.1" },
+  "engines": { "dsh": "^0.4.1-alpha.1" },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
