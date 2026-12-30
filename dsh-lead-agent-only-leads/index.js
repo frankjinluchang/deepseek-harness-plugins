@@ -33,8 +33,8 @@
  *
  * Delegation is `subagent` (spawn) — the same tool that starts a teammate — so
  * it is a class-`guard` row that defaults ON, not a `whitelist` row hidden by
- * default. `subagent_fork` and `list_subagent_models` stay ordinary `whitelist`
- * rows: OFF (the default) hides them and ON keeps them.
+ * default. `subagent_fork` and `list_subagent_models` are ordinary `whitelist`
+ * rows that also default ON: OFF hides them and ON keeps them.
  *
  * The deny list is the CATALOG default, not a fixed law: a profile `tools`
  * override can re-enable a guard tool, so the prompt contract below is built
@@ -128,6 +128,8 @@ const DEFAULT_LEAD_TOOLS = Object.freeze([
   'bash',
   'pwsh',
   'exit_plan_mode',
+  'subagent_fork',
+  'list_subagent_models',
   'present',
 ])
 
@@ -148,25 +150,17 @@ const TIMELINE_TOOLS = Object.freeze([
 ])
 
 /**
- * Catalog-external tools supplied by
- * `@deepseek-ai/dsh-experimental-terminal-bundle` that default ON.
+ * Catalog-external live tools that default ON.
  *
- * They are not in `LEAD_TOOL_CATALOG` because the terminal bundle is optional;
- * when its `tool-terminal` and `terminal-panel` packages are mounted, both
- * `buildLiveCatalog()` and `resolveToolPolicy()` use this set as the implicit
- * whitelist default. Every other catalog-external live tool stays OFF by
- * default, and an explicit `tools[name]` value still wins in either direction.
+ * Empty: the optional terminal bundle's tools
+ * (`@deepseek-ai/dsh-experimental-terminal-bundle`: `tool-terminal` and
+ * `terminal-panel`) are catalog-external because the bundle is optional, and
+ * they default OFF like every other catalog-external live tool. Both
+ * `buildLiveCatalog()` and `resolveToolPolicy()` read this set as the implicit
+ * whitelist default. An explicit `tools[name]` value still wins in either
+ * direction.
  */
-export const DEFAULT_ON_LIVE_TOOLS = Object.freeze([
-  'terminal_close',
-  'terminal_list',
-  'terminal_open',
-  'terminal_read',
-  'terminal_send',
-  'terminal_signal',
-  'user_terminal_list',
-  'user_terminal_read',
-])
+export const DEFAULT_ON_LIVE_TOOLS = Object.freeze([])
 
 const DEFAULT_ON_LIVE_TOOL_NAMES = new Set(DEFAULT_ON_LIVE_TOOLS)
 
@@ -234,8 +228,8 @@ export const LEAD_TOOL_CATALOG = Object.freeze([
   { name: 'create_goal', klass: 'whitelist', def: false },
   { name: 'update_goal', klass: 'whitelist', def: false },
   { name: 'exit_plan_mode', klass: 'whitelist', def: true },
-  { name: 'subagent_fork', klass: 'whitelist', def: false },
-  { name: 'list_subagent_models', klass: 'whitelist', def: false },
+  { name: 'subagent_fork', klass: 'whitelist', def: true },
+  { name: 'list_subagent_models', klass: 'whitelist', def: true },
   { name: 'web_search', klass: 'whitelist', def: false },
   { name: 'web_fetch', klass: 'whitelist', def: false },
   { name: 'present', klass: 'whitelist', def: true },
@@ -310,7 +304,7 @@ const SECTION_ORDER = 650
 const DENIALS = Object.freeze({
   wait_agent: 'wait_agent is disabled for a non-blocking Lead: end your turn instead. A teammate report or the next user message starts a new turn; use send_message to steer or wake a teammate.',
   subagent: 'subagent is disabled for a non-blocking Lead in this preset: it is the only way to start a teammate, so this Lead cannot hand work out until the toggle is back on.',
-  list_subagent_models: 'list_subagent_models is disabled for a non-blocking Lead: it only describes routes for a delegation tool this preset does not keep.',
+  list_subagent_models: 'list_subagent_models is disabled for a non-blocking Lead by this profile override: it only lists routes for delegation tools.',
 })
 
 /**
@@ -728,9 +722,9 @@ export function volatileValue(value) {
  *
  * Catalog-EXTERNAL names: the live-mirror policy. A tool some bundle mounts
  * that `LEAD_TOOL_CATALOG` does not know is an implicit `whitelist` row. It
- * defaults OFF, except the terminal-bundle tools in `DEFAULT_ON_LIVE_TOOLS`,
- * which default ON — the same rule `buildLiveCatalog()` serves to the settings
- * page. An explicit `tools[name]` wins: `true` keeps the tool, `false` hides
+ * defaults OFF unless named in `DEFAULT_ON_LIVE_TOOLS` (empty: the terminal
+ * bundle's tools default OFF too) — the same rule `buildLiveCatalog()` serves
+ * to the settings page. An explicit `tools[name]` wins: `true` keeps the tool, `false` hides
  * it, and an unknown name with no toggle is dropped. An unknown tool gets no
  * guard semantics; only known guard rows are denied. Passing `available` (the
  * scope's tool names) scopes this to what the scope really mounts; without it
@@ -767,10 +761,10 @@ export function resolveToolPolicy(config = {}, available) {
       denyConfigured: legacyDeny !== undefined,
     }
   }
-  // Catalog-external, mounted, enabled by explicit toggle or the terminal-bundle
-  // default: implicit whitelist rows. The keep list stays catalog-ordered; the
-  // extra names trail it, sorted, so the list is deterministic for a scope whose
-  // mount order varies.
+  // Catalog-external, mounted, enabled by explicit toggle or by
+  // `DEFAULT_ON_LIVE_TOOLS`: implicit whitelist rows. The keep list stays
+  // catalog-ordered; the extra names trail it, sorted, so the list is
+  // deterministic for a scope whose mount order varies.
   const known = new Set(LEAD_TOOL_CATALOG.map(entry => entry.name))
   const extra = [...new Set(available)]
     .filter(toolName => {

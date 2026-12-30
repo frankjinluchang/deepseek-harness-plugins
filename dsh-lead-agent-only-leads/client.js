@@ -79,8 +79,8 @@ window.__ModuleLoader__.load({
       { name: 'create_goal', klass: 'whitelist', def: false },
       { name: 'update_goal', klass: 'whitelist', def: false },
       { name: 'exit_plan_mode', klass: 'whitelist', def: true },
-      { name: 'subagent_fork', klass: 'whitelist', def: false },
-      { name: 'list_subagent_models', klass: 'whitelist', def: false },
+      { name: 'subagent_fork', klass: 'whitelist', def: true },
+      { name: 'list_subagent_models', klass: 'whitelist', def: true },
       { name: 'web_search', klass: 'whitelist', def: false },
       { name: 'web_fetch', klass: 'whitelist', def: false },
       { name: 'present', klass: 'whitelist', def: true },
@@ -193,15 +193,13 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Catalog-external tools that default ON: the terminal bundle's two shipped
-     * packages. Other unknown live rows stay OFF by default. Mirrors the host's
-     * `DEFAULT_ON_LIVE_TOOLS`; keyed by name because the live registry cannot say
-     * which plugin registered a row.
+     * Catalog-external live tools that default ON. Empty: the terminal bundle's
+     * two shipped packages are catalog-external and, like every other unknown
+     * live row, stay OFF by default. Mirrors the host's `DEFAULT_ON_LIVE_TOOLS`;
+     * keyed by name because the live registry cannot say which plugin registered
+     * a row.
      */
-    const DEFAULT_ON_LIVE_TOOLS = Object.freeze([
-      ...TOOL_PROVIDERS['@deepseek-ai/dsh-tool-terminal'],
-      ...TOOL_PROVIDERS['@deepseek-ai/dsh-terminal-panel'],
-    ]);
+    const DEFAULT_ON_LIVE_TOOLS = Object.freeze([]);
     const DEFAULT_ON_LIVE_TOOL_NAMES = new Set(DEFAULT_ON_LIVE_TOOLS);
 
     /**
@@ -219,7 +217,7 @@ window.__ModuleLoader__.load({
       'intro': 'Choose which tools a Team Lead may use under the Lead agent only leads preset. The rest of the Team always keeps the standard surface.',
       'applyNote': 'Changes apply to Leads set up after the change. A Lead that is already running keeps the tools it already has.',
       'mirrorExtra': 'This row is served by the running profile\'s live tool registry, not by this page\'s static catalog. It is OFF by default and never granted implicitly; turning it ON keeps it for Leads set up afterwards.',
-      'mirrorExtraDefaultOn': 'This row is served by the running profile\'s live tool registry, not by this page\'s static catalog. It is ON by default for the terminal bundle; turning it OFF withholds it from Leads set up afterwards.',
+      'mirrorExtraDefaultOn': 'This row is served by the running profile\'s live tool registry, not by this page\'s static catalog. It is ON by default; turning it OFF withholds it from Leads set up afterwards.',
       'mirrorUnavailable': 'The live tool registry did not answer, so this page shows only the built-in catalog. Tools mounted by the running profile may be missing.',
       'contract.title': 'Lead contract prompt for the current selection',
       'contract.note': 'Preview only. This is the prompt a Lead of this preset receives. It is derived from this page\'s catalog and toggles, so it cannot know which of these tools the running profile actually mounts.',
@@ -265,7 +263,7 @@ window.__ModuleLoader__.load({
       'tool.create_goal.desc': 'Creates a goal that keeps the session working across turns. Can keep a Lead busy instead of answering.',
       'tool.update_goal.desc': 'Updates the session goal.',
       'tool.exit_plan_mode.desc': 'Presents a plan for approval and leaves plan mode. Kept: a Lead may plan while execution stays delegated.',
-      'tool.subagent_fork.desc': 'Starts a teammate that inherits this conversation. Hidden by default: the Lead briefs a fresh teammate instead.',
+      'tool.subagent_fork.desc': 'Starts a teammate that inherits this conversation. Kept: forking is delegation too.',
       'tool.web_search.desc': 'Searches the web.',
       'tool.web_fetch.desc': 'Fetches a web page.',
       'tool.present.desc': 'Shows a file or image card in the conversation. Kept: the Lead can present the finished work.',
@@ -285,7 +283,7 @@ window.__ModuleLoader__.load({
       'tool.team_task_update.desc': 'Claims, edits, completes, or deletes a shared task.',
       'tool.wait_agent.desc': 'Waits for a teammate status change. Refused by default: a non-blocking Lead ends its turn instead.',
       'tool.subagent.desc': 'Starts a teammate the Lead can steer and re-contact. Kept: handing work out is the Lead\'s job.',
-      'tool.list_subagent_models.desc': 'Lists routes for delegation tools the Lead does not keep. Hidden by default.',
+      'tool.list_subagent_models.desc': 'Lists routes for delegation tools. Kept: the Lead may choose a route for a teammate.',
       'cmd.goal.desc': 'The /goal command creates and manages the session goal.',
       'cmd.plan.desc': 'The /plan command enters or leaves plan mode.',
       'cmd.compact.desc': 'The /compact command compacts the conversation.',
@@ -299,7 +297,7 @@ window.__ModuleLoader__.load({
       'intro': '选择「Lead 只负责带领」预设下 Team Lead 可以使用的工具。Team 其他成员始终保持标准工具面。',
       'applyNote': '更改对之后建立的 Lead 生效。正在运行的 Lead 会保留现有工具。',
       'mirrorExtra': '这一行来自运行中 Profile 的实时工具注册表，而不是本页的内置目录。它默认关闭、不会被隐式授予；打开后，之后建立的 Lead 会保留它。',
-      'mirrorExtraDefaultOn': '这一行来自运行中 Profile 的实时工具注册表，而不是本页的内置目录。终端工具包默认开启；关闭后，之后建立的 Lead 将不再保留它。',
+      'mirrorExtraDefaultOn': '这一行来自运行中 Profile 的实时工具注册表，而不是本页的内置目录。它默认开启；关闭后，之后建立的 Lead 将不再保留它。',
       'mirrorUnavailable': '实时工具注册表没有应答，本页只显示内置目录；运行中 Profile 挂载的工具可能缺失。',
       'contract.title': '当前选择对应的 Lead 契约提示词',
       'contract.note': '仅为预览。这是该预设下的 Lead 实际收到的提示词；它由本页的目录与开关推导，无法得知运行中的 Profile 实际挂载了哪些工具。',
@@ -345,7 +343,7 @@ window.__ModuleLoader__.load({
       'tool.create_goal.desc': '创建一个跨轮次持续推进的目标。可能让 Lead 忙于推进而不是回答。',
       'tool.update_goal.desc': '更新当前会话目标。',
       'tool.exit_plan_mode.desc': '提交计划以供批准并退出计划模式。默认开启：Lead 可以规划，执行仍由队友完成。',
-      'tool.subagent_fork.desc': '启动一个继承本对话的队友。默认关闭：Lead 改为向新队友下达任务。',
+      'tool.subagent_fork.desc': '启动一个继承本对话的队友。默认开启：分叉同样属于委派。',
       'tool.web_search.desc': '搜索网页。',
       'tool.web_fetch.desc': '抓取网页内容。',
       'tool.present.desc': '在对话中展示文件或图片卡片。默认开启：Lead 可以展示最终成果。',
@@ -365,7 +363,7 @@ window.__ModuleLoader__.load({
       'tool.team_task_update.desc': '认领、编辑、完成或删除共享任务。',
       'tool.wait_agent.desc': '等待队友状态变化。默认被拒绝：非阻塞 Lead 应结束本轮而不是等待。',
       'tool.subagent.desc': '启动一个 Lead 可以继续指导和联系的队友。予以保留：把工作交出去正是 Lead 的职责。',
-      'tool.list_subagent_models.desc': '列出 Lead 并不保留的委派工具的可用路由。默认隐藏。',
+      'tool.list_subagent_models.desc': '列出委派工具的可用路由。默认开启：Lead 可以为队友选择路由。',
       'cmd.goal.desc': '/goal 命令用于创建和管理会话目标。',
       'cmd.plan.desc': '/plan 命令用于进入或退出计划模式。',
       'cmd.compact.desc': '/compact 命令用于压缩对话。',
@@ -470,9 +468,10 @@ window.__ModuleLoader__.load({
      * order is kept: the served rows that carry a catalog name replace the
      * static baseline row in place; extra names (mounted by the running
      * profile, absent from this page's catalog) are appended after it, sorted,
-     * as `whitelist` rows — displayed and toggleable. Terminal-bundle extras
-     * default ON; every other extra defaults OFF, mirroring the host's
-     * implicit-whitelist rule. A malformed or missing payload degrades to the
+     * as `whitelist` rows — displayed and toggleable. Every extra defaults OFF
+     * unless it is in `DEFAULT_ON_LIVE_TOOLS` (empty: terminal-bundle extras
+     * default OFF too), mirroring the host's implicit-whitelist rule. A
+     * malformed or missing payload degrades to the
      * static rows with `ok: false`.
      * @param payload - the served catalog value, or anything else.
      * @returns {{ ok: boolean, rows: Array<object> }} the merged display rows.
@@ -497,8 +496,8 @@ window.__ModuleLoader__.load({
         const def = known ? served.def === true : DEFAULT_ON_LIVE_TOOL_NAMES.has(toolName);
         const row = { name: toolName, description, klass, def, live: served.live === true };
         // An extra (catalog-external) row carries a flag the page renders as
-        // a live-registry note (the default-on variant for terminal rows);
-        // baseline rows never do.
+        // a live-registry note (the default-on variant when the row's default
+        // is ON); baseline rows never do.
         if (known) byName.set(toolName, row);
         else if (!extras.some(existing => existing.name === toolName)) extras.push({ ...row, extra: true });
       }
@@ -833,8 +832,8 @@ Hand every part of the job out, and answer the user as soon as it is out.
      * every catalog tool grouped by its shipped-catalog provider package, each
      * row with its description, its default, and its toggle. On mount it fetches the LIVE tool universe from
      * the Host's settings RPC channel and merges it into the static baseline
-     * (extra names appended; terminal-bundle rows default ON, other extra rows
-     * OFF); a failed or timed-out read falls back to the static baseline and
+     * (extra names appended; extra rows default OFF unless in the default-on
+     * live set); a failed or timed-out read falls back to the static baseline and
      * says so. The fetch runs once per page mount — there is no live
      * subscription.
      * @param props - slot owner props, the injected face, and localized copy.
@@ -970,7 +969,7 @@ Hand every part of the job out, and answer the user as soon as it is out.
       /** Shipped-catalog provider grouping; verify.mjs exercises both branches. */
       groupRows,
       TOOL_PROVIDERS,
-      /** Catalog-external terminal-bundle tools; verify.mjs checks host/client parity. */
+      /** Catalog-external tools that default ON (empty); verify.mjs checks host/client parity. */
       DEFAULT_ON_LIVE_TOOLS,
       /**
        * Register the dictionaries, follow the Host namespace, and mount the page.

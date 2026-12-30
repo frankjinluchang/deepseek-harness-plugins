@@ -78,13 +78,19 @@ const TEAM_TOOL_NAMES = [
 /**
  * The eight tools shipped by `@deepseek-ai/dsh-experimental-terminal-bundle`
  * (its `tool-terminal` and `terminal-panel` packages), confirmed against the
- * installed DSH checkout. They are the only catalog-external tools that default
- * ON; a change to this list must be deliberate in both host and client.
+ * installed DSH checkout. They are catalog-external and default OFF like every
+ * other catalog-external tool; an explicit `tools[name] = true` opts one in.
  */
-const EXPECTED_TERMINAL_BUNDLE_TOOLS = [
+const TERMINAL_BUNDLE_TOOLS = [
   'terminal_close', 'terminal_list', 'terminal_open', 'terminal_read',
   'terminal_send', 'terminal_signal', 'user_terminal_list', 'user_terminal_read',
 ]
+
+/**
+ * Catalog-external tools that default ON. Empty: the terminal-bundle tools
+ * default OFF like every other catalog-external tool.
+ */
+const EXPECTED_TERMINAL_BUNDLE_TOOLS = []
 
 /**
  * Tool names an Agent of this profile inherits — every row a restriction can
@@ -145,6 +151,8 @@ const KEPT_BY_DEFAULT = [
   'bash',
   'pwsh',
   'exit_plan_mode',
+  'subagent_fork',
+  'list_subagent_models',
   'present',
 ]
 
@@ -496,12 +504,13 @@ check('leadContract states the non-blocking contract and supersedes the wait rul
  * `leadContract({})`, and `leadContract({ deny: catalog.deny })` must all return
  * it byte for byte.
  */
-const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Shell commands are escalation-only: use a shell tool only with a `sandbox_permissions` mode strictly wider than the current effective sandbox mode and a non-empty `justification`; the user must approve each call, normal shell calls are refused, and a session already at full access has no wider mode. Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
+const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Shell commands are escalation-only: use a shell tool only with a `sandbox_permissions` mode strictly wider than the current effective sandbox mode and a non-empty `justification`; the user must approve each call, normal shell calls are refused, and a session already at full access has no wider mode. Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
 
 /**
  * The frozen text for a scope WITHOUT the Timeline bundle: the frozen
  * catalog-default text with the resolved planning list narrowed to
- * `ask_user_question`, `todo_write`, `exit_plan_mode`, and `present` —
+ * `ask_user_question`, `todo_write`, `exit_plan_mode`, `subagent_fork`,
+ * `list_subagent_models`, and `present` —
  * what `leadContract()` (the host's no-arg default) registers for such a
  * scope, derived by removing the five Timeline rows from the keep list.
  */
@@ -531,8 +540,8 @@ function mentionsPlanning(text) {
 check('leadContract() with no arguments is the frozen catalog-default text', () => {
   const text = leadContract()
   assert.equal(text, FROZEN_CONTRACT_TEXT)
-  assert.equal(Buffer.byteLength(text, 'utf8'), 1980, 'the frozen text is 1980 UTF-8 bytes')
-  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), '4e4996e36d090d880417e8af45044b9e5f1e262e155174a7faec5f0fbe7982f1')
+  assert.equal(Buffer.byteLength(text, 'utf8'), 2021, 'the frozen text is 2021 UTF-8 bytes')
+  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), '5301f6273ffd1195e357ea129c7eb9dccfad24c96799987e292661ff0760245c')
   assert.equal(leadContract({}), FROZEN_CONTRACT_TEXT, 'an empty options object must also keep the frozen text')
   // The contract must not read as if it mentioned or encouraged planning, even
   // though `exit_plan_mode` stays an enabled catalog tool and is therefore named
@@ -545,15 +554,15 @@ check('leadContract() with no arguments is the frozen catalog-default text', () 
   assert.match(text, /you may create a reconnaissance task/, 'the reconnaissance flow lives inside the brief bullet')
   assert.equal(/\bwait|\bblock/i.test(RECON_BULLET), false, 'the reconnaissance bullet must not introduce blocking language')
   // The claim paragraph names the resolved tools and the generic Team-tools phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
 })
 
 check('leadContract({ deny: [] }) states no refusal clause at all', () => {
   const text = leadContract({ deny: [] })
   assert.equal(text.includes('is refused'), false, 'an empty deny list must not claim a tool refusal')
   assert.equal(text.includes('wait_agent'), false)
-  assert.equal(text.includes('subagent'), false)
-  assert.equal(text.includes('list_subagent_models'), false)
+  assert.equal(text.includes('`subagent` is refused'), false, 'an empty deny list must not refuse subagent')
+  assert.equal(text.includes('`list_subagent_models` is refused'), false, 'an empty deny list must not refuse list_subagent_models')
   assert.match(text, /You cannot write or edit files and you cannot read files, search the workspace, or view images\./)
   assert.match(text, /Shell commands are escalation-only:/)
   assert.match(text, /supersedes the Agent Teams instruction/i)
@@ -564,7 +573,7 @@ check('leadContract({ deny: ["subagent"] }) names only subagent and keeps the de
   assert.match(text, /`subagent` is refused/)
   assert.match(text, /do not count on delegation/)
   assert.equal(text.includes('wait_agent'), false, 'a tool outside `deny` must not be named')
-  assert.equal(text.includes('list_subagent_models'), false)
+  assert.equal(text.includes('`list_subagent_models` is refused'), false, 'a tool outside `deny` must not be refused')
   assert.equal(text.includes('count on waiting'), false, 'waiting is only refused while wait_agent is denied')
 })
 
@@ -594,7 +603,7 @@ check('the catalog defaults keep the user-facing tools, the planner, and present
   assert.deepEqual(catalog.keep, [
     'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
     'timeline_read', 'timeline_reply', 'todo_write', 'bash', 'pwsh',
-    'exit_plan_mode', 'present',
+    'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
   ])
   assert.deepEqual(catalog.deny, ['wait_agent'], 'only the wait tool is denied by default')
   const onRows = LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'whitelist' && entry.def).map(entry => entry.name)
@@ -615,6 +624,11 @@ check('the catalog defaults keep the user-facing tools, the planner, and present
   const planner = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'exit_plan_mode')
   assert.equal(planner.klass, 'whitelist')
   assert.equal(planner.def, true, 'exit_plan_mode must default ON')
+  for (const delegator of ['subagent_fork', 'list_subagent_models']) {
+    const entry = LEAD_TOOL_CATALOG.find(candidate => candidate.name === delegator)
+    assert.equal(entry.klass, 'whitelist', `${delegator} must stay a whitelist row`)
+    assert.equal(entry.def, true, `${delegator} must default ON`)
+  }
   const presenter = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'present')
   assert.equal(presenter.klass, 'whitelist')
   assert.equal(presenter.def, true, 'present must default ON')
@@ -656,11 +670,11 @@ check('the claim paragraph names the actual resolved tool list', () => {
   const text = leadContract()
   // Default: exactly the catalog ON list (both planning sets, in catalog order),
   // plus the generic phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, and `present`, plus the Team tools;/)
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/)
   assert.deepEqual(catalogDefaults().keep, [
     'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
     'timeline_read', 'timeline_reply', 'todo_write', 'bash', 'pwsh',
-    'exit_plan_mode', 'present',
+    'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
   ])
   // 1/2/many joining, in the order given, and never enumerating the Team tools.
   assert.match(leadContract({ tools: ['todo_write'] }), /Your own tools are `todo_write`, plus the Team tools;/)
@@ -693,24 +707,25 @@ check('selectLeadTools drops exit_plan_mode when the scope does not mount it', (
   // catalog keep minus the five Timeline rows (selectLeadTools is pair-agnostic).
   const keep = catalogDefaults().keep.filter(name => !TIMELINE_TOOLS.includes(name))
   assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'present']), ['ask_user_question', 'todo_write', 'present'])
-  assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'present']), keep)
+  assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present']), keep)
   assert.deepEqual(selectLeadTools(keep, ['exit_plan_mode']), ['exit_plan_mode'])
   assert.deepEqual(selectLeadTools(keep, ['present']), ['present'])
   assert.deepEqual(selectLeadTools(keep, ['read', 'glob']), [], 'a scope with only the reading tools keeps none of them')
 })
 
-check('the registered contract follows the resolved policy (delegation opt-in shape)', () => {
+check('the registered contract follows the resolved policy (delegation defaults ON)', () => {
   // No Timeline bundle in this model: the fallback `todo_write` is the planner.
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: INHERITED_SURFACE })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   // The delegation tool is a guard row that defaults ON, so it stays visible and
-  // allowed without a profile override; a profile `tools` override adds the
-  // hidden `list_subagent_models` route tool, only `wait_agent` is denied, and
-  // the prompt names the preset tools the Lead actually keeps (the Team tools and
-  // the delegation tool stay the generic trailing phrase).
-  apply(host, { tools: { list_subagent_models: true } })
+  // allowed without a profile override; `subagent_fork` and
+  // `list_subagent_models` are whitelist rows that default ON too, only
+  // `wait_agent` is denied, and the prompt names the preset tools the Lead
+  // actually keeps (the Team tools and `subagent` stay the generic trailing
+  // phrase).
+  apply(host, {})
   assert.deepEqual(lead.activeAllow(), [
-    'ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'list_subagent_models', 'present',
+    'ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
     ...GUARD_NAMES,
   ])
   assert.equal(lead.deny('subagent'), undefined, 'the delegation tool defaults on, so it is not denied')
@@ -723,7 +738,7 @@ check('the registered contract follows the resolved policy (delegation opt-in sh
   assert.match(text, /Shell commands are escalation-only:/, 'the resolved allow list shows bash/pwsh, so the contract states the escalation rule')
   assert.equal(text.includes('You cannot run shell commands'), false, 'the shell claim must follow the resolved allow list')
   assert.match(text, /you cannot read files, search the workspace, or view images/, 'the resolved allow list hides the reading tools')
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the named list is the resolved keep list')
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the named list is the resolved keep list')
   // `exit_plan_mode` stays in the resolved allow list, but the contract text
   // never mentions it or planning at all.
   assert.equal(lead.activeAllow().includes('exit_plan_mode'), true, 'making a plan stays allowed')
@@ -742,9 +757,9 @@ check('a scope that does not mount exit_plan_mode names only the tools it really
   })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
-  assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
+  assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'subagent_fork', 'list_subagent_models', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, and `present`, plus the Team tools;/, 'the pruned tool is not named')
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the pruned tool is not named')
   assert.equal(text.includes('exit_plan_mode'), false, 'the contract must not offer a tool this scope does not mount')
   assert.match(text, /you cannot read files, search the workspace, or view images/, 'the reading claim is unaffected')
   assert.equal(text.split(RECON_BULLET).length - 1, 1, 'the merged reconnaissance bullet is unaffected')
@@ -878,9 +893,11 @@ function makeRootTools(descriptions) {
   }
 }
 
-check('DEFAULT_ON_LIVE_TOOLS names exactly the terminal-bundle tool set', () => {
+check('DEFAULT_ON_LIVE_TOOLS is empty: no catalog-external tool defaults ON', () => {
   assert.deepEqual([...DEFAULT_ON_LIVE_TOOLS], EXPECTED_TERMINAL_BUNDLE_TOOLS,
-    'the default-ON live tools must be exactly the two terminal packages confirmed in DSH')
+    'no catalog-external live tool may default ON')
+  assert.deepEqual(EXPECTED_TERMINAL_BUNDLE_TOOLS, [], 'the expected default-ON set is empty')
+  assert.equal(TERMINAL_BUNDLE_TOOLS.length, 8, 'the terminal bundle still ships eight tools')
 })
 
 check('buildLiveCatalog merges the registry into the static baseline, in catalog order', () => {
@@ -921,9 +938,9 @@ check('buildLiveCatalog merges the registry into the static baseline, in catalog
   }
 })
 
-check('buildLiveCatalog marks terminal-bundle extras default ON and other extras OFF', () => {
+check('buildLiveCatalog serves terminal-bundle extras OFF by default like other extras', () => {
   const root = makeRootTools([
-    ...DEFAULT_ON_LIVE_TOOLS.map(name => [name, `Serves ${name}.`]),
+    ...TERMINAL_BUNDLE_TOOLS.map(name => [name, `Serves ${name}.`]),
     ['brand_new_tool', 'Mounted by a future bundle.'],
   ])
   const served = buildLiveCatalog({ readAll: () => root.getAll() })
@@ -931,12 +948,12 @@ check('buildLiveCatalog marks terminal-bundle extras default ON and other extras
 
   assert.deepEqual(
     extras.map(row => row.name),
-    [...DEFAULT_ON_LIVE_TOOLS, 'brand_new_tool'].sort(),
+    [...TERMINAL_BUNDLE_TOOLS, 'brand_new_tool'].sort(),
     'terminal-bundle extras and other extras trail the baseline, sorted',
   )
-  for (const name of DEFAULT_ON_LIVE_TOOLS) {
+  for (const name of TERMINAL_BUNDLE_TOOLS) {
     const row = extras.find(entry => entry.name === name)
-    assert.equal(row.def, true, `${name} must be served as default-ON`)
+    assert.equal(row.def, false, `${name} must be served as default-OFF`)
     assert.equal(row.klass, 'whitelist')
     assert.equal(row.live, true)
     assert.equal(row.description, `Serves ${name}.`, 'the served description is still carried')
@@ -985,28 +1002,25 @@ check('resolveToolPolicy keeps a catalog-external mounted tool that was toggled 
   assert.deepEqual(resolveToolPolicy({}, available).keep, KEPT_BY_DEFAULT)
 })
 
-check('terminal-bundle extras default ON; explicit false hides them; other extras stay OFF', () => {
-  const available = [...INHERITED_SURFACE, ...DEFAULT_ON_LIVE_TOOLS, 'brand_new_tool']
+check('terminal-bundle extras default OFF; explicit true keeps one; other extras stay OFF', () => {
+  const available = [...INHERITED_SURFACE, ...TERMINAL_BUNDLE_TOOLS, 'brand_new_tool']
   const fresh = resolveToolPolicy({}, available)
-  for (const name of DEFAULT_ON_LIVE_TOOLS) {
-    assert.equal(fresh.keep.includes(name), true, `${name} is kept by default when mounted`)
+  for (const name of TERMINAL_BUNDLE_TOOLS) {
+    assert.equal(fresh.keep.includes(name), false, `${name} is OFF by default when mounted`)
   }
-  assert.deepEqual(
-    fresh.keep.slice(KEPT_BY_DEFAULT.length),
-    [...DEFAULT_ON_LIVE_TOOLS].sort(),
-    'the terminal-bundle tools trail the catalog keep list, sorted',
-  )
+  assert.deepEqual(fresh.keep, KEPT_BY_DEFAULT, 'no catalog-external tool joins the catalog keep list by default')
   assert.equal(fresh.keep.includes('brand_new_tool'), false, 'other unknown mounted extras stay OFF by default')
 
-  const hidden = resolveToolPolicy({ tools: { terminal_open: false } }, available)
-  assert.equal(hidden.keep.includes('terminal_open'), false, 'explicit tools.terminal_open=false must hide it')
-  for (const name of DEFAULT_ON_LIVE_TOOLS.filter(entry => entry !== 'terminal_open')) {
-    assert.equal(hidden.keep.includes(name), true, `${name} stays ON when only another terminal tool is turned off`)
+  const kept = resolveToolPolicy({ tools: { terminal_open: true } }, available)
+  assert.equal(kept.keep.includes('terminal_open'), true, 'explicit tools.terminal_open=true must keep it')
+  assert.deepEqual(kept.keep.slice(KEPT_BY_DEFAULT.length), ['terminal_open'], 'the explicit extra trails the catalog keep list, sorted')
+  for (const name of TERMINAL_BUNDLE_TOOLS.filter(entry => entry !== 'terminal_open')) {
+    assert.equal(kept.keep.includes(name), false, `${name} stays OFF when only terminal_open is turned on`)
   }
-  assert.equal(hidden.keep.includes('brand_new_tool'), false)
+  assert.equal(kept.keep.includes('brand_new_tool'), false)
 
   const unmounted = resolveToolPolicy({}, INHERITED_SURFACE)
-  for (const name of DEFAULT_ON_LIVE_TOOLS) {
+  for (const name of TERMINAL_BUNDLE_TOOLS) {
     assert.equal(unmounted.keep.includes(name), false, `${name} is not kept when the composition does not mount it`)
   }
 
@@ -1039,31 +1053,35 @@ check('an untoggled catalog-external tool is hidden by default (OFF-by-default m
   assert.equal(lead.activeAllow().includes('brand_new_tool'), false, 'an unknown mounted tool must be hidden until toggled ON')
 })
 
-check('a fresh Lead keeps mounted terminal-bundle tools; explicit false hides one', () => {
-  const surface = [...INHERITED_SURFACE, ...DEFAULT_ON_LIVE_TOOLS, 'brand_new_tool']
+check('mounted terminal-bundle tools stay hidden by default; explicit true keeps one', () => {
+  const surface = [...INHERITED_SURFACE, ...TERMINAL_BUNDLE_TOOLS, 'brand_new_tool']
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
 
   const allow = lead.activeAllow()
-  for (const name of DEFAULT_ON_LIVE_TOOLS) {
-    assert.equal(allow.includes(name), true, `${name} must be in a fresh Lead's allow list when mounted`)
-    assert.equal(lead.names().includes(name), true, `${name} must be visible to a fresh Lead when mounted`)
+  for (const name of TERMINAL_BUNDLE_TOOLS) {
+    assert.equal(allow.includes(name), false, `${name} must be hidden from a fresh Lead`)
+    assert.equal(lead.names().includes(name), false, `${name} must not be visible to a fresh Lead`)
   }
   assert.equal(allow.includes('brand_new_tool'), false, 'other unknown extras stay OFF for a fresh Lead')
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.ok(text.includes('`terminal_open`'), 'the Lead contract names a kept terminal-bundle tool')
+  assert.equal(text.includes('`terminal_open`'), false, 'the Lead contract does not name a hidden terminal-bundle tool')
   assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
 
-  // An explicit profile override still wins over the terminal-bundle default.
-  const off = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface })
-  const offHost = makeHost({ agents: [off.agent], presets: presetRegistry, teams: roster })
-  apply(offHost.host, { tools: { terminal_open: false } })
-  assert.equal(off.activeAllow().includes('terminal_open'), false, 'explicit terminal_open=false must hide it from the Lead')
-  for (const name of DEFAULT_ON_LIVE_TOOLS.filter(entry => entry !== 'terminal_open')) {
-    assert.equal(off.activeAllow().includes(name), true, `${name} stays ON when only terminal_open is turned off`)
+  // An explicit profile override still wins in the other direction.
+  const on = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface })
+  const onHost = makeHost({ agents: [on.agent], presets: presetRegistry, teams: roster })
+  apply(onHost.host, { tools: { terminal_open: true } })
+  assert.equal(on.activeAllow().includes('terminal_open'), true, 'explicit terminal_open=true must keep it for the Lead')
+  assert.equal(on.names().includes('terminal_open'), true, 'the opted-in terminal tool must be visible')
+  for (const name of TERMINAL_BUNDLE_TOOLS.filter(entry => entry !== 'terminal_open')) {
+    assert.equal(on.activeAllow().includes(name), false, `${name} stays OFF when only terminal_open is turned on`)
   }
-  assert.equal(offHost.warnings.length, 0, `no warnings expected, got: ${offHost.warnings.join(' | ')}`)
+  const onText = on.sections.get('lead-agent-only-leads:contract').text
+  assert.ok(onText.includes('`terminal_open`'), 'the Lead contract names the opted-in terminal-bundle tool')
+  assert.match(onText, /`present`, and `terminal_open`, plus the Team tools;/, 'the opted-in terminal tool joins the named keep list')
+  assert.equal(onHost.warnings.length, 0, `no warnings expected, got: ${onHost.warnings.join(' | ')}`)
 })
 
 // --- behaviour on a Lead ----------------------------------------------------
@@ -1084,7 +1102,7 @@ check('planning pair resolves: Timeline tools visible, todo_write fallback steps
   }
   assert.equal(names.includes('todo_write'), false, 'todo_write must be dropped while any Timeline tool is visible')
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, and `present`, plus the Team tools;/,
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/,
     'the contract names the resolved Timeline planning set, never the dropped fallback')
   assert.equal(text.includes('`todo_write`'), false, 'the dropped fallback must not be offered')
   assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
@@ -1102,7 +1120,7 @@ check('planning pair resolves: no Timeline tool visible, todo_write is restored 
     assert.equal(names.includes(tool), false, `${tool} is not mounted and must not appear`)
   }
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, and `present`, plus the Team tools;/,
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/,
     'the contract names the fallback planner, not the absent Timeline tools')
   assert.equal(text.includes('timeline_tree'), false, 'absent Timeline tools must not be offered')
   assert.equal(warnings.length, 0, `the absent Timeline tools are the fallback trigger, not a misconfiguration: no warning expected, got: ${warnings.join(' | ')}`)
@@ -1173,7 +1191,7 @@ check('Lead of this preset: preset tools hidden, Team tools kept, wait_agent ref
   assert.deepEqual(lead.activeAllow(), DEFAULT_ALLOW_NO_TIMELINE, 'the restriction is the configured keep list')
   assert.equal(lead.preExecute.length, 1, 'the Lead gets one per-Agent shell escalation gate')
   const names = lead.names()
-  for (const hidden of ['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'subagent_fork', 'list_subagent_models', 'schedule_edit', 'schedule_view']) {
+  for (const hidden of ['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'schedule_edit', 'schedule_view']) {
     assert.equal(names.includes(hidden), false, `${hidden} must be hidden from the Lead`)
   }
   for (const escalationOnly of ['bash', 'pwsh']) {
@@ -1186,7 +1204,7 @@ check('Lead of this preset: preset tools hidden, Team tools kept, wait_agent ref
   assert.equal(names.includes('wait_agent'), true, 'wait_agent stays listed and is refused at execution')
   assert.match(lead.deny('wait_agent'), /disabled for a non-blocking Lead/)
   assert.equal(lead.deny('subagent'), undefined, 'the delegation tool defaults ON, so it is not denied')
-  assert.equal(lead.deny('list_subagent_models'), undefined, 'list_subagent_models is restricted away by the allow list, not denied')
+  assert.equal(lead.deny('list_subagent_models'), undefined, 'list_subagent_models defaults ON, so it is not denied')
   assert.equal(lead.deny('read'), undefined, 'the guard denies one tool, not every tool')
 
   const section = lead.sections.get('lead-agent-only-leads:contract')
@@ -2295,11 +2313,8 @@ if (!existsSync(CLIENT_PATH)) {
       assert.equal(typeof face.fetchLiveRows, 'function', 'the face must expose fetchLiveRows')
       assert.notEqual(face.DEFAULT_ON_LIVE_TOOLS, undefined, 'the face must expose DEFAULT_ON_LIVE_TOOLS')
       assert.deepEqual(face.DEFAULT_ON_LIVE_TOOLS, DEFAULT_ON_LIVE_TOOLS,
-        'the client and host terminal-bundle default-ON sets must match exactly')
-      assert.deepEqual([...face.DEFAULT_ON_LIVE_TOOLS].sort(), [
-        ...face.TOOL_PROVIDERS['@deepseek-ai/dsh-tool-terminal'],
-        ...face.TOOL_PROVIDERS['@deepseek-ai/dsh-terminal-panel'],
-      ].sort(), 'the default-ON set must be exactly the two terminal package tool lists')
+        'the client and host default-ON sets must match exactly')
+      assert.deepEqual([...face.DEFAULT_ON_LIVE_TOOLS], [], 'the client default-ON set is empty: no catalog-external tool defaults ON')
       // The static fallback is exactly the catalog, with no live claims.
       const baseline = face.staticRows()
       assert.deepEqual(baseline.map(row => row.name), LEAD_TOOL_CATALOG.map(entry => entry.name))
@@ -2316,17 +2331,17 @@ if (!existsSync(CLIENT_PATH)) {
       const extraRow = merged.rows.find(row => row.name === 'brand_new_tool')
       assert.equal(extraRow.klass, 'whitelist')
       assert.equal(extraRow.def, false, 'an extra row is OFF by default on the client too')
-      // Terminal-bundle extras default ON on the client, even if an older Host
-      // payload still carries def:false for them.
+      // Terminal-bundle extras default OFF on the client, even if an older Host
+      // payload still carries def:true for them.
       const terminalPayload = {
-        tools: DEFAULT_ON_LIVE_TOOLS.map(name => ({
-          name, description: `Serves ${name}.`, klass: 'whitelist', def: false, live: true,
+        tools: TERMINAL_BUNDLE_TOOLS.map(name => ({
+          name, description: `Serves ${name}.`, klass: 'whitelist', def: true, live: true,
         })),
       }
       const terminalMerged = face.mergeLiveRows(terminalPayload)
-      for (const name of DEFAULT_ON_LIVE_TOOLS) {
+      for (const name of TERMINAL_BUNDLE_TOOLS) {
         const row = terminalMerged.rows.find(entry => entry.name === name)
-        assert.equal(row.def, true, `client row ${name} must default ON`)
+        assert.equal(row.def, false, `client row ${name} must default OFF`)
         assert.equal(row.extra, true, `client row ${name} is still a live-registry extra`)
       }
       // Malformed or absent payloads degrade to the static baseline.
@@ -2365,7 +2380,7 @@ if (!existsSync(CLIENT_PATH)) {
       assert.deepEqual(face.TOOL_PROVIDERS['@deepseek-ai/dsh-terminal-panel'],
         ['user_terminal_list', 'user_terminal_read'])
       assert.deepEqual([...face.DEFAULT_ON_LIVE_TOOLS], EXPECTED_TERMINAL_BUNDLE_TOOLS,
-        'the client default-ON set must be exactly the confirmed terminal-bundle tools')
+        'the client default-ON set matches the empty expected set')
       const groupedServed = buildLiveCatalog({ readAll: () => [
         { name: 'terminal_open', description: 'Terminal.', klass: 'whitelist', def: false, live: true },
         { name: 'terminal_list', description: 'Terminal.', klass: 'whitelist', def: false, live: true },
@@ -2381,7 +2396,7 @@ if (!existsSync(CLIENT_PATH)) {
       assert.deepEqual(terminalGroup.rows.map(row => row.name), ['terminal_list', 'terminal_open', 'user_terminal_list'],
         'both terminal tool packages fold into the bundle group, in incoming order')
       for (const name of ['terminal_list', 'terminal_open', 'user_terminal_list']) {
-        assert.equal(groupedRows.find(row => row.name === name).def, true, `${name} must remain default ON through grouping`)
+        assert.equal(groupedRows.find(row => row.name === name).def, false, `${name} must remain default OFF through grouping`)
       }
       assert.equal(groupedRows.find(row => row.name === 'brand_new_tool').def, false,
         'another unknown live row stays OFF through grouping')

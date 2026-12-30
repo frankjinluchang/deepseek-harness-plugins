@@ -15,13 +15,13 @@ and answer:
 | Shell (`bash`, `pwsh`) | yes | escalation requests only — strictly wider `sandbox_permissions` + `justification`, then user approval; normal calls refused |
 | File writes (`write`, `edit`) | yes | **no** |
 | Reading and search (`read`, `read_image`, `glob`, `grep`) | yes | **no** |
-| Jobs, scheduling, web, `subagent_fork` | yes | **no** |
+| Jobs, scheduling, web | yes | **no** |
 | `ask_user_question`, planning | yes | yes — Timeline tools (`timeline_tree` … `timeline_reply`) when the Timeline bundle is enabled, otherwise `todo_write` |
 | Plan mode (`exit_plan_mode`) | yes | yes — the tool stays enabled; the contract neither mentions nor encourages planning |
 | `present` (file and image cards) | yes | yes |
 | `subagent` (starts a teammate), `send_message`, `list_agents`, `interrupt_agent`, task board | yes | yes |
 | `wait_agent` | yes | listed; **refused** by default |
-| `subagent_fork`, `list_subagent_models` | yes | **hidden** by default |
+| `subagent_fork`, `list_subagent_models` | yes | yes — both default ON |
 | Teammates | standard | **standard** |
 
 `bash` and `pwsh` are **ON by default but escalation-only**. `constrain()` registers
@@ -36,7 +36,7 @@ mode, and any session already at `danger-full-access` (where no wider mode
 exists) are refused. If the effective mode cannot be resolved, or if the gate
 cannot be installed, shell calls are refused (fail closed). The gate is
 per-Agent: teammates keep their normal bash surface. The terminal tools are
-separate and follow their own policy.
+separate, catalog-external, and default OFF; an explicit toggle opts one in.
 
 In the current DSH the delegation and messaging tools (`subagent`, `send_message`,
 `list_agents`, `wait_agent`) are ordinary **global** tools: the base bundle mounts
@@ -69,8 +69,8 @@ installed and the fallback guard denies them — it says the Lead cannot run she
 commands. It never contradicts the permissions the Lead really has.
 `exit_plan_mode` stays an enabled tool — making a plan is allowed — but the
 contract never mentions plan mode or planning; it only names the tool inside the
-resolved list. `subagent_fork` and `list_subagent_models` stay ordinary
-`whitelist` rows hidden by default, and `list_subagent_models` is registered only
+resolved list. `subagent_fork` and `list_subagent_models` are ordinary
+`whitelist` rows that default ON, and `list_subagent_models` is registered only
 when a preset mounts the delegation tool with `modelDiscovery: true`, so a
 profile whose delegation row omits it has no such tool.
 
@@ -191,7 +191,8 @@ not-toggleable rows; the group headers are packages):
 - **Whitelist** (39) — preset-, global-, or dynamically offered tools; ON keeps
   the tool, OFF hides it. Defaults ON: `ask_user_question`, the five Timeline tools
   (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`,
-  `timeline_reply`), `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `present`;
+  `timeline_reply`), `todo_write`, `bash`, `pwsh`, `exit_plan_mode`,
+  `subagent_fork`, `list_subagent_models`, `present`;
   every other row — the four reading tools (`read`, `read_image`, `glob`, `grep`)
   included — defaults OFF. `bash` and `pwsh` are visible only through the
   escalation-only gate described above; turning them OFF is still the way to hide
@@ -220,13 +221,12 @@ baseline — known rows gain their served description, and a tool some other bun
 the catalog does not know appears as an extra row, sorted after the baseline, flagged as
 *live-registry row*. Extra rows join the group of their shipped package when the catalog names
 one; the rest, and the ambiguous shell names, stay under **Other tools**. Ordinary extras are
-OFF by default and render an *OFF by default* note. The eight tools shipped by
+OFF by default and render an *OFF by default* note; the eight tools shipped by
 `@deepseek-ai/dsh-experimental-terminal-bundle` (`terminal_close`, `terminal_list`,
 `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal`, `user_terminal_list`,
-`user_terminal_read`) are the exception: when mounted, they default ON and render an *ON by
-default for the terminal bundle* note. Enforcement follows the same rule: ordinary extras are
-kept only when you explicitly turn them ON; terminal-bundle extras are kept unless you
-explicitly turn them OFF. In both cases the default applies only to Leads constrained
+`user_terminal_read`) are catalog-external too and default OFF like every other extra.
+Enforcement follows the same rule: a catalog-external tool is kept only when you explicitly
+turn it ON. The default applies only to Leads constrained
 afterwards. A failed, refused, or timed-out read falls back to the built-in catalog
 with a one-line notice, and no failure path changes what the Lead actually experiences.
 `buildLiveCatalog()` never ships the registry's runtime fields (`execute`/`output`) over the
@@ -311,13 +311,14 @@ node verify.mjs
 ```
 
 The checks cover the pure helpers, the `Config` schema shape, the catalog and its
-defaults (the reading tools off, `bash`/`pwsh`, `exit_plan_mode`, and `present` on,
-in catalog order), the live-universe merge (`buildLiveCatalog()`: catalog order kept, extras
-appended sorted with terminal-bundle tools default ON and other extras default OFF,
+defaults (the reading tools off, `bash`/`pwsh`, `exit_plan_mode`,
+`subagent_fork`, `list_subagent_models`, and `present` on, in catalog order), the
+live-universe merge (`buildLiveCatalog()`: catalog order kept, extras appended
+sorted with all catalog-external tools default OFF including the terminal bundle,
 graceful degradation on a throwing root), the live-mirror enforcement rule (an
 explicitly toggled-ON catalog-external tool survives `constrain()`, an untoggled
-ordinary extra stays hidden, mounted terminal-bundle tools are kept by default and
-still honor an explicit OFF), the RPC channel (owner-only,
+ordinary extra stays hidden, mounted terminal-bundle tools stay hidden by default
+and honor an explicit ON), the RPC channel (owner-only,
 forbidden for a foreign principal, optional when no connection is mounted), and the
 config-aware contract text
 (the frozen no-argument bytes and hash, the no-plan-mode invariant, the merged
@@ -358,8 +359,8 @@ The preset deliberately duplicates the `standard` plugin list instead of being
 narrow. A teammate inherits the Lead's preset generation, so a narrow preset
 would make the teammates non-standard too; the reduction has to happen per Agent
 scope at runtime. `CONTRACT.md` explains the seam, what it can and cannot do, and
-why the catalog refuses `wait_agent` with a guard while keeping `subagent` and
-`list_subagent_models` as ordinary whitelist rows hidden by the restriction.
+why the catalog refuses `wait_agent` with a guard while keeping `subagent_fork`
+and `list_subagent_models` as ordinary whitelist rows that default ON.
 
 ## License and third-party notices
 

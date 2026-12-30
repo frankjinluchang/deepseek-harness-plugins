@@ -48,8 +48,8 @@ shipped `standard` preset's.
   refused at execution by the guard instead of disappearing (`wait_agent` by
   default; `subagent` defaults ON, because `spawn_teammate` no longer exists and
   `subagent` is how a teammate is started).
-- `subagent_fork` and `list_subagent_models` are ordinary `whitelist` rows: OFF
-  (the default) hides them, ON keeps them.
+- `subagent_fork` and `list_subagent_models` are ordinary `whitelist` rows that
+  default ON: OFF hides them, ON keeps them.
 - A guard can only deny. Nothing after this plugin can turn the Lead's refusal
   to wait back into a permission.
 
@@ -152,7 +152,7 @@ Kept from the preset (the catalog `whitelist` default): `ask_user_question`,
 the five Timeline tools (`timeline_tree`, `timeline_tasks`, `timeline_pull`,
 `timeline_read`, `timeline_reply`) when the Timeline bundle is enabled, or the
 `todo_write` fallback when it is not, `bash`, `pwsh`, `exit_plan_mode`,
-`present`. The five
+`subagent_fork`, `list_subagent_models`, `present`. The five
 Timeline tools and `todo_write` are a mutually exclusive planning pair: while
 any Timeline tool is visible it is the planning tool and `todo_write` steps
 aside; with no Timeline tool visible (the Timeline bundle not enabled)
@@ -225,13 +225,13 @@ arguments still returns the catalog-default text byte for byte.
 
 Hidden, because the preset or the base bundle mounts them and the restriction
 filters them: `read`, `read_image`, `glob`, `grep`, `write`,
-`edit`, `job_*`, `schedule_*`, `web_search`, `web_fetch`, `subagent_fork`,
-`list_subagent_models`, `enter_worktree`, `exit_worktree`, `skill`. A tool that is not visible is also
+`edit`, `job_*`, `schedule_*`, `web_search`, `web_fetch`,
+`enter_worktree`, `exit_worktree`, `skill`. A tool that is not visible is also
 absent from the prompt, because each tool's own prompt section gates on its
-visibility. (`subagent_fork` and `list_subagent_models` stay hidden: they are
-`whitelist` rows, not always-kept `guard` rows. Plan mode is not in this list and
-not in the text: making a plan stays allowed through `exit_plan_mode`, which the
-contract never advertises.)
+visibility. (`subagent_fork` and `list_subagent_models` are kept by default as
+ordinary `whitelist` rows. Plan mode is not in this list and not in the text:
+making a plan stays allowed through `exit_plan_mode`, which the contract never
+advertises.)
 
 ## Escalation-only shell
 
@@ -292,17 +292,18 @@ verbatim and `verify.mjs` deep-compares the two.
 | `guard` | 9 | Always named in the allow list ⇒ stays listed; OFF ⇒ denied by the guard; ON ⇒ no denial. |
 | `none` | 6 | No effect. Rendered inoperative: `/goal`, `/plan`, `/compact` (commands, not tools), `plugin_manager`, `plugin_market` (disabled rows), `structured_output` (child-only). |
 
-Defaults — ON is what the Lead can use today (11 + 8):
+Defaults — ON is what the Lead can use today (13 + 8):
 
 - ON: `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`,
   `timeline_read`, `timeline_reply`, `todo_write`, `bash`, `pwsh`,
-  `exit_plan_mode`, `present` (whitelist; `bash`/`pwsh` only through the
+  `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, `present`
+  (whitelist; `bash`/`pwsh` only through the
   escalation-only gate)
   and `subagent`, `send_message`, `list_agents`, `interrupt_agent`,
   `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`
   (guard).
-- OFF: `read`, `read_image`, `glob`, `grep`, `subagent_fork`,
-  `list_subagent_models` and every other `whitelist` row except those above;
+- OFF: `read`, `read_image`, `glob`, `grep` and every other `whitelist` row
+  except those above;
   `wait_agent` (guard).
 
 Semantics. A `whitelist` tool is kept iff `tools[name] ?? def`; a `guard` tool is
@@ -331,15 +332,16 @@ live names so a changed mount set is cache-bustable. The endpoint is **owner-onl
 The client page fetches the payload once per mount (3 s timeout) and **merges**
 it into the static baseline: known names keep their catalog class/default and
 gain the served description, catalog-external names append after the baseline,
-sorted, as `whitelist` rows. Ordinary catalog-external rows default OFF and
-render an "extra row, OFF by default" note. The exception is the eight tools of
+sorted, as `whitelist` rows. Catalog-external rows default OFF and
+render an "extra row, OFF by default" note. That includes the eight tools of
 `@deepseek-ai/dsh-experimental-terminal-bundle`
 (`terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`,
 `terminal_send`, `terminal_signal`, `user_terminal_list`, `user_terminal_read`):
-they default ON and render the terminal-bundle default-on note. Both halves
-carry the same `DEFAULT_ON_LIVE_TOOLS` set — `buildLiveCatalog()` serves
-`def: true` for those extras and the client's `mergeLiveRows()` computes the
-same default by name — so a fresh page and a fresh Lead agree. A malformed
+they are catalog-external and default OFF too. Both halves carry the same
+`DEFAULT_ON_LIVE_TOOLS` set (empty: no catalog-external tool defaults ON) —
+`buildLiveCatalog()` serves `def: true` only for names in that set and the
+client's `mergeLiveRows()` computes the same default by name — so a fresh page
+and a fresh Lead agree. A malformed
 payload, a refused or timed-out call, or a missing connection/webServer falls
 back to the static baseline with a one-line notice; the enforcement below is
 independent of the page, so a failed read changes nothing the Lead experiences.
@@ -362,10 +364,10 @@ action badge, and a page note explains the three behaviors. Grouping changes
 neither the merge order nor the enforcement rule.
 
 Enforcement follows the same rule: a **catalog-external** tool the scope really
-mounts is kept when `tools[name]` is true or, for the terminal-bundle names in
-`DEFAULT_ON_LIVE_TOOLS`, when the toggle is absent; it trails the catalog-ordered
-keep list, sorted. An ordinary untoggled extra stays hidden — OFF by default —
-and an explicit `tools[name] = false` hides even a terminal-bundle extra. A
+mounts is kept when `tools[name]` is true (or when the name is in
+`DEFAULT_ON_LIVE_TOOLS`, which is empty today); it trails the catalog-ordered
+keep list, sorted. An untoggled extra stays hidden — OFF by default — and an
+explicit `tools[name] = false` hides an opted-in extra. A
 legacy `leadTools` still wins wholesale, so the implicit rule never fires on top
 of an explicit list.
 
@@ -494,9 +496,9 @@ page is absent because no namespace is served.
    closes with each follow the policy `constrain()` resolved, and an unreadable
    scope keeps the conservative catalog wording. The text never mentions plan mode
    (only the `exit_plan_mode` tool name may appear, inside that list). The
-   no-argument `leadContract()` text is the frozen catalog-default text (1980 UTF-8
+   no-argument `leadContract()` text is the frozen catalog-default text (2021 UTF-8
    bytes, sha256
-   `4e4996e36d090d880417e8af45044b9e5f1e262e155174a7faec5f0fbe7982f1`), and
+   `5301f6273ffd1195e357ea129c7eb9dccfad24c96799987e292661ff0760245c`), and
    `verify.mjs` asserts those exact values.
 6. The plugin fails safe. A configured name the registry rejects is dropped and
    the remaining allow list still applies. Everything that resolves to "keep
@@ -517,11 +519,12 @@ page is absent because no namespace is served.
 8. The tool universe the page shows is the running Host's, not just this file's:
    `buildLiveCatalog()` serves it over the plugin's own RPC channel, owner-only,
    degrading to the known catalog on a failed read. Catalog-external tools the
-   scope mounts are implicit `whitelist` rows: ordinary extras are **OFF by
-   default and never granted implicitly**, while the terminal-bundle tools in
-   `DEFAULT_ON_LIVE_TOOLS` default **ON** when mounted. An explicit
-   `tools[name] = false` still hides one; other extras need an explicit
-   `tools[name] = true`. Either default applies only to Leads constrained
+   scope mounts are implicit `whitelist` rows. `DEFAULT_ON_LIVE_TOOLS` is empty,
+   so every catalog-external tool (including the terminal bundle's) is **OFF by
+   default and never granted implicitly**; an explicit `tools[name] = true`
+   opts one in, and `tools[name] = false` hides it. A non-empty
+   `DEFAULT_ON_LIVE_TOOLS` would make named extras default ON when mounted. Both
+   defaults apply only to Leads constrained
    afterwards. The page's fallback (malformed payload, refused call, timeout, no
    connection) is the static baseline, and no failure path changes enforcement.
 9. Default-ON `bash`/`pwsh` are escalation-only. The per-Agent `tools/pre-execute`
