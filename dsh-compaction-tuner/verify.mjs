@@ -1,12 +1,14 @@
 /**
  * Self-check for the out-of-tree bundle `dsh-compaction-tuner`.
  *
- * It is hermetic: no network, no server, no filesystem writes, and no DSH
- * instance. Every check runs against the plugin's own files plus the REAL
- * `@deepseek-ai/schemastery` resolved through `$DSH_HARNESS_CHECKOUT`, so a
- * schema regression cannot hide behind a stand-in. If the schema library is
- * unresolvable this file FAILS loudly instead of skipping: a silent skip here
- * would green-light a `Config` that renders no settings section at all.
+ * It is hermetic: no network, no server, no filesystem writes. Every check
+ * runs against the plugin's own files plus the REAL `@deepseek-ai/schemastery`
+ * resolved through `$DSH_HARNESS_CHECKOUT`, so a schema regression cannot hide
+ * behind a stand-in. One regression check also imports the checkout's built
+ * vendor Cordis/Loader libraries to exercise a real Loader (pre-activation
+ * cleanup and FAILED-entry repair). If the schema library or those built
+ * vendor files are unresolvable this file FAILS loudly instead of skipping: a
+ * silent skip would green-light a broken settings surface or loader path.
  *
  * Run:
  *   DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness node dsh-compaction-tuner/verify.mjs
@@ -389,6 +391,9 @@ const TUNE_ORDER = [
   'maxOverflowRetries', 'modelPolicies', 'auto',
 ]
 
+/** Known obsolete upstream keys the schema keeps hidden for row cleanup. */
+const OBSOLETE_TUNE_ORDER = ['retainAs', 'quotePosition', 'compactionRetries']
+
 /**
  * The upstream `compaction-basic` code defaults, spelled out here so a change to
  * the host table cannot silently drift from `config.ts`.
@@ -430,35 +435,26 @@ const DEFAULT_SUMMARY_TOKENS = 65_536
 const LEGACY_SEED = { thresholdRatio: 0.5, retainRatio: 0.15 }
 
 /**
- * One realistic stored snapshot value: the legacy install seed for the three keys
- * it used to seed plus the code defaults, with `retainTokens` and `maxTokens`
- * genuinely unset (the tuner's schema gives them no default).
+ * One realistic RAW stored user layer: the legacy install seed the old mount
+ * patch committed, and nothing else. A blank field in this layer means the
+ * tuner has no override, so the client must not seed it from `value`.
  */
 function storedValue(overrides = {}) {
   return {
     thresholdRatio: LEGACY_SEED.thresholdRatio,
-    headroomTokens: UPSTREAM_DEFAULTS.headroomTokens,
-    retainTail: UPSTREAM_DEFAULTS.retainTail,
     retainRatio: LEGACY_SEED.retainRatio,
-    quoteRatio: UPSTREAM_DEFAULTS.quoteRatio,
-    quoteTokens: UPSTREAM_DEFAULTS.quoteTokens,
-    quoteBeforeSummary: UPSTREAM_DEFAULTS.quoteBeforeSummary,
-    includeFailedToolCalls: UPSTREAM_DEFAULTS.includeFailedToolCalls,
-    summarizationProvider: '',
-    summarizationModel: '',
-    maxSummaryOmissions: UPSTREAM_DEFAULTS.maxSummaryOmissions,
-    summaryToolResultLimits: { ...UPSTREAM_DEFAULTS.summaryToolResultLimits },
-    maxPressureFailures: UPSTREAM_DEFAULTS.maxPressureFailures,
-    maxOverflowRetries: UPSTREAM_DEFAULTS.maxOverflowRetries,
-    modelPolicies: [],
-    auto: true,
     ...overrides,
   }
 }
 
-/** A ready snapshot with the given revision and values. */
-function readySnapshot(revision, values = storedValue()) {
-  return { status: 'ready', value: values, base: {}, user: values, revision, writable: true }
+/** The schema-resolved `value` view (defaults plus the stored user layer). */
+function resolvedSnapshotValue(user = {}) {
+  return { ...UPSTREAM_DEFAULTS, ...user }
+}
+
+/** A ready snapshot with the given revision and RAW stored user layer. */
+function readySnapshot(revision, user = storedValue()) {
+  return { status: 'ready', value: resolvedSnapshotValue(user), base: {}, user, revision, writable: true }
 }
 
 /** Await the microtask queue plus the next macrotask, so a `mutate()` settles. */
@@ -542,6 +538,24 @@ function resetButton(ui) {
 /** The remove action of one override card, in draft order. */
 function perModelRemove(ui, index) {
   return findAll(ui.tree(), node => node.type === 'button' && directText(node) === enCopy('perModel.remove'))[index]
+}
+
+/** The top-level boolean clear action for one field. */
+function clearButtonOf(ui, key) {
+  return findAll(ui.tree(), node => node.type === 'button'
+    && typeof node.props?.className === 'string'
+    && node.props.className.includes('dct-clear')
+    && node.props['data-field'] === key)[0]
+}
+
+/** One per-model boolean clear action of an override card. */
+function perModelClear(ui, index, key) {
+  const card = perModelEntries(ui)[index]
+  if (card === undefined) return undefined
+  return findAll(card, node => node.type === 'button'
+    && typeof node.props?.className === 'string'
+    && node.props.className.includes('dct-clear')
+    && node.props['data-policy-key'] === key)[0]
 }
 
 /** Type text into one policy box of one override card. */
@@ -762,11 +776,11 @@ await check('the bundle patch mounts exactly one row with the frozen entry id an
   assert.equal((patch.match(/- id:/g) ?? []).length, 1, 'the patch must declare exactly one row id')
 })
 
-await check('the mount patch seeds NO option, so a fresh install runs the code defaults', () => {
-  // The patch inserts a bare row and no `config`: the tuner therefore runs the
-  // upstream compaction-basic code defaults (index.js `OPTION_SPECS`), and a
-  // preset that omits the keys already runs them, so the install changes
-  // nothing until the user edits a value.
+await check('the mount patch seeds NO option, so a fresh install applies no override', () => {
+  // The patch inserts a bare row and no `config`: every tuner field starts
+  // blank, so the first pass removes any of the nineteen managed keys a preset
+  // child declares and upstream compaction-basic resolves its own defaults.
+  // Nothing is materialized into a child until the user edits a value.
   for (const key of TUNE_ORDER) {
     assert.doesNotMatch(
       patch,
@@ -797,7 +811,7 @@ await check('the host half has no default export and exposes the frozen named su
   for (const name of [
     'name', 'inject', 'Config', 'schemaLibrary', 'DEFAULT_TUNE', 'TUNE_KEYS', 'TUNE_OPTIONS', 'APPLY_BACKOFF',
     'COMPACTION_PLUGIN', 'volatileValue', 'rawTune', 'liveTune', 'projectedTune', 'tuneProblem',
-    'tunedChildConfig', 'applyToEntry', 'apply',
+    'tunedChildConfig', 'applyToEntry', 'apply', 'OBSOLETE_TUNE_KEYS', 'staleRowOps',
   ]) {
     assert.ok(name in host, `index.js is missing the export "${name}"`)
   }
@@ -898,7 +912,11 @@ await check('the volatile modelPolicies array survives volatileForm (the setting
   }
   const form = volatileForm(host.Config)
   assert.ok(form !== undefined, 'volatileForm(Config) is undefined: the settings form would disappear')
-  assert.deepEqual(Object.keys(form.dict).sort(), [...TUNE_ORDER].sort(), `the settings form is missing options: ${JSON.stringify(Object.keys(form.dict))}`)
+  assert.deepEqual(
+    Object.keys(form.dict).sort(),
+    [...TUNE_ORDER, ...OBSOLETE_TUNE_ORDER].sort(),
+    `the settings form options drifted: ${JSON.stringify(Object.keys(form.dict))}`,
+  )
   assert.equal(form.dict.modelPolicies.type, 'array', 'modelPolicies must project into the form as an array field')
   assert.equal(host.Config.dict.modelPolicies.meta.volatile, true, 'the modelPolicies array must be volatile: equalExceptVolatile short-circuits on that flag before any type check (vendor/loader/src/config/diff.ts:18)')
   // `settings.write()` refuses any op path that is not volatile
@@ -913,6 +931,10 @@ await check('the volatile modelPolicies array survives volatileForm (the setting
   }
   for (const key of TUNE_ORDER) {
     assert.equal(isVolatilePath(host.Config, [key]), true, `a settings write to ${key} would be refused as non-volatile`)
+  }
+  for (const key of OBSOLETE_TUNE_ORDER) {
+    assert.equal(isVolatilePath(host.Config, [key]), true, `a settings write to obsolete ${key} would be refused as non-volatile, blocking row cleanup`)
+    assert.equal(form.dict[key].meta.hidden, true, `the settings form must keep obsolete ${key} hidden`)
   }
   assert.equal(isVolatilePath(host.Config, ['modelPolicies', '0', 'provider']), true, 'a nested array path must also resolve through the volatile array node')
 })
@@ -1126,32 +1148,33 @@ await check('Config is a real schemastery object root, not a transform, refine, 
   assert.equal(host.Config['~standard']?.vendor, 'schemastery', `the schema vendor is ${String(host.Config['~standard']?.vendor)}`)
   assert.deepEqual(
     Object.keys(host.Config.dict ?? {}).sort(),
-    [...TUNE_ORDER].sort(),
-    `Config.dict is not exactly the nineteen owned options: ${JSON.stringify(Object.keys(host.Config.dict ?? {}))}`,
+    [...TUNE_ORDER, ...OBSOLETE_TUNE_ORDER].sort(),
+    `Config.dict is not the nineteen owned options plus the hidden legacy fields: ${JSON.stringify(Object.keys(host.Config.dict ?? {}))}`,
   )
+  assert.deepEqual([...host.OBSOLETE_TUNE_KEYS], OBSOLETE_TUNE_ORDER, 'OBSOLETE_TUNE_KEYS drifted from the documented obsolete set')
 })
 
-await check('Config declares all nineteen options as volatile fields with the frozen shapes', () => {
+await check('Config declares all nineteen options as volatile fields with NO schema defaults', () => {
   const expected = {
-    thresholdRatio: { step: 0.01, min: 0.01, max: 1, default: 0.9 },
+    thresholdRatio: { step: 0.01, min: 0.01, max: 1 },
     headroomTokens: { step: 1, min: 0 },
-    retainTail: { default: false },
+    retainTail: { type: 'boolean' },
     retainRatio: { step: 0.01, min: 0.01, max: 1 },
     retainTokens: { step: 1, min: 0 },
-    quoteRatio: { step: 0.01, min: 0.01, max: 1, default: 0.16 },
-    quoteTokens: { step: 1, min: 0, default: 32_768 },
-    quoteBeforeSummary: { default: false },
-    includeFailedToolCalls: { default: false },
-    summarizationProvider: { default: '' },
-    summarizationModel: { default: '' },
+    quoteRatio: { step: 0.01, min: 0.01, max: 1 },
+    quoteTokens: { step: 1, min: 0 },
+    quoteBeforeSummary: { type: 'boolean' },
+    includeFailedToolCalls: { type: 'boolean' },
+    summarizationProvider: { type: 'string' },
+    summarizationModel: { type: 'string' },
     maxTokens: { step: 1, min: 1 },
     minSummaryTokens: { step: 1, min: 1 },
-    maxSummaryOmissions: { step: 1, min: 0, default: 3 },
+    maxSummaryOmissions: { step: 1, min: 0 },
     summaryToolResultLimits: { type: 'object' },
-    maxPressureFailures: { step: 1, min: 1, default: 3 },
-    maxOverflowRetries: { step: 1, min: 0, default: 1 },
+    maxPressureFailures: { step: 1, min: 1 },
+    maxOverflowRetries: { step: 1, min: 0 },
     modelPolicies: { type: 'array' },
-    auto: { default: true },
+    auto: { type: 'boolean' },
   }
   for (const field of TUNE_ORDER) {
     const node = host.Config.dict[field]
@@ -1164,52 +1187,37 @@ await check('Config declares all nineteen options as volatile fields with the fr
         assert.equal(node.type, value, `${field} is a ${String(node.type)} field, expected ${String(value)}`)
         continue
       }
-      if (key === 'default' && value !== null && typeof value === 'object') {
-        assert.deepEqual(node.meta?.[key], value, `${field}.${key} drifted: expected ${JSON.stringify(value)}, got ${JSON.stringify(node.meta?.[key])}`)
-        continue
-      }
       assert.equal(node.meta?.[key], value, `${field}.${key} drifted: expected ${String(value)}, got ${String(node.meta?.[key])}`)
     }
+    assert.equal(node.meta?.default, undefined, `${field} must not carry a schema default: an absent field means "unset upstream"`)
   }
-  // The optional keys carry NO schema default on purpose: a schemastery
-  // default is materialized into the running config, which would make the
-  // retainRatio XOR retainTokens rule undetectable, give per-model entries an
-  // explicit minSummaryTokens that can exceed their own cap, and erase the
-  // configured-vs-default headroom distinction that decides upstream maxTokens.
-  for (const field of ['retainRatio', 'retainTokens', 'headroomTokens', 'maxTokens', 'minSummaryTokens']) {
-    assert.equal(host.Config.dict[field].meta?.default, undefined, `${field} must not carry a schema default`)
+  for (const field of OBSOLETE_TUNE_ORDER) {
+    const node = host.Config.dict[field]
+    assert.ok(node !== undefined, `Config has no hidden legacy field "${field}"`)
+    assert.equal(node.type, 'any', `${field} must be an any field so any old value parses`)
+    assert.equal(node.meta?.volatile, true, `${field} must be volatile so settings.mutate can unset it`)
+    assert.equal(node.meta?.hidden, true, `${field} must be hidden from generated forms`)
+    assert.equal(node.meta?.default, undefined, `${field} must not carry a schema default`)
   }
   assert.deepEqual(
     Object.keys(host.Config.dict.summaryToolResultLimits.dict ?? {}).sort(),
     ['headChars', 'tailChars', 'thresholdChars'],
     'summaryToolResultLimits must be an object of thresholdChars/headChars/tailChars',
   )
-  for (const field of ['retainTail', 'quoteRatio', 'quoteTokens', 'quoteBeforeSummary', 'includeFailedToolCalls', 'minSummaryTokens', 'maxSummaryOmissions', 'summaryToolResultLimits', 'maxPressureFailures']) {
-    assert.ok(host.Config.dict[field] !== undefined, `Config has no "${field}" field`)
-  }
 })
 
-await check('Config({thresholdRatio: 0.5}) fills the code defaults and leaves the unset keys unset', () => {
-  const parsed = host.Config({ thresholdRatio: 0.5 })
+await check('Config preserves absence: parsing a sparse row materializes NO default value', () => {
+  const parsed = host.Config({ thresholdRatio: 0.5, compactionRetries: 2 })
   assert.equal(host.volatileValue(parsed.thresholdRatio), 0.5, 'thresholdRatio was not parsed to 0.5')
-  assert.equal(host.volatileValue(parsed.headroomTokens), undefined, 'headroomTokens must stay unset: a materialized headroom would make maxTokens follow 32768 instead of resolving 65536')
-  assert.equal(host.volatileValue(parsed.retainTail), false, 'retainTail default drifted')
-  assert.equal(host.volatileValue(parsed.quoteRatio), 0.16, 'quoteRatio default drifted')
-  assert.equal(host.volatileValue(parsed.quoteTokens), 32_768, 'quoteTokens default drifted')
-  assert.equal(host.volatileValue(parsed.quoteBeforeSummary), false, 'quoteBeforeSummary default drifted')
-  assert.equal(host.volatileValue(parsed.includeFailedToolCalls), false, 'includeFailedToolCalls default drifted')
-  assert.equal(host.volatileValue(parsed.maxSummaryOmissions), 3, 'maxSummaryOmissions default drifted')
-  assert.deepEqual(host.volatileValue(parsed.summaryToolResultLimits), { thresholdChars: 2048, headChars: 1536, tailChars: 448 }, 'summaryToolResultLimits default drifted')
-  assert.equal(host.volatileValue(parsed.maxPressureFailures), 3, 'maxPressureFailures default drifted')
-  assert.equal(host.volatileValue(parsed.maxOverflowRetries), 1, 'maxOverflowRetries default drifted')
-  assert.equal(host.volatileValue(parsed.summarizationProvider), '', 'summarizationProvider default drifted')
-  assert.equal(host.volatileValue(parsed.summarizationModel), '', 'summarizationModel default drifted')
-  assert.deepEqual(host.volatileValue(parsed.modelPolicies), [], 'modelPolicies default drifted')
-  assert.equal(host.volatileValue(parsed.auto), true, 'auto default drifted')
-  assert.equal(host.volatileValue(parsed.retainRatio), undefined, 'retainRatio must stay unset: a default would break the retention XOR')
-  assert.equal(host.volatileValue(parsed.retainTokens), undefined, 'retainTokens must stay unset')
-  assert.equal(host.volatileValue(parsed.maxTokens), undefined, 'maxTokens must stay unset so it can derive from headroomTokens')
-  assert.equal(host.volatileValue(parsed.minSummaryTokens), undefined, 'minSummaryTokens must stay unset so it can derive per scope')
+  for (const field of TUNE_ORDER) {
+    if (field === 'thresholdRatio') continue
+    assert.equal(host.volatileValue(parsed[field]), undefined, `${field} was materialized by Config parsing`)
+  }
+  const entry = host.volatileValue(host.Config({ modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies)[0]
+  assert.deepEqual(Object.keys(entry).sort(), ['model', 'provider'], 'a per-model entry must not materialize an empty summaryToolResultLimits container')
+  assert.equal(host.volatileValue(parsed.compactionRetries), 2, 'the hidden legacy field did not preserve its stored value')
+  assert.equal(host.volatileValue(parsed.retainAs), undefined, 'an absent hidden legacy field must stay unset')
+  assert.equal(host.rawTune(parsed).thresholdRatio, 0.5, 'rawTune lost the explicit thresholdRatio')
   assert.deepEqual(host.liveTune(parsed), { ...host.DEFAULT_TUNE, thresholdRatio: 0.5 }, 'liveTune did not resolve the unset keys to the code defaults')
 })
 
@@ -1304,7 +1312,6 @@ await check('tuneProblem refuses every cross-field rule the schema cannot expres
     ['modelPolicies entry without a model', { modelPolicies: [{ provider: 'openai' }] }, /model must be a non-empty string/],
     ['duplicate modelPolicies target', { modelPolicies: [{ provider: 'openai', model: 'gpt-5' }, { provider: 'openai', model: 'gpt-5' }] }, /duplicate model policy/],
     ['unknown modelPolicies key', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', bogus: 1 }] }, /unknown key "bogus"/],
-    ['removed compactionRetries is an unknown modelPolicies key', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', compactionRetries: 1 }] }, /unknown key "compactionRetries"/],
     ['modelPolicies entry retainRatio above its threshold under retainTail', { retainTail: true, modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }, /smaller than the resolved thresholdRatio/],
     ['modelPolicies entry inherits top-level retainTail', { retainTail: true, modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }, /smaller than the resolved thresholdRatio/],
     ['modelPolicies entry with both retention forms', { modelPolicies: [{ provider: 'openai', model: 'gpt-5', retainRatio: 0.2, retainTokens: 100 }] }, /mutually exclusive/],
@@ -1322,6 +1329,19 @@ await check('tuneProblem refuses every cross-field rule the schema cannot expres
   assert.equal(host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', thresholdRatio: 0.2, retainRatio: 0.4 }] }), undefined, 'without retainTail a modelPolicies ratio above its threshold must load')
   assert.equal(host.tuneProblem({ minSummaryTokens: 50, modelPolicies: [{ provider: 'openai', model: 'gpt-5', maxTokens: 100 }] }), undefined, 'an inherited minSummaryTokens within the entry cap must load')
   assert.equal(host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', minSummaryTokens: 50 }] }), undefined, 'an entry minSummaryTokens within its cap must load')
+  for (const key of OBSOLETE_TUNE_ORDER) {
+    assert.equal(host.tuneProblem({ [key]: 1 }), undefined, `tuneProblem must ignore top-level obsolete ${key} so cleanup can run`)
+    assert.equal(
+      host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5', [key]: 1 }] }),
+      undefined,
+      `tuneProblem must ignore obsolete modelPolicies key ${key} so cleanup can run`,
+    )
+  }
+  assert.equal(
+    host.tuneProblem({ modelPolicies: [{ provider: 'openai', model: 'gpt-5' }] }),
+    undefined,
+    'a provider/model-only modelPolicies entry must remain valid',
+  )
 })
 
 await check('tuneProblem refuses integers outside the safe range at every layer, and normalizes -0', () => {
@@ -1349,7 +1369,8 @@ await check('tuneProblem refuses integers outside the safe range at every layer,
   assert.equal(negativeZero.headroomTokens, 0, 'projectedTune did not normalize -0 to 0')
   // An ABSENT optional field must never be materialized by that normalization.
   assert.equal(Object.hasOwn(host.projectedTune({}), 'retainTokens'), false, '-0 normalization materialized an absent retainTokens')
-  assert.equal(Object.hasOwn(host.projectedTune({}), 'retainRatio'), true, 'the ratio form must still be projected')
+  assert.equal(Object.hasOwn(host.projectedTune({}), 'retainRatio'), false, 'an absent retainRatio must stay unprojected')
+  assert.equal(host.projectedTune({ retainRatio: 0.2 }).retainRatio, 0.2, 'an explicit retainRatio must still be projected')
   assert.equal(Object.hasOwn(host.projectedTune({}), 'compactionRetries'), false, 'the removed compactionRetries must never be projected')
   assert.match(String(host.tuneProblem({ headroomTokens: -0 })), /maxTokens must resolve to a positive integer.*got -0/, 'a -0 headroom with no cap must be refused and rendered as -0, matching upstream')
 })
@@ -1389,49 +1410,82 @@ await check('tuneProblem validates each modelPolicies entry RESOLVED cap (config
   assert.match(String(topLimit), /modelPolicies\[0\]\.minSummaryTokens \(200\) must not exceed maxTokens \(100\)/, 'a top-level explicit minSummaryTokens inherited by a smaller entry must be refused')
 })
 
-await check('projectedTune projects the derived maxTokens and exactly one retention form', () => {
-  const defaults = host.projectedTune({})
-  assert.deepEqual(defaults, {
-    thresholdRatio: 0.9,
-    headroomTokens: 32_768,
-    retainTail: false,
-    quoteRatio: 0.16,
-    quoteTokens: 32_768,
-    quoteBeforeSummary: false,
-    includeFailedToolCalls: false,
-    summarizationProvider: '',
-    summarizationModel: '',
-    maxTokens: 65_536,
-    maxSummaryOmissions: 3,
-    summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
-    maxPressureFailures: 3,
-    maxOverflowRetries: 1,
-    auto: true,
-    retainRatio: 0.16,
-  }, `the default projection drifted: ${JSON.stringify(defaults)}`)
-  assert.equal(Object.hasOwn(defaults, 'minSummaryTokens'), false, 'an unset minSummaryTokens must be omitted so upstream derives it per scope')
+await check('projectedTune emits ONLY explicitly set keys (empty tune -> {})', () => {
+  assert.deepEqual(host.projectedTune({}), {}, 'an empty tune must project no key at all')
+  const explicit = host.projectedTune({
+    thresholdRatio: 0.3,
+    headroomTokens: 65_536,
+    retainRatio: 0.2,
+    quoteTokens: 0,
+    maxSummaryOmissions: 0,
+    auto: false,
+  })
+  assert.deepEqual(explicit, {
+    thresholdRatio: 0.3,
+    headroomTokens: 65_536,
+    retainRatio: 0.2,
+    quoteTokens: 0,
+    maxSummaryOmissions: 0,
+    auto: false,
+  }, `explicit projection drifted: ${JSON.stringify(explicit)}`)
+  for (const key of ['maxTokens', 'minSummaryTokens', 'retainTokens', 'quoteRatio', 'retainTail', 'modelPolicies', 'summaryToolResultLimits']) {
+    assert.equal(Object.hasOwn(explicit, key), false, `an unset ${key} must not be projected`)
+  }
   assert.equal(host.projectedTune({ minSummaryTokens: 1024 }).minSummaryTokens, 1024, 'an explicit minSummaryTokens must be projected')
-  assert.deepEqual(host.projectedTune({ summaryToolResultLimits: { headChars: 100 } }).summaryToolResultLimits, { thresholdChars: 2048, headChars: 100, tailChars: 448 }, 'a partial summaryToolResultLimits must be projected merged over the defaults')
-  assert.equal(Object.hasOwn(defaults, 'modelPolicies'), false, 'an empty modelPolicies table must NOT be projected (it is unmanaged)')
-  assert.equal(Object.hasOwn(defaults, 'compactionRetries'), false, 'the removed compactionRetries must not be projected')
+  assert.equal(host.projectedTune({ maxTokens: 4096, headroomTokens: 32_768 }).maxTokens, 4096, 'an explicit maxTokens must be projected')
+  assert.deepEqual(host.projectedTune({ summaryToolResultLimits: { headChars: 100 } }).summaryToolResultLimits, { headChars: 100 }, 'a partial summaryToolResultLimits must be projected WITHOUT merged defaults')
+  assert.deepEqual(host.projectedTune({ summaryToolResultLimits: {} }).summaryToolResultLimits, undefined, 'an empty limits object must not be projected')
   assert.equal(host.managesModelPolicies({}), false, 'an empty table must read as unmanaged')
   assert.equal(host.managesModelPolicies({ modelPolicies: [{ provider: 'o', model: 'm' }] }), true, 'a non-empty table must read as managed')
-  assert.deepEqual(host.projectedTune({ modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies, [{ provider: 'o', model: 'm' }], 'a non-empty table must be projected')
-  const lowerHeadroom = host.projectedTune({ headroomTokens: 32_768 })
-  assert.equal(lowerHeadroom.maxTokens, 32_768, 'an unset maxTokens must follow a CONFIGURED headroomTokens, exactly like upstream `maxTokens ?? headroomTokens ?? 65536`')
-  assert.equal(host.projectedTune({ headroomTokens: 40_000 }).maxTokens, 40_000, 'a configured headroom must become the unset maxTokens')
-  assert.equal(host.projectedTune({}).maxTokens, DEFAULT_SUMMARY_TOKENS, 'with no headroom configured an unset maxTokens must resolve 65536, not the 32768 default headroom')
-  assert.equal(host.projectedTune({ maxTokens: 4096, headroomTokens: 32_768 }).maxTokens, 4096, 'an explicit maxTokens must win over the headroom')
+  assert.deepEqual(host.projectedTune({ modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies, [{ provider: 'o', model: 'm' }], 'a provider/model-only table must be projected')
+  assert.equal(Object.hasOwn(host.projectedTune({ modelPolicies: [] }), 'modelPolicies'), false, 'an empty modelPolicies table must NOT be projected (it is unmanaged)')
   const tokenForm = host.projectedTune({ retainTokens: 1024 })
   assert.equal(tokenForm.retainTokens, 1024, 'the token retention form was not projected')
   assert.equal(Object.hasOwn(tokenForm, 'retainRatio'), false, 'both retention keys were projected, which upstream rejects')
-  assert.equal(Object.hasOwn(defaults, 'retainTokens'), false, 'the ratio retention form must not carry retainTokens')
-  const cleaned = host.tunedChildConfig({ compactionRetries: 2, minSummaryTokens: 2048, headroomTokens: 100 }, {})
-  assert.equal(Object.hasOwn(cleaned, 'compactionRetries'), false, 'a stale compactionRetries must be removed from the child config')
-  assert.equal(Object.hasOwn(cleaned, 'minSummaryTokens'), false, 'a stale explicit minSummaryTokens must be removed when the tune leaves it unset')
-  assert.equal(cleaned.headroomTokens, 32_768, 'a fresh tune must project the effective upstream default headroom 32768')
-  assert.equal(cleaned.maxTokens, DEFAULT_SUMMARY_TOKENS, 'a fresh tune must project maxTokens 65536, not the 32768 default headroom')
+  assert.equal(Object.hasOwn(host.projectedTune({ retainRatio: 0.2 }), 'retainTokens'), false, 'the ratio retention form must not carry retainTokens')
+  for (const key of OBSOLETE_TUNE_ORDER) {
+    assert.equal(Object.hasOwn(host.projectedTune({ [key]: 1 }), key), false, `obsolete ${key} must never be projected`)
+  }
+  assert.deepEqual(
+    host.projectedTune({ modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1, retainAs: 'tail', thresholdRatio: 0.4 }] }).modelPolicies,
+    [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    'obsolete keys nested in modelPolicies must be stripped from the projection',
+  )
+})
+
+await check('tunedChildConfig removes every unset managed key and known obsolete key, then merges only explicit values', () => {
+  const cleaned = host.tunedChildConfig({
+    thresholdRatio: 0.9,
+    headroomTokens: 32_768,
+    retainTokens: 10,
+    minSummaryTokens: 2048,
+    auto: true,
+    compactionRetries: 2,
+    retainAs: 'tail',
+    quotePosition: 'afterSummary',
+    modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1, thresholdRatio: 0.4 }],
+    other: 7,
+  }, {})
+  assert.deepEqual(cleaned, {
+    modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    other: 7,
+  }, `an empty tune left managed/obsolete keys behind: ${JSON.stringify(cleaned)}`)
+  for (const key of [...TUNE_ORDER, ...OBSOLETE_TUNE_ORDER]) {
+    if (key === 'modelPolicies') continue
+    assert.equal(Object.hasOwn(cleaned, key), false, `the empty tune left ${key} in the child`)
+  }
+  const explicit = host.tunedChildConfig(
+    { thresholdRatio: 0.9, headroomTokens: 32_768, other: 7 },
+    { thresholdRatio: 0.3, headroomTokens: 65_536 },
+  )
+  assert.deepEqual(explicit, { other: 7, thresholdRatio: 0.3, headroomTokens: 65_536 }, 'explicit values were not merged over a cleaned child')
+  assert.equal(Object.hasOwn(explicit, 'maxTokens'), false, 'maxTokens must not be derived into the child')
   assert.equal(host.tunedChildConfig({}, { minSummaryTokens: 1024 }).minSummaryTokens, 1024, 'an explicit tune minSummaryTokens must be installed')
+  assert.deepEqual(
+    host.tunedChildConfig({ modelPolicies: [{ provider: 'o', model: 'm', retainAs: 'tail' }] }, { modelPolicies: [{ provider: 'o', model: 'm' }] }).modelPolicies,
+    [{ provider: 'o', model: 'm' }],
+    'a managed table must replace the child table and strip obsolete keys',
+  )
 })
 
 /* ══ 4. the in-memory host mechanism ══════════════════════════════════════ */
@@ -1455,6 +1509,7 @@ function makeEntry({ id = 'compaction-basic', config = {}, state = 2, validate }
     fiber: state === undefined ? undefined : {
       uid: entryUid,
       state,
+      config,
       effectiveConfig: config,
       resolveConfig(candidate) {
         if (validate !== undefined) validate(candidate)
@@ -1464,6 +1519,7 @@ function makeEntry({ id = 'compaction-basic', config = {}, state = 2, validate }
     async update(patch) {
       entry.fiber.resolveConfig(patch.config)
       entry.options.config = patch.config
+      entry.fiber.config = patch.config
       entry.fiber.effectiveConfig = patch.config
       entry.fiber.state = 2
       entry.updates.push(patch)
@@ -1476,10 +1532,19 @@ function makeEntry({ id = 'compaction-basic', config = {}, state = 2, validate }
 const NEW_TUNE = { thresholdRatio: 0.6, retainTail: true, retainRatio: 0.2, quoteTokens: 16_384 }
 
 /** Start a host double with a mutable live row config and recorded triggers. */
-function mountHost({ entries = [], config = {}, fiber } = {}) {
+function mountHost({ entries = [], config = {}, fiber, settings, deferSettings = false } = {}) {
   const handlers = new Map()
   const warnings = []
   const effects = []
+  let deferredInject
+  const childWith = svc => ({
+    effect: (inner, label) => {
+      const disposer = inner()
+      effects.push({ label, disposer })
+      return () => {}
+    },
+    settings: svc,
+  })
   const ctx = {
     fiber: fiber === undefined ? { config: { ...config } } : fiber,
     loader: { entries: () => entries[Symbol.iterator]() },
@@ -1495,14 +1560,11 @@ function mountHost({ entries = [], config = {}, fiber } = {}) {
       return () => {}
     },
     inject(_services, callback) {
-      callback({
-        effect: (inner, label) => {
-          const disposer = inner()
-          effects.push({ label, disposer })
-          return () => {}
-        },
-        settings: { configure: () => () => {} },
-      })
+      if (deferSettings) {
+        deferredInject = callback
+        return
+      }
+      callback(childWith(settings ?? { configure: () => () => {} }))
     },
   }
   host.apply(ctx, config)
@@ -1515,15 +1577,21 @@ function mountHost({ entries = [], config = {}, fiber } = {}) {
       const record = effects.find(candidate => candidate.label === label)
       if (record !== undefined && typeof record.disposer === 'function') record.disposer()
     },
+    provideSettings: svc => {
+      if (deferredInject === undefined) return
+      const callback = deferredInject
+      deferredInject = undefined
+      callback(childWith(svc))
+    },
   }
 }
 
 /** Let the debounced pass and any 50 ms pending retry run. */
 const settleHost = (ms = 180) => new Promise(resolve => setTimeout(resolve, ms))
 
-await check('apply subscribes to entry-init, the volatile save, and the recompose fallback', () => {
+await check('apply subscribes to entry-init, the volatile save, the recompose fallback, and patch-context sanitization', () => {
   const ui = mountHost()
-  assert.deepEqual(ui.events(), ['app-boot/config-reload', 'loader/entry-init', 'loader/volatile-update'], `apply subscribed to ${JSON.stringify(ui.events())}`)
+  assert.deepEqual(ui.events(), ['app-boot/config-reload', 'loader/entry-init', 'loader/patch-context', 'loader/volatile-update'], `apply subscribed to ${JSON.stringify(ui.events())}`)
 })
 
 await check('an initial entry is applied in memory and an already-tuned entry is skipped', async () => {
@@ -1632,7 +1700,595 @@ await check('a non-empty modelPolicies table replaces the entry table in memory'
   assert.deepEqual(entry.options.config.modelPolicies, table, 'the managed table was not installed')
 })
 
-await check('the apply pass never resolves a configuration editor or writes a profile', async () => {
+await check('a partial tune clears every unset managed key and every obsolete key from the child', async () => {
+  const entry = makeEntry({ config: {
+    thresholdRatio: 0.9,
+    headroomTokens: 32_768,
+    retainTail: false,
+    retainTokens: 100,
+    minSummaryTokens: 2048,
+    auto: true,
+    compactionRetries: 2,
+    retainAs: 'tail',
+    modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1, thresholdRatio: 0.4 }],
+    other: 7,
+  } })
+  const outcome = await host.applyToEntry(entry, { thresholdRatio: 0.3, headroomTokens: 65_536 })
+  assert.equal(outcome, 'changed')
+  assert.deepEqual(entry.options.config, {
+    thresholdRatio: 0.3,
+    headroomTokens: 65_536,
+    modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    other: 7,
+  }, `the partial tune left stale keys behind: ${JSON.stringify(entry.options.config)}`)
+})
+
+await check('a stale-only child is updated once, then skipped; an unmanaged table is preserved', async () => {
+  const stale = makeEntry({ config: { compactionRetries: 1, retainAs: 'tail' } })
+  assert.equal(await host.applyToEntry(stale, {}), 'changed', 'a child carrying only obsolete keys was not cleaned')
+  assert.deepEqual(stale.options.config, {}, 'the stale-only child kept obsolete keys')
+  assert.equal(await host.applyToEntry(stale, {}), 'skipped', 'a cleaned child must be skipped')
+  const keep = makeEntry({ config: { modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] } })
+  assert.equal(await host.applyToEntry(keep, {}), 'skipped', 'an unmanaged table with no obsolete keys must not be rewritten')
+  assert.deepEqual(keep.options.config.modelPolicies, [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }], 'the unmanaged table changed')
+  const nestedStale = makeEntry({ config: { modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }] } })
+  assert.equal(await host.applyToEntry(nestedStale, {}), 'changed', 'an unmanaged table with a nested obsolete key was not cleaned')
+  assert.deepEqual(nestedStale.options.config.modelPolicies, [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }], 'the nested obsolete key was not removed')
+  const emptyLimits = makeEntry({ config: { summaryToolResultLimits: {} } })
+  assert.equal(await host.applyToEntry(emptyLimits, {}), 'changed', 'an empty summaryToolResultLimits object was not treated as a stale managed key')
+  assert.equal(Object.hasOwn(emptyLimits.options.config, 'summaryToolResultLimits'), false, 'the empty summaryToolResultLimits object was not removed')
+  const unknownLimits = makeEntry({ config: { summaryToolResultLimits: { bogus: 1 } } })
+  assert.equal(await host.applyToEntry(unknownLimits, {}), 'changed', 'an unknown-only summaryToolResultLimits object was not treated as a stale managed key')
+  assert.equal(Object.hasOwn(unknownLimits.options.config, 'summaryToolResultLimits'), false, 'the unknown-only summaryToolResultLimits object was not removed')
+  const extraLimit = makeEntry({ config: { summaryToolResultLimits: { headChars: 100, bogus: 1 } } })
+  assert.equal(await host.applyToEntry(extraLimit, { summaryToolResultLimits: { headChars: 100 } }), 'changed', 'an unknown summaryToolResultLimits member was not cleaned')
+  assert.deepEqual(extraLimit.options.config.summaryToolResultLimits, { headChars: 100 }, 'the unknown summaryToolResultLimits member survived')
+})
+
+await check('a FAILED child with obsolete keys is repaired through Entry.update; other failures are left alone', async () => {
+  const failed = makeEntry({ state: 3, config: {
+    compactionRetries: 2,
+    retainAs: 'tail',
+    thresholdRatio: 0.5,
+    modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+    other: 7,
+  } })
+  assert.equal(await host.applyToEntry(failed, {}), 'changed', 'a FAILED stale child was not repaired')
+  assert.deepEqual(failed.options.config, {
+    modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    other: 7,
+  }, `the FAILED repair left stale or managed keys behind: ${JSON.stringify(failed.options.config)}`)
+  assert.equal(failed.fiber.state, 2, 'the repaired fiber did not become ACTIVE')
+  assert.equal(failed.updates.length, 1, `the FAILED repair performed ${failed.updates.length} update(s), expected 1`)
+  assert.deepEqual(Object.keys(failed.updates[0]), ['config'], 'the FAILED repair updated something other than its config')
+  assert.equal(await host.applyToEntry(failed, {}), 'skipped', 'a repaired child must be skipped on the next pass')
+
+  const failedOther = makeEntry({ state: 3, config: { thresholdRatio: 0.5 } })
+  const otherWarnings = []
+  assert.equal(await host.applyToEntry(failedOther, {}, message => otherWarnings.push(message)), 'failed', 'a FAILED child with no obsolete key was repaired')
+  assert.equal(failedOther.updates.length, 0, 'a FAILED child with no obsolete key was updated')
+  assert.ok(otherWarnings.some(message => message.includes('is not active (state 3)')), `a non-stale FAILED child did not warn: ${JSON.stringify(otherWarnings)}`)
+
+  const refused = makeEntry({ state: 3, config: { compactionRetries: 1 }, validate: () => { throw new Error('still invalid') } })
+  const refusedWarnings = []
+  assert.equal(await host.applyToEntry(refused, {}, message => refusedWarnings.push(message)), 'failed', 'a repair that the target schema refuses was attempted')
+  assert.equal(refused.updates.length, 0, 'a refused repair called Entry.update()')
+  assert.ok(refusedWarnings.some(message => message.includes('refused the stale-key repair')), `a refused repair did not warn: ${JSON.stringify(refusedWarnings)}`)
+
+  const rejecting = makeEntry({ state: 3, config: { compactionRetries: 1 } })
+  rejecting.update = async () => { throw new Error('update boom') }
+  const rejectWarnings = []
+  assert.equal(await host.applyToEntry(rejecting, {}, message => rejectWarnings.push(message)), 'failed', 'a rejecting repair was reported as changed')
+  assert.ok(rejectWarnings.some(message => message.includes('was not repaired')), `a rejecting repair did not warn: ${JSON.stringify(rejectWarnings)}`)
+
+  const stuck = makeEntry({ state: 3, config: { compactionRetries: 1 } })
+  stuck.update = async (patch) => {
+    stuck.options.config = patch.config
+    stuck.fiber.config = patch.config
+    stuck.updates.push(patch)
+  }
+  const stuckWarnings = []
+  assert.equal(await host.applyToEntry(stuck, {}, message => stuckWarnings.push(message)), 'failed', 'a repair that left the fiber FAILED was reported as changed')
+  assert.ok(stuckWarnings.some(message => message.includes('did not become active after stale-key repair')), `an inactive repair did not warn: ${JSON.stringify(stuckWarnings)}`)
+})
+
+await check('a PENDING or LOADING child has obsolete keys stripped from its raw config without forcing init', async () => {
+  for (const state of [0, 1]) {
+    const pending = makeEntry({ state, config: {
+      retainAs: 'tail',
+      compactionRetries: 2,
+      thresholdRatio: 0.5,
+      modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+    } })
+    assert.equal(await host.applyToEntry(pending, {}), 'pending', `state ${state} was not reported pending`)
+    assert.deepEqual(pending.options.config, {
+      thresholdRatio: 0.5,
+      modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    }, `state ${state} kept obsolete keys: ${JSON.stringify(pending.options.config)}`)
+    assert.deepEqual(pending.fiber.config, pending.options.config, `state ${state} left the fiber's raw config stale`)
+    assert.equal(pending.updates.length, 0, `state ${state} forced an update while pending`)
+  }
+
+  // A LOADING activation may already have read the stale config before the
+  // cleanup lands. If that attempt then fails, the next pass must still repair
+  // the entry even though its options are already clean.
+  const loading = makeEntry({ state: 1, config: { compactionRetries: 2, thresholdRatio: 0.5 } })
+  assert.equal(await host.applyToEntry(loading, {}), 'pending')
+  loading.fiber.state = 3
+  const loadingWarnings = []
+  assert.equal(await host.applyToEntry(loading, {}, message => loadingWarnings.push(message)), 'changed', 'a LOADING failure after raw-config cleanup was not repaired')
+  assert.deepEqual(loading.options.config, {}, `the LOADING repair left managed keys behind: ${JSON.stringify(loading.options.config)}`)
+  assert.equal(loading.fiber.state, 2, 'the LOADING repair did not become ACTIVE')
+  assert.equal(loading.updates.length, 1, `the LOADING repair performed ${loading.updates.length} update(s), expected 1`)
+  assert.deepEqual(loadingWarnings, [], `the LOADING repair warned: ${JSON.stringify(loadingWarnings)}`)
+})
+
+await check('loader/entry-init strips obsolete keys before activation while preserving managed and unmanaged keys', async () => {
+  const ui = mountHost()
+  const pre = { options: {}, parent: { data: [] }, disabled: false, updates: [], fiber: undefined }
+  ui.emit('loader/entry-init', pre)
+  // Simulate EntryGroup.create() assigning options synchronously after the
+  // constructor event, before the deferred track microtask runs.
+  const options = {
+    id: 'compaction-basic',
+    name: host.COMPACTION_PLUGIN,
+    config: {
+      retainAs: 'tail',
+      compactionRetries: 2,
+      thresholdRatio: 0.5,
+      modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+      other: 7,
+    },
+  }
+  pre.options = options
+  pre.parent.data.push(options)
+  await flush()
+  assert.deepEqual(pre.options.config, {
+    thresholdRatio: 0.5,
+    modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+    other: 7,
+  }, `entry-init left obsolete keys before activation: ${JSON.stringify(pre.options.config)}`)
+  assert.equal(pre.fiber, undefined, 'the pre-activation sanitizer created or forced a fiber')
+  assert.equal(pre.updates.length, 0, 'the pre-activation sanitizer called Entry.update()')
+  ui.dispose('compaction-tuner: apply pass')
+})
+
+await check('apply removes known obsolete keys from the saved tuner row, preserving explicit values', async () => {
+  const calls = []
+  const row = {
+    ns: 'compaction-tuner',
+    revision: 3,
+    user: {
+      thresholdRatio: 0.3,
+      headroomTokens: 65_536,
+      retainAs: 'tail',
+      compactionRetries: 1,
+      modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+    },
+  }
+  const settings = {
+    configure: () => () => {},
+    describe: () => [row],
+    mutate: async (ns, ops, revision) => { calls.push({ ns, ops, revision }) },
+  }
+  const fiber = { config: row.user, entry: { options: { id: 'compaction-tuner' } } }
+  const ui = mountHost({ fiber, settings })
+  await settleHost()
+  assert.equal(calls.length, 1, `expected one stale-row cleanup write, got ${calls.length}`)
+  assert.equal(calls[0].ns, 'compaction-tuner', 'the cleanup wrote the wrong namespace')
+  assert.equal(calls[0].revision, 3, 'the cleanup did not fence the revision it read')
+  assert.deepEqual(calls[0].ops, [
+    { op: 'unset', path: ['retainAs'] },
+    { op: 'unset', path: ['compactionRetries'] },
+    { op: 'set', path: ['modelPolicies'], value: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] },
+  ], `the stale-row cleanup ops drifted: ${JSON.stringify(calls[0].ops)}`)
+  assert.equal(row.user.thresholdRatio, 0.3, 'the cleanup removed an explicit valid thresholdRatio')
+  assert.equal(row.user.headroomTokens, 65_536, 'the cleanup removed an explicit valid headroomTokens')
+  assert.equal(ui.warnings.length, 0, `a successful cleanup warned: ${JSON.stringify(ui.warnings)}`)
+})
+
+await check('apply does not write the saved row when no obsolete key is present', async () => {
+  let writes = 0
+  const settings = {
+    configure: () => () => {},
+    describe: () => [{
+      ns: 'compaction-tuner',
+      revision: 4,
+      user: { thresholdRatio: 0.3, headroomTokens: 65_536, modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] },
+    }],
+    mutate: async () => { writes += 1 },
+  }
+  const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+  mountHost({ fiber, settings })
+  await settleHost()
+  assert.equal(writes, 0, 'a clean saved row was written')
+})
+
+await check('stale-row cleanup retries a missing row on a bounded timer, then succeeds', async () => {
+  const clock = installClock()
+  try {
+    let calls = 0
+    const writes = []
+    const settings = {
+      configure: () => () => {},
+      describe: () => {
+        calls += 1
+        return calls < 3 ? [] : [{
+          ns: 'compaction-tuner',
+          revision: 7,
+          user: { retainAs: 'tail', thresholdRatio: 0.3 },
+        }]
+      },
+      mutate: async (ns, ops, revision) => { writes.push({ ns, ops, revision }) },
+    }
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    const ui = mountHost({ fiber, settings })
+    await clock.runOldest()
+    assert.equal(calls, 1, `the initial cleanup made ${calls} describe() call(s), expected 1`)
+    assert.deepEqual(clock.pendingDelays(), [50], `the first retry delay drifted: ${JSON.stringify(clock.pendingDelays())}`)
+    await clock.runOldest()
+    assert.equal(calls, 2, `the first retry made ${calls} describe() call(s), expected 2`)
+    assert.deepEqual(clock.pendingDelays(), [100], `the second retry delay drifted: ${JSON.stringify(clock.pendingDelays())}`)
+    await clock.runOldest()
+    assert.equal(calls, 3, `the second retry made ${calls} describe() call(s), expected 3`)
+    assert.equal(writes.length, 1, `expected one cleanup write after the row appeared, got ${writes.length}`)
+    assert.equal(writes[0].revision, 7, 'the cleanup did not fence the revision it read')
+    assert.deepEqual(clock.pendingDelays(), [], 'a successful cleanup left a retry timer armed')
+    assert.equal(ui.warnings.length, 0, `a successful cleanup warned: ${JSON.stringify(ui.warnings)}`)
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('stale-row cleanup warns and stops after its bounded missing-row attempts; a later pass rearms one cycle', async () => {
+  const clock = installClock()
+  try {
+    let calls = 0
+    const settings = {
+      configure: () => () => {},
+      describe: () => { calls += 1; return [] },
+      mutate: async () => {},
+    }
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    const ui = mountHost({ fiber, settings })
+    await clock.runUntilIdle()
+    assert.equal(calls, 3, `the missing-row cycle made ${calls} attempt(s), expected 3`)
+    assert.deepEqual(clock.pendingDelays(), [], 'the exhausted missing-row cycle left a timer armed')
+    assert.equal(ui.warnings.filter(message => message.includes('was not found after 3 cleanup attempts')).length, 1, `the missing-row exhaustion warning drifted: ${JSON.stringify(ui.warnings)}`)
+    ui.emit('loader/volatile-update')
+    await clock.runUntilIdle()
+    assert.equal(calls, 6, `a later pass did not rearm one bounded cycle: ${calls} attempts`)
+    assert.equal(ui.warnings.filter(message => message.includes('was not found after 3 cleanup attempts')).length, 2, 'the rearmed cycle did not warn once')
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('stale-row cleanup retries a revision conflict with the fresh revision and nested table', async () => {
+  const clock = installClock()
+  try {
+    let attempt = 0
+    const calls = []
+    const settings = {
+      configure: () => () => {},
+      describe: () => [{
+        ns: 'compaction-tuner',
+        revision: 4 + attempt,
+        user: {
+          thresholdRatio: 0.3,
+          retainAs: 'tail',
+          modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+        },
+      }],
+      mutate: async (ns, ops, revision) => {
+        calls.push({ ns, ops, revision })
+        if (attempt === 0) {
+          attempt += 1
+          throw new Error('revision conflict')
+        }
+        attempt += 1
+      },
+    }
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    const ui = mountHost({ fiber, settings })
+    await clock.runUntilIdle()
+    assert.equal(calls.length, 2, `a revision conflict was not retried exactly once: ${calls.length} writes`)
+    assert.equal(calls[0].revision, 4, 'the first write did not fence the first revision')
+    assert.equal(calls[1].revision, 5, 'the retry did not use the fresh revision from describe()')
+    assert.deepEqual(calls[1].ops, [
+      { op: 'unset', path: ['retainAs'] },
+      { op: 'set', path: ['modelPolicies'], value: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] },
+    ], `the retried nested cleanup ops drifted: ${JSON.stringify(calls[1].ops)}`)
+    assert.ok(ui.warnings.some(message => message.includes('revision conflict')), `the revision conflict did not warn: ${JSON.stringify(ui.warnings)}`)
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('stale-row cleanup stops after repeated mutate failures and a later pass rearms one bounded cycle', async () => {
+  const clock = installClock()
+  try {
+    let writes = 0
+    const settings = {
+      configure: () => () => {},
+      describe: () => [{ ns: 'compaction-tuner', revision: 1, user: { retainAs: 'tail' } }],
+      mutate: async () => { writes += 1; throw new Error('write failed') },
+    }
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    const ui = mountHost({ fiber, settings })
+    await clock.runUntilIdle()
+    assert.equal(writes, 3, `the failure cycle made ${writes} write(s), expected 3`)
+    assert.deepEqual(clock.pendingDelays(), [], 'the exhausted failure cycle left a timer armed')
+    assert.equal(ui.warnings.filter(message => message.includes('write failed')).length, 3, `the failure warnings drifted: ${JSON.stringify(ui.warnings)}`)
+    ui.emit('loader/volatile-update')
+    await clock.runUntilIdle()
+    assert.equal(writes, 6, `a later pass did not rearm one bounded failure cycle: ${writes} writes`)
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('stale-row cleanup waits for the settings service and runs when it appears', async () => {
+  const clock = installClock()
+  try {
+    const calls = []
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    const ui = mountHost({ fiber, deferSettings: true })
+    await clock.runUntilIdle()
+    assert.equal(calls.length, 0, 'a cleanup write happened without a settings service')
+    assert.equal(ui.warnings.length, 0, `an unavailable settings service warned: ${JSON.stringify(ui.warnings)}`)
+    ui.provideSettings({
+      configure: () => () => {},
+      describe: () => [{
+        ns: 'compaction-tuner',
+        revision: 2,
+        user: { retainAs: 'tail', thresholdRatio: 0.3 },
+      }],
+      mutate: async (ns, ops, revision) => { calls.push({ ns, ops, revision }) },
+    })
+    await clock.runUntilIdle()
+    assert.equal(calls.length, 1, `the late settings service did not trigger cleanup: ${calls.length} writes`)
+    assert.equal(calls[0].revision, 2, 'the late cleanup did not fence the revision it read')
+    assert.equal(ui.warnings.length, 0, `the late cleanup warned: ${JSON.stringify(ui.warnings)}`)
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('a successful stale-row cleanup that triggers a pass does not write again', async () => {
+  const clock = installClock()
+  try {
+    let writes = 0
+    let ui
+    const settings = {
+      configure: () => () => {},
+      describe: () => [{ ns: 'compaction-tuner', revision: 1, user: { retainAs: 'tail' } }],
+      mutate: async () => {
+        writes += 1
+        ui.emit('loader/volatile-update')
+      },
+    }
+    const fiber = { config: {}, entry: { options: { id: 'compaction-tuner' } } }
+    ui = mountHost({ fiber, settings })
+    await clock.runUntilIdle()
+    assert.equal(writes, 1, `a self-triggered pass caused ${writes} cleanup writes, expected 1`)
+    assert.deepEqual(clock.pendingDelays(), [], 'a completed cleanup left a timer armed')
+    assert.equal(ui.warnings.length, 0, `a completed cleanup warned: ${JSON.stringify(ui.warnings)}`)
+  } finally {
+    clock.restore()
+  }
+})
+
+await check('a real Loader sanitizes stale children before activation, repairs a FAILED one, and handles PENDING and reconcile updates', async () => {
+  const checkout = process.env.DSH_HARNESS_CHECKOUT
+  assert.ok(checkout, 'DSH_HARNESS_CHECKOUT is unset; the real-loader check needs the built vendor libraries')
+  const cordisPath = join(checkout, 'vendor/cordis/lib/index.js')
+  const loaderPath = join(checkout, 'vendor/loader/lib/index.js')
+  assert.ok(existsSync(cordisPath) && existsSync(loaderPath), `the checkout has no built vendor libraries at ${cordisPath} and ${loaderPath}`)
+  const { Context } = await import(pathToFileURL(cordisPath).href)
+  const { Loader } = await import(pathToFileURL(loaderPath).href)
+  const waitFor = async (predicate, message, timeout = 2000) => {
+    const started = Date.now()
+    while (!predicate()) {
+      if (Date.now() - started > timeout) throw new Error(message)
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+  }
+  const fakeCompaction = () => {
+    const seen = []
+    return {
+      name: 'fake-compaction',
+      seen,
+      apply(_ctx, config) {
+        seen.push(config)
+        for (const key of OBSOLETE_TUNE_ORDER) {
+          if (Object.hasOwn(config ?? {}, key)) throw new Error(`obsolete key ${key} reached activation`)
+        }
+        for (const entry of Array.isArray(config?.modelPolicies) ? config.modelPolicies : []) {
+          for (const key of OBSOLETE_TUNE_ORDER) {
+            if (Object.hasOwn(entry ?? {}, key)) throw new Error(`nested obsolete key ${key} reached activation`)
+          }
+        }
+      },
+    }
+  }
+  const mountLoader = async (fake, imports = {}) => {
+    const ctx = new Context()
+    const loader = new Loader(ctx)
+    const originalImport = loader.import.bind(loader)
+    loader.import = async (name, ...rest) => {
+      if (name === 'dsh-compaction-tuner') return host
+      if (name === host.COMPACTION_PLUGIN) return fake
+      if (Object.hasOwn(imports, name)) return imports[name]
+      return originalImport(name, ...rest)
+    }
+    return { ctx, loader }
+  }
+
+  // Case 1: the tuner is active before the stale child is created; the child is
+  // sanitized before activation, then the empty tune removes the managed keys.
+  {
+    const fake = fakeCompaction()
+    const { ctx, loader } = await mountLoader(fake)
+    try {
+      const tunerOptions = { id: 'compaction-tuner', name: 'dsh-compaction-tuner' }
+      loader.root.data.push(tunerOptions)
+      await loader.root.create(tunerOptions)
+      await loader.await()
+      const compactionOptions = {
+        id: 'compaction-basic',
+        name: host.COMPACTION_PLUGIN,
+        config: {
+          retainAs: 'tail',
+          compactionRetries: 2,
+          thresholdRatio: 0.5,
+          modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary', thresholdRatio: 0.4 }],
+          other: 7,
+        },
+      }
+      loader.root.data.push(compactionOptions)
+      await loader.root.create(compactionOptions)
+      await loader.await()
+      await waitFor(() => fake.seen.length >= 2, 'the real Loader did not activate and retune the stale child')
+      assert.deepEqual(fake.seen[0], {
+        thresholdRatio: 0.5,
+        modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+        other: 7,
+      }, `the pre-activation sanitizer did not clean the child: ${JSON.stringify(fake.seen[0])}`)
+      assert.deepEqual(compactionOptions.config, {
+        modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }],
+        other: 7,
+      }, `the tuner pass did not remove the managed keys: ${JSON.stringify(compactionOptions.config)}`)
+      assert.equal(loader.store['compaction-basic'].fiber?.state, 2, 'the sanitized real child did not become ACTIVE')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+
+  // Case 2: the child fails before the tuner is mounted; the initial scan must
+  // repair it through Entry.update() and restart the failed fiber.
+  {
+    const fake = fakeCompaction()
+    const { ctx, loader } = await mountLoader(fake)
+    try {
+      const compactionOptions = {
+        id: 'compaction-basic',
+        name: host.COMPACTION_PLUGIN,
+        config: { retainAs: 'tail', compactionRetries: 2, thresholdRatio: 0.5, other: 7 },
+      }
+      loader.root.data.push(compactionOptions)
+      await loader.root.create(compactionOptions)
+      await loader.await().catch(() => {})
+      const entry = loader.store['compaction-basic']
+      await waitFor(() => entry.fiber?.state === 3, 'the stale child did not fail before the tuner was mounted')
+      assert.equal(fake.seen.length, 1, 'the stale child did not fail once before the tuner was mounted')
+      const tunerOptions = { id: 'compaction-tuner', name: 'dsh-compaction-tuner' }
+      loader.root.data.push(tunerOptions)
+      await loader.root.create(tunerOptions)
+      await loader.await()
+      await waitFor(() => entry.fiber?.state === 2 && fake.seen.length >= 2, 'the real Loader did not repair the FAILED stale child')
+      assert.deepEqual(fake.seen[1], { other: 7 }, `the FAILED repair installed the wrong config: ${JSON.stringify(fake.seen[1])}`)
+      assert.deepEqual(compactionOptions.config, { other: 7 }, `the FAILED repair left stale keys behind: ${JSON.stringify(compactionOptions.config)}`)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+
+  // Case 3: a child already has a real Loader wrapper fiber and is PENDING on
+  // a service when the tuner mounts. The PENDING cleanup must update the real
+  // Fiber's rawConfig through the wrapper; writing the wrapper's own `config`
+  // would leave activation reading the stale value and strand the child FAILED.
+  {
+    const seen = []
+    const fake = {
+      name: 'fake-compaction',
+      inject: ['gate'],
+      apply(_ctx, config) {
+        seen.push(config)
+        for (const key of OBSOLETE_TUNE_ORDER) {
+          if (Object.hasOwn(config ?? {}, key)) throw new Error(`obsolete key ${key} reached activation`)
+        }
+        for (const entry of Array.isArray(config?.modelPolicies) ? config.modelPolicies : []) {
+          for (const key of OBSOLETE_TUNE_ORDER) {
+            if (Object.hasOwn(entry ?? {}, key)) throw new Error(`nested obsolete key ${key} reached activation`)
+          }
+        }
+      },
+    }
+    const provider = {
+      name: 'gate-provider',
+      apply(providerCtx) { providerCtx.provide('gate', { ready: true }) },
+    }
+    const { ctx, loader } = await mountLoader(fake, { 'gate-provider': provider })
+    try {
+      const compactionOptions = {
+        id: 'compaction-basic',
+        name: host.COMPACTION_PLUGIN,
+        config: { retainAs: 'tail', compactionRetries: 2, thresholdRatio: 0.5, other: 7 },
+      }
+      loader.root.data.push(compactionOptions)
+      await loader.root.create(compactionOptions)
+      const entry = loader.store['compaction-basic']
+      await waitFor(() => entry.fiber?.state === 0, 'the real Loader child did not stay PENDING before its service')
+      const wrapper = entry.fiber
+      const realFiber = wrapper.ctx.fiber
+      assert.notEqual(wrapper, realFiber, 'the Loader returned the real Fiber instead of its wrapper')
+      const tunerOptions = { id: 'compaction-tuner', name: 'dsh-compaction-tuner' }
+      loader.root.data.push(tunerOptions)
+      await loader.root.create(tunerOptions)
+      await loader.await()
+      await waitFor(() => !Object.hasOwn(entry.options.config ?? {}, 'compactionRetries'), 'the PENDING raw config was not sanitized')
+      assert.equal(realFiber.state, 0, 'the PENDING child activated before its service appeared')
+      assert.deepEqual(realFiber.config, { thresholdRatio: 0.5, other: 7 }, `the real Fiber raw config stayed stale: ${JSON.stringify(realFiber.config)}`)
+      assert.equal(seen.length, 0, 'the PENDING child reached activation before its service appeared')
+      const providerOptions = { id: 'gate-provider', name: 'gate-provider' }
+      loader.root.data.push(providerOptions)
+      await loader.root.create(providerOptions)
+      await loader.await()
+      await waitFor(() => entry.fiber?.state === 2 && seen.length >= 2, 'the PENDING child did not activate and retune after its service appeared')
+      assert.deepEqual(seen[0], { thresholdRatio: 0.5, other: 7 }, `the PENDING activation saw stale config: ${JSON.stringify(seen[0])}`)
+      assert.deepEqual(seen[seen.length - 1], { other: 7 }, `the PENDING child was not retuned after activation: ${JSON.stringify(seen.at(-1))}`)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+
+  // Case 4: a profile reconcile updates an active compaction row directly,
+  // bypassing loader/entry-init. The patch-context sanitizer must clean the
+  // raw config before activation so a stale root/profile-layer row cannot
+  // reject the reconcile carrying the tuner's own saved-row cleanup write.
+  {
+    const fake = fakeCompaction()
+    const { ctx, loader } = await mountLoader(fake)
+    try {
+      const tunerOptions = { id: 'compaction-tuner', name: 'dsh-compaction-tuner' }
+      loader.root.data.push(tunerOptions)
+      await loader.root.create(tunerOptions)
+      await loader.await()
+      const compactionOptions = {
+        id: 'compaction-basic',
+        name: host.COMPACTION_PLUGIN,
+        config: { thresholdRatio: 0.5, other: 7 },
+      }
+      loader.root.data.push(compactionOptions)
+      await loader.root.create(compactionOptions)
+      await loader.await()
+      await waitFor(() => fake.seen.length >= 2, 'the clean child did not activate and retune')
+      const cleanSeen = fake.seen.length
+      await loader.store['compaction-basic'].update({
+        config: { retainAs: 'tail', compactionRetries: 2, quotePosition: 'beforeSummary', thresholdRatio: 0.5, other: 7 },
+      }, false)
+      await waitFor(() => fake.seen.length >= cleanSeen + 1, 'the reconcile-style stale update did not activate')
+      assert.deepEqual(fake.seen[cleanSeen], { thresholdRatio: 0.5, other: 7 }, `the stale update activated with obsolete keys: ${JSON.stringify(fake.seen[cleanSeen])}`)
+      assert.equal(loader.store['compaction-basic'].fiber?.state, 2, 'the reconcile-style stale update left the child inactive')
+      assert.deepEqual(compactionOptions.config, { thresholdRatio: 0.5, other: 7 }, `the stale update left obsolete keys behind: ${JSON.stringify(compactionOptions.config)}`)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  }
+})
+
+await check('the apply pass never resolves a configuration editor or looks up a service', async () => {
   const entry = makeEntry()
   const ui = mountHost({ entries: [entry], config: NEW_TUNE })
   await settleHost()
@@ -1798,33 +2454,34 @@ await check('a ready snapshot renders one labelled control per owned option, in 
     assert.ok(control !== undefined, `no <input> carries the id the ${key} label points at`)
     assert.equal(control.props.disabled, false, `a writable ready snapshot must not disable the ${key} control`)
   })
-  // Seeding: the stored legacy seed for the three keys it seeded (a profile
-  // installed before the mount patch stopped seeding still holds them), the code
-  // defaults for the materialized ones, and blank for the three deliberately
-  // unset ones.
+  // Seeding: ONLY the raw stored user layer is shown. The fixture stores the
+  // legacy thresholdRatio/retainRatio pair; every other field is blank, even
+  // though `snapshot.value` carries the resolved defaults.
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.5', 'thresholdRatio did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '32768', 'headroomTokens did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'headroomTokens').props.value, '', 'an absent headroomTokens must render blank, not the resolved default')
+  assert.equal(controlOf(ui, 'headroomTokens').props.placeholder, '32768', 'a blank headroomTokens must display its upstream default as a placeholder')
+  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'a blank retainTail must render unchecked')
   assert.equal(controlOf(ui, 'retainTail').props.type, 'checkbox', 'retainTail must render as a checkbox')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.15', 'retainRatio did not seed from the snapshot')
   assert.equal(controlOf(ui, 'retainTokens').props.value, '', 'an unset retainTokens must render blank')
-  assert.equal(controlOf(ui, 'quoteRatio').props.value, '0.16', 'quoteRatio did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'quoteTokens').props.value, '32768', 'quoteTokens did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'quoteBeforeSummary').props.checked, false, 'quoteBeforeSummary did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'quoteRatio').props.value, '', 'an absent quoteRatio must render blank')
+  assert.equal(controlOf(ui, 'quoteRatio').props.placeholder, '0.16', 'a blank quoteRatio must display its upstream default as a placeholder')
+  assert.equal(controlOf(ui, 'quoteTokens').props.value, '', 'an absent quoteTokens must render blank')
+  assert.equal(controlOf(ui, 'quoteBeforeSummary').props.checked, false, 'a blank quoteBeforeSummary must render unchecked')
   assert.equal(controlOf(ui, 'quoteBeforeSummary').props.type, 'checkbox', 'quoteBeforeSummary must render as a checkbox')
-  assert.equal(controlOf(ui, 'includeFailedToolCalls').props.checked, false, 'includeFailedToolCalls did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'includeFailedToolCalls').props.checked, false, 'a blank includeFailedToolCalls must render unchecked')
   assert.equal(controlOf(ui, 'includeFailedToolCalls').props.type, 'checkbox', 'includeFailedToolCalls must render as a checkbox')
   assert.equal(controlOf(ui, 'summarizationProvider').props.value, '', 'summarizationProvider did not seed from the snapshot')
   assert.equal(controlOf(ui, 'summarizationModel').props.value, '', 'summarizationModel did not seed from the snapshot')
   assert.equal(controlOf(ui, 'maxTokens').props.value, '', 'an unset maxTokens must render blank')
   assert.equal(controlOf(ui, 'minSummaryTokens').props.value, '', 'an unset minSummaryTokens must render blank')
-  assert.equal(controlOf(ui, 'maxSummaryOmissions').props.value, '3', 'maxSummaryOmissions did not seed from the snapshot')
-  assert.equal(summaryLimitBox(ui, 'thresholdChars').props.value, '2048', 'the summary tool-result threshold did not seed from the snapshot')
-  assert.equal(summaryLimitBox(ui, 'headChars').props.value, '1536', 'the summary tool-result head budget did not seed from the snapshot')
-  assert.equal(summaryLimitBox(ui, 'tailChars').props.value, '448', 'the summary tool-result tail budget did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'maxPressureFailures').props.value, '3', 'maxPressureFailures did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'maxOverflowRetries').props.value, '1', 'maxOverflowRetries did not seed from the snapshot')
-  assert.equal(controlOf(ui, 'auto').props.checked, true, 'auto did not seed from the snapshot')
+  assert.equal(controlOf(ui, 'maxSummaryOmissions').props.value, '', 'an absent maxSummaryOmissions must render blank')
+  assert.equal(summaryLimitBox(ui, 'thresholdChars').props.value, '', 'an absent summary tool-result threshold must render blank')
+  assert.equal(summaryLimitBox(ui, 'headChars').props.value, '', 'an absent summary tool-result head budget must render blank')
+  assert.equal(summaryLimitBox(ui, 'tailChars').props.value, '', 'an absent summary tool-result tail budget must render blank')
+  assert.equal(controlOf(ui, 'maxPressureFailures').props.value, '', 'an absent maxPressureFailures must render blank')
+  assert.equal(controlOf(ui, 'maxOverflowRetries').props.value, '', 'an absent maxOverflowRetries must render blank')
+  assert.equal(controlOf(ui, 'auto').props.checked, false, 'a blank auto must render unchecked')
   assert.equal(controlOf(ui, 'auto').props.type, 'checkbox', 'auto must render as a checkbox')
   // The stored table is empty, so the editor renders the empty-table note and
   // the picker, with no override card.
@@ -1835,58 +2492,124 @@ await check('a ready snapshot renders one labelled control per owned option, in 
   assert.equal(renderedText(ui.tree()).includes('«missing:'), false, `the page rendered a missing dictionary key: ${renderedText(ui.tree())}`)
 })
 
-await check('a fresh install (no stored row values) renders the code defaults and keeps the unset keys unset', async () => {
-  // What the page shows right after installing with the seedless mount patch:
-  // the tuner row carries no config, so the snapshot holds only the keys the
-  // schemastery root materializes. `retainRatio` and its two companions still
-  // mean "unset upstream"; `retainRatio` alone has a concrete effective default,
-  // so its empty input displays that default as a placeholder.
-  const fresh = {
-    thresholdRatio: 0.9,
-    retainTail: false,
-    quoteRatio: 0.16,
-    quoteTokens: 32_768,
-    quoteBeforeSummary: false,
-    includeFailedToolCalls: false,
-    summarizationProvider: '',
-    summarizationModel: '',
-    maxSummaryOmissions: 3,
-    summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
-    maxPressureFailures: 3,
-    maxOverflowRetries: 1,
-    modelPolicies: [],
-    auto: true,
+await check('a fresh install (empty stored user layer) renders EVERY field blank, ignoring snapshot.value defaults', async () => {
+  // The snapshot's `value` carries the schema-resolved defaults, but its raw
+  // `user` layer is empty: the page must seed from `user` alone. Blank fields
+  // display the effective upstream default as a placeholder and submit `unset`.
+  const snapshot = readySnapshot(1, {})
+  assert.equal(snapshot.value.thresholdRatio, 0.9, 'the fixture value must still carry the resolved default')
+  const ui = mountSection(snapshot)
+  for (const key of TUNE_ORDER) {
+    if (key === 'summaryToolResultLimits') {
+      for (const subKey of ['thresholdChars', 'headChars', 'tailChars']) {
+        assert.equal(summaryLimitBox(ui, subKey).props.value, '', `an absent summaryToolResultLimits.${subKey} must render blank`)
+      }
+      continue
+    }
+    if (key === 'modelPolicies') {
+      assert.equal(perModelEntries(ui).length, 0, 'an absent modelPolicies table must render no override card')
+      continue
+    }
+    const control = controlOf(ui, key)
+    if (control.props.type === 'checkbox') {
+      assert.equal(control.props.checked, false, `an absent ${key} must render unchecked`)
+    } else {
+      assert.equal(control.props.value, '', `an absent ${key} must render blank`)
+    }
   }
-  const ui = mountSection(readySnapshot(1, fresh))
-  assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'thresholdRatio did not render the code default')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '', 'an unset headroomTokens must render blank')
-  assert.equal(controlOf(ui, 'headroomTokens').props.placeholder, '32768', 'the blank headroomTokens must display its effective code default')
-  assert.equal(controlOf(ui, 'retainRatio').props.value, '', 'an unset retainRatio must render blank')
-  assert.equal(controlOf(ui, 'retainRatio').props.placeholder, '0.16', 'the blank retainRatio must display its effective code default')
-  assert.equal(controlOf(ui, 'retainTokens').props.value, '', 'an unset retainTokens must render blank')
-  assert.equal(controlOf(ui, 'retainTokens').props.placeholder, undefined, 'retainTokens has no concrete effective default to display')
-  assert.equal(controlOf(ui, 'maxTokens').props.value, '', 'an unset maxTokens must render blank')
+  assert.equal(controlOf(ui, 'headroomTokens').props.placeholder, '32768', 'the blank headroomTokens must display its upstream default')
+  assert.equal(controlOf(ui, 'retainRatio').props.placeholder, '0.16', 'the blank retainRatio must display its upstream default')
   assert.equal(controlOf(ui, 'maxTokens').props.placeholder, '65536', 'the blank maxTokens must display the effective 65536 when no headroom is set')
-  assert.equal(controlOf(ui, 'minSummaryTokens').props.value, '', 'an unset minSummaryTokens must render blank')
   assert.equal(controlOf(ui, 'minSummaryTokens').props.placeholder, '16384', 'the blank minSummaryTokens must display the derived min(16384, 65536)')
-  assert.equal(controlOf(ui, 'quoteRatio').props.value, '0.16', 'quoteRatio did not render the code default')
-  assert.equal(controlOf(ui, 'quoteTokens').props.value, '32768', 'quoteTokens did not render the code default')
-  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'retainTail did not render the code default')
-  assert.equal(controlOf(ui, 'maxSummaryOmissions').props.value, '3', 'maxSummaryOmissions did not render the code default')
-  assert.equal(controlOf(ui, 'maxPressureFailures').props.value, '3', 'maxPressureFailures did not render the code default')
-  assert.equal(summaryLimitBox(ui, 'thresholdChars').props.value, '2048', 'the summary tool-result limits did not render the code defaults')
   assert.equal(ui.saveButton().props.disabled, true, 'a fresh install has nothing dirty to save')
-  // Editing one field must NOT materialize the blank retention keys: they stay
-  // `unset` ops, which is what keeps the retention XOR expressible.
   setField(ui, 'thresholdRatio', '0.7')
   await clickSave(ui)
   assert.equal(ui.form.writes.length, 1, 'the fresh-install draft was not writable')
   const ops = Object.fromEntries(JSON.parse(JSON.stringify(ui.form.writes[0].ops)).map(op => [op.path[0], op]))
-  assert.deepEqual(ops.retainRatio, { op: 'unset', path: ['retainRatio'] }, 'an untouched blank retainRatio must stay unset')
-  assert.deepEqual(ops.retainTokens, { op: 'unset', path: ['retainTokens'] }, 'an untouched blank retainTokens must stay unset')
-  assert.deepEqual(ops.headroomTokens, { op: 'unset', path: ['headroomTokens'] }, 'an untouched blank headroomTokens must stay unset')
-  assert.deepEqual(ops.maxTokens, { op: 'unset', path: ['maxTokens'] }, 'an untouched blank maxTokens must stay unset')
-  assert.deepEqual(ops.minSummaryTokens, { op: 'unset', path: ['minSummaryTokens'] }, 'an untouched blank minSummaryTokens must stay unset')
+  for (const key of TUNE_ORDER) {
+    if (key === 'thresholdRatio') {
+      assert.deepEqual(ops[key], { op: 'set', path: ['thresholdRatio'], value: 0.7 }, 'the edited thresholdRatio must be set')
+    } else {
+      assert.deepEqual(ops[key], { op: 'unset', path: [key] }, `an untouched blank ${key} must stay unset`)
+    }
+  }
+})
+
+await check('an explicit top-level boolean can be cleared back to unset from its Default action', async () => {
+  const en = clientContext.state.dictionaries[0].dictionary.en
+  const ui = mountSection(readySnapshot(7, storedValue({
+    retainTail: true,
+    auto: false,
+    quoteBeforeSummary: true,
+    includeFailedToolCalls: false,
+  })))
+  await ui.settle()
+  assert.equal(controlOf(ui, 'retainTail').props.checked, true, 'a stored true boolean must render checked')
+  assert.equal(controlOf(ui, 'auto').props.checked, false, 'a stored false boolean must render unchecked')
+  const clearRetain = clearButtonOf(ui, 'retainTail')
+  const clearAuto = clearButtonOf(ui, 'auto')
+  assert.ok(clearRetain !== undefined, 'a stored true boolean rendered no Default action')
+  assert.ok(clearAuto !== undefined, 'a stored false boolean rendered no Default action')
+  assert.equal(clearRetain.props.type, 'button', 'the boolean Default action is not a plain button')
+  assert.equal(clearRetain.props.disabled, false, 'a stored true boolean disabled its Default action')
+  assert.ok(String(clearRetain.props['aria-label']).includes(en['field.retainTail.label']), `the Default action has no accessible name naming its field: ${String(clearRetain.props['aria-label'])}`)
+  assert.equal(directText(clearRetain), en['boolean.clear'], 'the boolean Default action copy drifted')
+  clearRetain.props.onClick()
+  assert.equal(controlOf(ui, 'retainTail').props.checked, false, 'clearing retainTail left the checkbox checked')
+  assert.equal(clearButtonOf(ui, 'retainTail').props.disabled, true, 'a cleared boolean still offered a Default action')
+  clearAuto.props.onClick()
+  assert.equal(clearButtonOf(ui, 'auto').props.disabled, true, 'a cleared false boolean still offered a Default action')
+  await clickSave(ui)
+  assert.equal(ui.form.writes.length, 1, `expected one atomic write, got ${ui.form.writes.length}`)
+  const ops = Object.fromEntries(JSON.parse(JSON.stringify(ui.form.writes[0].ops)).map(op => [op.path[0], op]))
+  assert.deepEqual(ops.retainTail, { op: 'unset', path: ['retainTail'] }, 'clearing retainTail did not submit unset')
+  assert.deepEqual(ops.auto, { op: 'unset', path: ['auto'] }, 'clearing auto did not submit unset')
+  assert.deepEqual(ops.quoteBeforeSummary, { op: 'set', path: ['quoteBeforeSummary'], value: true }, 'an untouched explicit true boolean was not preserved')
+  assert.deepEqual(ops.includeFailedToolCalls, { op: 'set', path: ['includeFailedToolCalls'], value: false }, 'an untouched explicit false boolean was not preserved')
+})
+
+await check('staging a boolean and then clearing it returns to unset and restores the clean state', async () => {
+  const ui = mountSection(readySnapshot(7))
+  await ui.settle()
+  assert.equal(clearButtonOf(ui, 'auto').props.disabled, true, 'a blank boolean offered a Default action')
+  setField(ui, 'auto', 'true')
+  assert.equal(controlOf(ui, 'auto').props.checked, true, 'staging true did not check the boolean')
+  assert.equal(clearButtonOf(ui, 'auto').props.disabled, false, 'a staged true boolean disabled its Default action')
+  clearButtonOf(ui, 'auto').props.onClick()
+  assert.equal(controlOf(ui, 'auto').props.checked, false, 'clearing a staged true boolean left it checked')
+  assert.equal(clearButtonOf(ui, 'auto').props.disabled, true, 'a staged-then-cleared boolean still offered a Default action')
+  assert.equal(ui.saveButton().props.disabled, true, 'clearing a staged boolean back to the snapshot left Save enabled')
+})
+
+await check('an explicit per-model boolean can be cleared without removing the provider/model entry', async () => {
+  const en = clientContext.state.dictionaries[0].dictionary.en
+  const ui = mountSection(readySnapshot(7, storedValue({
+    modelPolicies: [{ provider: 'o', model: 'm', retainTail: true, quoteBeforeSummary: false, thresholdRatio: 0.4 }],
+  })))
+  await ui.settle()
+  assert.equal(perModelEntries(ui).length, 1, 'the stored override did not render')
+  const clearTail = perModelClear(ui, 0, 'retainTail')
+  const clearQuote = perModelClear(ui, 0, 'quoteBeforeSummary')
+  assert.ok(clearTail !== undefined, 'a stored per-model true boolean rendered no Default action')
+  assert.ok(clearQuote !== undefined, 'a stored per-model false boolean rendered no Default action')
+  assert.equal(clearTail.props.disabled, false, 'a stored per-model true boolean disabled its Default action')
+  assert.equal(perModelClear(ui, 0, 'includeFailedToolCalls').props.disabled, true, 'an absent per-model boolean offered a Default action')
+  assert.ok(String(clearTail.props['aria-label']).includes(en['field.retainTail.label']), `the per-model Default action has no accessible name naming its field: ${String(clearTail.props['aria-label'])}`)
+  assert.equal(directText(clearTail), en['perModel.clear'], 'the per-model Default action copy drifted')
+  clearTail.props.onClick()
+  // Re-read the second card button after the first clear re-rendered the draft.
+  perModelClear(ui, 0, 'quoteBeforeSummary').props.onClick()
+  assert.equal(perModelBox(ui, 0, 'retainTail').props.checked, false, 'clearing a per-model true boolean left it checked')
+  assert.equal(perModelClear(ui, 0, 'retainTail').props.disabled, true, 'a cleared per-model boolean still offered a Default action')
+  assert.equal(perModelClear(ui, 0, 'quoteBeforeSummary').props.disabled, true, 'a cleared per-model false boolean still offered a Default action')
+  await clickSave(ui)
+  const policiesOp = JSON.parse(JSON.stringify(ui.form.writes[0].ops)).find(op => op.path[0] === 'modelPolicies')
+  assert.deepEqual(
+    policiesOp,
+    { op: 'set', path: ['modelPolicies'], value: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] },
+    `clearing per-model booleans emitted the wrong table: ${JSON.stringify(policiesOp)}`,
+  )
+  assert.equal(perModelEntries(ui).length, 1, 'clearing per-model booleans removed the provider/model entry')
 })
 
 await check('useSyncExternalStore gets one stable useCallback-wrapped bound pair, not bare methods', () => {
@@ -1913,24 +2636,24 @@ await check('a valid draft issues exactly ONE mutate with one op per option and 
   // across two Object prototypes.
   assert.deepEqual(JSON.parse(JSON.stringify(write.ops)), [
     { op: 'set', path: ['thresholdRatio'], value: 0.5 },
-    { op: 'set', path: ['headroomTokens'], value: 32_768 },
-    { op: 'set', path: ['retainTail'], value: false },
+    { op: 'unset', path: ['headroomTokens'] },
+    { op: 'unset', path: ['retainTail'] },
     { op: 'set', path: ['retainRatio'], value: 0.1 },
     { op: 'unset', path: ['retainTokens'] },
-    { op: 'set', path: ['quoteRatio'], value: 0.16 },
-    { op: 'set', path: ['quoteTokens'], value: 32_768 },
-    { op: 'set', path: ['quoteBeforeSummary'], value: false },
-    { op: 'set', path: ['includeFailedToolCalls'], value: false },
-    { op: 'set', path: ['summarizationProvider'], value: '' },
-    { op: 'set', path: ['summarizationModel'], value: '' },
+    { op: 'unset', path: ['quoteRatio'] },
+    { op: 'unset', path: ['quoteTokens'] },
+    { op: 'unset', path: ['quoteBeforeSummary'] },
+    { op: 'unset', path: ['includeFailedToolCalls'] },
+    { op: 'unset', path: ['summarizationProvider'] },
+    { op: 'unset', path: ['summarizationModel'] },
     { op: 'unset', path: ['maxTokens'] },
     { op: 'unset', path: ['minSummaryTokens'] },
-    { op: 'set', path: ['maxSummaryOmissions'], value: 3 },
-    { op: 'set', path: ['summaryToolResultLimits'], value: { thresholdChars: 2048, headChars: 1536, tailChars: 448 } },
-    { op: 'set', path: ['maxPressureFailures'], value: 3 },
-    { op: 'set', path: ['maxOverflowRetries'], value: 1 },
+    { op: 'unset', path: ['maxSummaryOmissions'] },
+    { op: 'unset', path: ['summaryToolResultLimits'] },
+    { op: 'unset', path: ['maxPressureFailures'] },
+    { op: 'unset', path: ['maxOverflowRetries'] },
     { op: 'unset', path: ['modelPolicies'] },
-    { op: 'set', path: ['auto'], value: true },
+    { op: 'unset', path: ['auto'] },
   ], `the atomic write ops drifted: ${JSON.stringify(write.ops)}`)
   assert.equal(write.revision, 7, `the mutate revision is ${String(write.revision)}, expected the snapshot revision 7`)
   // Option (ii): the separate post-save confirmation is gone, so the standing
@@ -2058,7 +2781,6 @@ await check('every client-side cross-field refusal mirrors the Host rule, and NO
     ['a stored table that is not an array', { snapshot: { modelPolicies: { provider: 'openai' } } }, 'error.modelPolicies'],
     ['a stored duplicate target', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.2 }, { provider: 'o', model: 'm', thresholdRatio: 0.3 }] } }, 'error.modelPolicies'],
     ['a stored entry with a bogus key', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', thresholdRatio: 0.2, bogus: 1 }] } }, 'error.modelPolicies'],
-    ['a stored entry with the removed compactionRetries', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1 }] } }, 'error.modelPolicies'],
     ['a stored entry with an invalid summaryToolResultLimits', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', summaryToolResultLimits: { bogus: 1 } }] } }, 'error.modelPolicies'],
     ['a stored entry with a zero resolved cap', { snapshot: { modelPolicies: [{ provider: 'o', model: 'm', headroomTokens: 0 }] } }, 'error.modelPoliciesCap'],
   ]
@@ -2110,7 +2832,7 @@ await check('the client mirrors the entry-cap rule and the unmanaged-table note'
   assert.equal(renderedText(managed.tree()).includes(en['note.modelPolicies']), false, 'the unmanaged-table note must not render for a non-empty table')
 })
 
-await check('the per-model picker prevents duplicates, drops all-empty entries, and preserves an out-of-catalog override', async () => {
+await check('the per-model picker prevents duplicates, keeps provider/model-only entries, and preserves an out-of-catalog override', async () => {
   const en = clientContext.state.dictionaries[0].dictionary.en
   // Duplicate prevention: once the selected pair has an override, Add disables.
   const ui = mountSection(readySnapshot(7))
@@ -2127,16 +2849,20 @@ await check('the per-model picker prevents duplicates, drops all-empty entries, 
   await clickSave(ui)
   const removedOp = JSON.parse(JSON.stringify(ui.form.writes[0].ops)).find(candidate => candidate.path[0] === 'modelPolicies')
   assert.deepEqual(removedOp, { op: 'unset', path: ['modelPolicies'] }, `removing the last override must submit unset: ${JSON.stringify(removedOp)}`)
-  // An override whose seventeen boxes are all empty is dropped on save (the Lead's
-  // product decision), and the page copy states that rule.
+  // An override whose seventeen boxes are all empty is KEPT as a
+  // provider/model-only entry, and the page copy states that rule.
   const emptyDraft = mountSection(readySnapshot(7))
   await emptyDraft.settle()
   perModelAdd(emptyDraft).props.onClick()
-  assert.ok(renderedText(emptyDraft.tree()).includes(en['perModel.description']), 'the page does not state the all-empty-entry rule')
+  assert.ok(renderedText(emptyDraft.tree()).includes(en['perModel.description']), 'the page does not state the provider/model-only rule')
   setField(emptyDraft, 'retainRatio', '0.1')
   await clickSave(emptyDraft)
   const emptyOp = JSON.parse(JSON.stringify(emptyDraft.form.writes[0].ops)).find(candidate => candidate.path[0] === 'modelPolicies')
-  assert.deepEqual(emptyOp, { op: 'unset', path: ['modelPolicies'] }, `an all-empty entry must be dropped, leaving unset: ${JSON.stringify(emptyOp)}`)
+  assert.deepEqual(
+    emptyOp,
+    { op: 'set', path: ['modelPolicies'], value: [{ provider: 'openai', model: 'gpt-5' }] },
+    `a provider/model-only entry must be kept: ${JSON.stringify(emptyOp)}`,
+  )
   // An out-of-catalog saved override stays listed (marked), removable, and
   // survives a save driven by another field.
   const ghost = mountSection(readySnapshot(7, storedValue({ modelPolicies: [{ provider: 'ghost', model: 'phantom', thresholdRatio: 0.4 }] })))
@@ -2150,6 +2876,51 @@ await check('the per-model picker prevents duplicates, drops all-empty entries, 
     ghostOp,
     { op: 'set', path: ['modelPolicies'], value: [{ provider: 'ghost', model: 'phantom', thresholdRatio: 0.4 }] },
     `an out-of-catalog override was dropped or rewritten: ${JSON.stringify(ghostOp)}`,
+  )
+})
+
+await check('a stored row with obsolete keys enables Save and Save unsets them while preserving explicit values', async () => {
+  const ui = mountSection(readySnapshot(7, {
+    thresholdRatio: 0.3,
+    headroomTokens: 65_536,
+    retainAs: 'tail',
+    compactionRetries: 1,
+  }))
+  await ui.settle()
+  assert.equal(ui.saveButton().props.disabled, false, 'a row carrying obsolete keys must be saveable so the fallback can clean it')
+  await clickSave(ui)
+  assert.equal(ui.form.writes.length, 1, 'the stale-row save was not attempted')
+  const ops = JSON.parse(JSON.stringify(ui.form.writes[0].ops))
+  const byPath = Object.fromEntries(ops.map(op => [op.path[0], op]))
+  assert.deepEqual(byPath.retainAs, { op: 'unset', path: ['retainAs'] }, 'the stored retainAs was not unset')
+  assert.deepEqual(byPath.compactionRetries, { op: 'unset', path: ['compactionRetries'] }, 'the stored compactionRetries was not unset')
+  assert.deepEqual(byPath.thresholdRatio, { op: 'set', path: ['thresholdRatio'], value: 0.3 }, 'the explicit thresholdRatio was not preserved')
+  assert.deepEqual(byPath.headroomTokens, { op: 'set', path: ['headroomTokens'], value: 65_536 }, 'the explicit headroomTokens was not preserved')
+})
+
+await check('a stored modelPolicies entry with obsolete keys is stripped and kept, including provider/model-only entries', async () => {
+  const withPolicy = mountSection(readySnapshot(7, {
+    modelPolicies: [{ provider: 'o', model: 'm', compactionRetries: 1, retainAs: 'tail', thresholdRatio: 0.4 }],
+  }))
+  await withPolicy.settle()
+  assert.equal(withPolicy.saveButton().props.disabled, false, 'a nested obsolete key must make Save available')
+  await clickSave(withPolicy)
+  const policyOp = JSON.parse(JSON.stringify(withPolicy.form.writes[0].ops)).find(op => op.path[0] === 'modelPolicies')
+  assert.deepEqual(
+    policyOp,
+    { op: 'set', path: ['modelPolicies'], value: [{ provider: 'o', model: 'm', thresholdRatio: 0.4 }] },
+    `the obsolete keys were not stripped: ${JSON.stringify(policyOp)}`,
+  )
+  const onlyTarget = mountSection(readySnapshot(7, {
+    modelPolicies: [{ provider: 'o', model: 'm', quotePosition: 'beforeSummary' }],
+  }))
+  await onlyTarget.settle()
+  await clickSave(onlyTarget)
+  const onlyOp = JSON.parse(JSON.stringify(onlyTarget.form.writes[0].ops)).find(op => op.path[0] === 'modelPolicies')
+  assert.deepEqual(
+    onlyOp,
+    { op: 'set', path: ['modelPolicies'], value: [{ provider: 'o', model: 'm' }] },
+    `a provider/model-only entry must be kept after stripping: ${JSON.stringify(onlyOp)}`,
   )
 })
 
@@ -2175,6 +2946,9 @@ await check('the Reset action blanks every managed key and one Save unsets all n
   assert.equal(reset.props.disabled, false, 'Reset must be enabled on a writable page')
   assert.equal(ui.saveButton().props.disabled, true, 'the pristine page must have Save disabled')
   assert.ok(renderedText(ui.tree()).includes(en['note.resetDefaults']), 'the reset explanation is not rendered')
+  assert.ok(en['note.resetDefaults'].includes('per-model table is left in place'), 'the reset explanation does not state that preset per-model tables survive')
+  assert.equal(/every stored choice/i.test(en['note.resetDefaults']), false, 'the reset explanation overstates what Reset removes')
+  assert.ok(clientContext.state.dictionaries[0].dictionary.zh['note.resetDefaults'].includes('按模型表会保留'), 'the Chinese reset explanation does not state that preset per-model tables survive')
   reset.props.onClick()
   // It writes nothing, and it blanks the whole draft including the cards.
   assert.equal(ui.form.writes.length, 0, `Reset performed a write: ${JSON.stringify(ui.form.writes)}`)
@@ -2208,11 +2982,29 @@ await check('the Reset action blanks every managed key and one Save unsets all n
   assert.equal(ui.saveButton().props.disabled, true, 'a completed reset must leave Save disabled again')
 })
 
-await check('a snapshot change drops the Reset mode, so a later Save is a normal write', async () => {
-  // `resetMode` is scoped to the seedKey it was pressed on. This check exists
-  // because nothing else pinned that scoping: without it a recovery read would
-  // leave the stale reset in force and turn a normal Save into an all-unset
-  // write (and blank fields into unsets they should not be).
+await check('Reset also clears stored obsolete keys in the same all-unset Save', async () => {
+  const ui = mountSection(readySnapshot(7, {
+    thresholdRatio: 0.3,
+    retainAs: 'tail',
+    compactionRetries: 1,
+  }))
+  await ui.settle()
+  resetButton(ui).props.onClick()
+  await clickSave(ui)
+  assert.equal(ui.form.writes.length, 1, 'the reset save was not attempted')
+  const ops = JSON.parse(JSON.stringify(ui.form.writes[0].ops))
+  for (const key of TUNE_ORDER) {
+    assert.deepEqual(ops.find(op => op.path[0] === key), { op: 'unset', path: [key] }, `Reset did not unset ${key}`)
+  }
+  for (const key of ['retainAs', 'compactionRetries']) {
+    assert.deepEqual(ops.find(op => op.path[0] === key), { op: 'unset', path: [key] }, `Reset did not unset stored obsolete ${key}`)
+  }
+})
+
+await check('a snapshot change drops a staged Reset draft, so a later Save writes the new snapshot values', async () => {
+  // A staged edit (including Reset) is scoped to the seedKey it was staged on.
+  // A recovery read must re-seed the fields from the new snapshot rather than
+  // leave the old Reset draft in force.
   const ui = mountSection(readySnapshot(7, storedValue({ thresholdRatio: 0.5, retainRatio: 0.15, quoteTokens: 4096 })))
   await ui.settle()
   resetButton(ui).props.onClick()
@@ -2230,10 +3022,10 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
   const ops = Object.fromEntries(JSON.parse(JSON.stringify(ui.form.writes[0].ops)).map(op => [op.path[0], op]))
   assert.deepEqual(ops.thresholdRatio, { op: 'set', path: ['thresholdRatio'], value: 0.9 }, 'the recovery value was not submitted as a set')
   assert.deepEqual(ops.headroomTokens, { op: 'set', path: ['headroomTokens'], value: 65_536 }, 'the edited headroom was not submitted as a set')
-  // The blank-string fields are the discriminator: a stale reset mode turns an
-  // empty provider/model into `unset`, while a normal save sets the empty pair.
-  assert.deepEqual(ops.summarizationProvider, { op: 'set', path: ['summarizationProvider'], value: '' }, 'a stale reset mode turned the summary provider into an unset')
-  assert.deepEqual(ops.summarizationModel, { op: 'set', path: ['summarizationModel'], value: '' }, 'a stale reset mode turned the summary model into an unset')
+  // Blank fields are unset in the new semantics; the stored values above are
+  // the discriminator that the recovery snapshot was the write's baseline.
+  assert.deepEqual(ops.summarizationProvider, { op: 'unset', path: ['summarizationProvider'] }, 'a blank summary provider must be unset')
+  assert.deepEqual(ops.summarizationModel, { op: 'unset', path: ['summarizationModel'] }, 'a blank summary model must be unset')
   assert.notDeepEqual(
     Object.values(ops).filter(op => op.op === 'unset').map(op => op.path[0]),
     TUNE_ORDER,
@@ -2241,30 +3033,31 @@ await check('a snapshot change drops the Reset mode, so a later Save is a normal
   )
 })
 
-await check('a cleared tuner row re-applies the code defaults in memory', async () => {
+await check('a cleared tuner row removes every managed key from the child so upstream defaults apply', async () => {
   // Reset unsets the tuner row; the mounted entry still carries the old legacy
-  // seed. The next pass must move it onto DEFAULT_TUNE without a patch write.
-  const entry = makeEntry({ config: { thresholdRatio: 0.5, retainTail: true, retainRatio: 0.15, quoteTokens: 4096, compactionRetries: 2 } })
+  // seed plus a removed key. The next pass must remove them all without writing
+  // any default into the child.
+  const entry = makeEntry({ config: {
+    thresholdRatio: 0.5,
+    retainTail: true,
+    retainRatio: 0.15,
+    quoteTokens: 4096,
+    compactionRetries: 2,
+    minSummaryTokens: 2048,
+    other: 7,
+  } })
   const outcome = await host.applyToEntry(entry, {}, () => {})
   assert.equal(outcome, 'changed', `a cleared tuner row returned ${outcome}`)
   const child = entry.options.config
-  assert.equal(child.thresholdRatio, host.DEFAULT_TUNE.thresholdRatio, 'the reset did not restore the default thresholdRatio')
-  assert.equal(child.headroomTokens, host.DEFAULT_TUNE.headroomTokens, 'the reset did not restore the default headroomTokens')
-  assert.equal(child.retainTail, host.DEFAULT_TUNE.retainTail, 'the reset did not restore the default retainTail')
-  assert.equal(child.retainRatio, host.DEFAULT_TUNE.retainRatio, 'the reset did not restore the default retainRatio')
-  assert.equal(child.quoteRatio, host.DEFAULT_TUNE.quoteRatio, 'the reset did not restore the default quoteRatio')
-  assert.equal(child.quoteTokens, host.DEFAULT_TUNE.quoteTokens, 'the reset did not restore the default quoteTokens')
-  assert.equal(child.quoteBeforeSummary, host.DEFAULT_TUNE.quoteBeforeSummary, 'the reset did not restore the default quoteBeforeSummary')
-  assert.equal(child.includeFailedToolCalls, host.DEFAULT_TUNE.includeFailedToolCalls, 'the reset did not restore the default includeFailedToolCalls')
-  assert.equal(child.maxTokens, DEFAULT_SUMMARY_TOKENS, 'the reset did not resolve maxTokens to 65536: no headroom is configured, so the 32768 default headroom must not become the cap')
-  assert.equal(child.maxSummaryOmissions, host.DEFAULT_TUNE.maxSummaryOmissions, 'the reset did not restore the default maxSummaryOmissions')
-  assert.deepEqual(child.summaryToolResultLimits, host.DEFAULT_TUNE.summaryToolResultLimits, 'the reset did not restore the default summaryToolResultLimits')
-  assert.equal(child.maxPressureFailures, host.DEFAULT_TUNE.maxPressureFailures, 'the reset did not restore the default maxPressureFailures')
-  assert.equal(child.maxOverflowRetries, host.DEFAULT_TUNE.maxOverflowRetries, 'the reset did not restore the default maxOverflowRetries')
-  assert.equal(child.auto, host.DEFAULT_TUNE.auto, 'the reset did not restore the default auto')
-  assert.equal(Object.hasOwn(child, 'retainTokens'), false, 'the reset left retainTokens beside retainRatio')
-  assert.equal(Object.hasOwn(child, 'compactionRetries'), false, 'the reset left the removed compactionRetries behind')
-  assert.equal(Object.hasOwn(child, 'minSummaryTokens'), false, 'the reset left minSummaryTokens behind while unset')
+  for (const key of TUNE_ORDER) {
+    if (key === 'modelPolicies') continue
+    assert.equal(Object.hasOwn(child, key), false, `the cleared row left managed ${key} in the child`)
+  }
+  for (const key of OBSOLETE_TUNE_ORDER) {
+    assert.equal(Object.hasOwn(child, key), false, `the cleared row left obsolete ${key} in the child`)
+  }
+  assert.equal(Object.hasOwn(child, 'minSummaryTokens'), false, 'the cleared row left an explicit minSummaryTokens in the child')
+  assert.equal(child.other, 7, 'an unmanaged key must survive the cleanup')
 })
 
 await check('a Host refusal (mutate false) surfaces error.refused, then the recovery snapshot re-seeds the inputs', async () => {
@@ -2279,7 +3072,8 @@ await check('a Host refusal (mutate false) surfaces error.refused, then the reco
   assert.equal(controlOf(ui, 'thresholdRatio').props.value, '0.9', 'the threshold did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'retainRatio').props.value, '0.3', 'the retained tail did not re-seed from the recovery snapshot')
   assert.equal(controlOf(ui, 'quoteTokens').props.value, '8192', 'the quoted dialogue token cap did not re-seed from the recovery snapshot')
-  assert.equal(controlOf(ui, 'headroomTokens').props.value, '32768', 'the headroom did not re-seed from the recovery snapshot')
+  assert.equal(controlOf(ui, 'headroomTokens').props.value, '', 'an absent headroomTokens must stay blank after the recovery snapshot')
+  assert.equal(controlOf(ui, 'headroomTokens').props.placeholder, '32768', 'the blank headroomTokens lost its upstream placeholder after the recovery snapshot')
 })
 
 await check('a locally-valid but sub-step ratio passes the page and surfaces the Host refusal', async () => {

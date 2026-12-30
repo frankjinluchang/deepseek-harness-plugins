@@ -86,9 +86,12 @@ published to any registry.
 
 ## Notes
 
-- `dsh-compaction-tuner` applies its tune in memory to every mounted agent preset; it writes no preset
-  row, so uninstalling it restores each preset's declared values on the next boot. See *Install
-  behaviour change* in its [README](dsh-compaction-tuner/README.md).
+- `dsh-compaction-tuner` applies explicit overrides in memory to every mounted agent preset and removes
+  a managed key from the child when its tuner field is blank; it writes no preset row, so uninstalling
+  it restores each preset's declared values on the next boot. Known obsolete keys (`retainAs`,
+  `quotePosition`, `compactionRetries`) are cleaned from discovered tuned children (including repaired
+  FAILED children) and the saved tuner row. See *Install behaviour change* in its
+  [README](dsh-compaction-tuner/README.md).
 - The preset added by `dsh-lead-agent-only-leads` is identified from the preset a session currently runs,
   not from its creation header: a session switched or resumed under **Lead agent only leads** is
   constrained without a restart. Installing the bundle itself still needs one Host restart to load its
@@ -107,13 +110,14 @@ published to any registry.
 
 Each bundle ships a self-contained `verify.mjs`; no network, no server, and no live Host. Set
 `DSH_HARNESS_CHECKOUT` to a DSH source checkout — it is required for a green run: the compaction tuner
-fails loudly without it, and the other suites resolve the checkout's libraries through it.
+fails loudly without it (it resolves schemastery and the built vendor Cordis/Loader libraries through
+it), and the other suites resolve the checkout's libraries through it.
 
 ```sh
 export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 
 node dsh-backend-restart/verify.mjs            # 18 checks passed
-node dsh-compaction-tuner/verify.mjs           # 78 passed, 0 failed, 0 skipped (78 checks)
+node dsh-compaction-tuner/verify.mjs           # 99 passed, 0 failed, 0 skipped (99 checks)
 node dsh-global-tps/verify.mjs                 # 64 checks passed
 node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
 node dsh-llm-api-call-tuning/verify.mjs        # 170 passed, 0 failed, 0 skipped (170 checks)

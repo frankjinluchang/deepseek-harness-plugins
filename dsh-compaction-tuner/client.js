@@ -77,10 +77,9 @@ window.__ModuleLoader__.load({
      * The nineteen tuner fields, in the order their ops are submitted: the host
      * `TUNE_KEYS` order, each with its client-side input shape and numeric bound
      * (`ratio` -> `step(0.01).min(0.01).max(1)`, `integer` -> `step(1).min(min)`).
-     * A blank field is submitted as `unset`; `retainRatio`, `retainTokens`,
-     * `headroomTokens`, `maxTokens` and `minSummaryTokens` are legitimately
-     * blank (no schema default), and each blank field carries the value in
-     * force as a placeholder.
+     * Every field may be left blank; a blank field is submitted as `unset`, so
+     * the tuner writes no value and upstream resolves it. Each blank field
+     * carries the value in force as a placeholder.
      * `default` mirrors the host `OPTION_SPECS` code default (`index.js`
      * `OPTION_SPECS`, cited per entry) — only `react` may be required; `undefined`
      * = unset upstream.
@@ -152,6 +151,14 @@ window.__ModuleLoader__.load({
     ];
 
     /**
+     * Option keys upstream `compaction-basic` removed over time. They are no
+     * longer tuner fields, but an older stored row may still carry them; Save
+     * and Reset emit `unset` ops for the top-level ones and the policy
+     * normalizer strips them from `modelPolicies` entries.
+     */
+    const OBSOLETE_TUNE_KEYS = ['retainAs', 'quotePosition', 'compactionRetries'];
+
+    /**
      * The seventeen per-model policy boxes, in the order they render. `provider` and
      * `model` identify the entry; `auto` is deliberately NOT per-model.
      */
@@ -211,7 +218,7 @@ window.__ModuleLoader__.load({
     const en = {
       'title': 'Compaction tuner',
       'intro': 'One set of values for every agent preset in this profile. Sessions started after a save use them; a running session keeps the values it started with.',
-      'note.defaults': 'Each field notes the upstream compaction-basic code default, and a blank optional field shows the value in force as its placeholder. This bundle seeds nothing, so those defaults are what this install runs until you edit a value; a stored value is shown in the field.',
+      'note.defaults': 'Each field notes the upstream compaction-basic code default. A blank field shows the value in force (as its placeholder when numeric) and removes that key from the tuner, so the upstream default applies. A stored value is shown in the field.',
       'field.thresholdRatio.label': 'Compaction threshold',
       'field.thresholdRatio.description': 'Share of the context budget at which compaction triggers. The Host schema enforces a 0.01 step inside 0.01-1; compaction-basic itself accepts any finite value in (0, 1].',
       'field.thresholdRatio.unit': 'ratio in (0, 1], step 0.01',
@@ -333,7 +340,7 @@ window.__ModuleLoader__.load({
       'error.modelPoliciesCap': 'Each per-model policy must resolve to a summary token cap from 1 to 9007199254740991; an entry with a zero headroom needs an explicit cap.',
       'note.modelPolicies': 'An empty per-model policy table leaves every preset\u2019s own table untouched; a non-empty table replaces it. Clearing a preset\u2019s table with an empty one is deliberately not offered.',
       'perModel.heading': 'Per-model overrides',
-      'perModel.description': 'One override per exact provider/model route. Fill any of the seventeen option boxes (summaryToolResultLimits uses its three small boxes); an override with every box empty changes nothing and is dropped when you save. An empty table leaves each preset\u2019s own per-model table untouched.',
+      'perModel.description': 'One override per exact provider/model route. Fill any of the seventeen option boxes (summaryToolResultLimits uses its three small boxes). A provider/model-only override is kept. An empty table leaves each preset\u2019s own per-model table untouched.',
       'perModel.provider': 'Provider',
       'perModel.model': 'Model',
       'perModel.add': 'Add override',
@@ -344,17 +351,21 @@ window.__ModuleLoader__.load({
       'perModel.error': 'The model catalog could not be loaded; a saved override can still be edited or removed.',
       'perModel.empty': 'The catalog has no provider with a routable model.',
       'perModel.outOfCatalog': 'not in the current catalog',
+      'boolean.clear': 'Default',
+      'boolean.clearLabel': 'Clear this override so the upstream default applies',
+      'perModel.clear': 'Default',
+      'perModel.clearLabel': 'Clear this per-model override so the upstream default applies',
       'limits.thresholdChars': 'Cut threshold (chars)',
       'limits.headChars': 'Kept head (chars)',
       'limits.tailChars': 'Kept tail (chars)',
       'action.resetDefaults': 'Reset to system defaults',
-      'note.resetDefaults': 'Clears every stored choice, including the per-model overrides, so the DSH system defaults apply. It writes nothing until you press Save; the presets are re-tuned to those defaults on the next pass. There is no automatic migration, and this cannot be undone from this page.',
+      'note.resetDefaults': 'Clears the tuner\u2019s stored choices, including its own per-model table. It writes nothing until you press Save; Save removes the managed keys from the presets, but each preset\u2019s own per-model table is left in place, so those overrides still apply. This cannot be undone from this page.',
     };
 
     const zh = {
       'title': '\u538b\u7f29\u8c03\u4f18',
       'intro': '\u4e3a\u5f53\u524d\u914d\u7f6e\u4e2d\u7684\u6bcf\u4e2a Agent \u9884\u8bbe\u7edf\u4e00\u8bbe\u7f6e\u3002\u4fdd\u5b58\u540e\u65b0\u5efa\u7684\u4f1a\u8bdd\u4f1a\u4f7f\u7528\u8fd9\u4e9b\u503c\uff1b\u6b63\u5728\u8fd0\u884c\u7684\u4f1a\u8bdd\u4fdd\u6301\u542f\u52a8\u65f6\u7684\u503c\u3002',
-      'note.defaults': '每个字段都标注了上游 compaction-basic 的代码默认值，空白的可选字段会把生效值显示为占位符。本插件不写入任何种子值，因此在你修改之前，本安装运行的正是这些代码默认值；已存储的值会显示在字段中。',
+      'note.defaults': '每个字段都标注了上游 compaction-basic 的代码默认值。空白字段会显示当前生效值（数字字段显示为占位符），并从本插件移除该键，因此上游默认值会生效。已存储的值会显示在字段中。',
       'field.thresholdRatio.label': '\u538b\u7f29\u9608\u503c',
       'field.thresholdRatio.description': '\u89e6\u53d1\u538b\u7f29\u7684\u4e0a\u4e0b\u6587\u9884\u7b97\u5360\u6bd4\u3002\u5bbf\u4e3b schema \u5f3a\u5236 0.01 \u6b65\u957f\u4e14\u9650\u5236\u5728 0.01-1\uff1bcompaction-basic \u672c\u8eab\u63a5\u53d7 (0, 1] \u5185\u7684\u4efb\u610f\u6709\u9650\u6570\u503c\u3002',
       'field.thresholdRatio.unit': '0 \u5230 1 \u4e4b\u95f4\u7684\u6bd4\u4f8b\uff0c\u6b65\u957f 0.01',
@@ -476,7 +487,7 @@ window.__ModuleLoader__.load({
       'error.modelPoliciesCap': '\u6bcf\u4e2a\u6309\u6a21\u578b\u7b56\u7565\u7684\u6458\u8981 token \u4e0a\u9650\u5fc5\u987b\u5728 1 \u5230 9007199254740991 \u4e4b\u95f4\uff1b\u4f59\u91cf\u4e3a 0 \u7684\u6761\u76ee\u9700\u8981\u663e\u5f0f\u4e0a\u9650\u3002',
       'note.modelPolicies': '\u6309\u6a21\u578b\u7b56\u7565\u8868\u4e3a\u7a7a\u65f6\uff0c\u6bcf\u4e2a\u9884\u8bbe\u81ea\u5df1\u7684\u8868\u4fdd\u6301\u4e0d\u53d8\uff1b\u586b\u5199\u975e\u7a7a\u8868\u5219\u4f1a\u66ff\u6362\u5b83\u3002\u672c\u63d2\u4ef6\u4e0d\u63d0\u4f9b\u201c\u7528\u7a7a\u8868\u6e05\u7a7a\u9884\u8bbe\u8868\u201d\u7684\u9009\u9879\uff0c\u8fd9\u662f\u523b\u610f\u7684\u53d6\u820d\u3002',
       'perModel.heading': '\u6309\u6a21\u578b\u8986\u76d6',
-      'perModel.description': '为每个精确的 provider/model 路由设置一条覆盖。填写十七个选项中的任意一个（summaryToolResultLimits 使用它的三个小输入框）；所有选项都为空的覆盖不会改变任何行为，保存时会被丢弃。空表不会改动各预设自己的按模型表。',
+      'perModel.description': '为每个精确的 provider/model 路由设置一条覆盖。填写十七个选项中的任意一个（summaryToolResultLimits 使用它的三个小输入框）。只包含 provider/model 的覆盖会保留。空表不会改动各预设自己的按模型表。',
       'perModel.provider': '\u63d0\u4f9b\u65b9',
       'perModel.model': '\u6a21\u578b',
       'perModel.add': '\u6dfb\u52a0\u8986\u76d6',
@@ -487,11 +498,15 @@ window.__ModuleLoader__.load({
       'perModel.error': '\u6a21\u578b\u76ee\u5f55\u52a0\u8f7d\u5931\u8d25\uff1b\u5df2\u4fdd\u5b58\u7684\u8986\u76d6\u4ecd\u53ef\u7f16\u8f91\u6216\u79fb\u9664\u3002',
       'perModel.empty': '\u76ee\u5f55\u4e2d\u6ca1\u6709\u5e26\u53ef\u8def\u7531\u6a21\u578b\u7684\u63d0\u4f9b\u65b9\u3002',
       'perModel.outOfCatalog': '\u4e0d\u5728\u5f53\u524d\u76ee\u5f55\u4e2d',
+      'boolean.clear': '\u9ed8\u8ba4',
+      'boolean.clearLabel': '\u6e05\u9664\u6b64\u8986\u76d6\uff0c\u6539\u7528\u4e0a\u6e38\u9ed8\u8ba4\u503c',
+      'perModel.clear': '\u9ed8\u8ba4',
+      'perModel.clearLabel': '\u6e05\u9664\u6b64\u6309\u6a21\u578b\u8986\u76d6\uff0c\u6539\u7528\u4e0a\u6e38\u9ed8\u8ba4\u503c',
       'limits.thresholdChars': '裁剪阈值（字符）',
       'limits.headChars': '保留开头（字符）',
       'limits.tailChars': '保留结尾（字符）',
       'action.resetDefaults': '\u6062\u590d\u7cfb\u7edf\u9ed8\u8ba4\u503c',
-      'note.resetDefaults': '\u6e05\u9664\u6240\u6709\u5df2\u4fdd\u5b58\u7684\u9009\u62e9\uff08\u5305\u62ec\u6309\u6a21\u578b\u8986\u76d6\uff09\uff0c\u4f7f DSH \u7cfb\u7edf\u9ed8\u8ba4\u503c\u751f\u6548\u3002\u5728\u4f60\u6309\u4e0b\u4fdd\u5b58\u4e4b\u524d\u4e0d\u4f1a\u5199\u5165\u4efb\u4f55\u5185\u5bb9\uff1b\u5404\u9884\u8bbe\u4f1a\u5728\u4e0b\u4e00\u6b21\u540c\u6b65\u65f6\u6539\u4e3a\u8fd9\u4e9b\u9ed8\u8ba4\u503c\u3002\u672c\u63d2\u4ef6\u4e0d\u4f1a\u81ea\u52a8\u8fc1\u79fb\uff0c\u6b64\u64cd\u4f5c\u65e0\u6cd5\u5728\u672c\u9875\u64a4\u9500\u3002',
+      'note.resetDefaults': '\u6e05\u9664\u672c\u8c03\u4f18\u5668\u5df2\u4fdd\u5b58\u7684\u9009\u62e9\uff08\u5305\u62ec\u5b83\u81ea\u5df1\u7684\u6309\u6a21\u578b\u8868\uff09\u3002\u5728\u4f60\u6309\u4e0b\u4fdd\u5b58\u4e4b\u524d\u4e0d\u4f1a\u5199\u5165\u4efb\u4f55\u5185\u5bb9\uff1b\u4fdd\u5b58\u4f1a\u4ece\u5404\u9884\u8bbe\u79fb\u9664\u672c\u63d2\u4ef6\u7ba1\u7406\u7684\u952e\uff0c\u4f46\u6bcf\u4e2a\u9884\u8bbe\u81ea\u5df1\u7684\u6309\u6a21\u578b\u8868\u4f1a\u4fdd\u7559\uff0c\u56e0\u6b64\u8fd9\u4e9b\u8986\u76d6\u4ecd\u4f1a\u751f\u6548\u3002\u6b64\u64cd\u4f5c\u65e0\u6cd5\u5728\u672c\u9875\u64a4\u9500\u3002',
     };
 
     /* Component-local sheet: rendered inside the section's own tree, so
@@ -529,6 +544,8 @@ window.__ModuleLoader__.load({
       '.dct-limits { display: flex; flex-direction: column; gap: 8px; }',
       '.dct-policy { display: flex; flex-direction: column; gap: 4px; }',
       '.dct-policy-label { color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.5; }',
+      '.dct-check-row { display: flex; align-items: center; gap: 8px; }',
+      '.dct-button.dct-clear { height: 24px; padding: 0 8px; font-size: 12px; }',
       '.dct-check { box-sizing: border-box; width: 16px; height: 16px; margin: 0; accent-color: var(--dsw-alias-button-primary-fill); }',
       '.dct-check:disabled { cursor: not-allowed; opacity: 0.4; }',
       '.dct-default, .dct-description { margin: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.5; }',
@@ -566,8 +583,8 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Seed every input from a snapshot value (blank while the value is absent).
-     * @param values - the snapshot's `value` section, possibly absent.
+     * Seed every input from the stored user layer (blank while a key is absent).
+     * @param values - the snapshot's raw `user` section, possibly absent.
      * @returns one input text per field.
      */
     function seedDraft(values) {
@@ -578,7 +595,7 @@ window.__ModuleLoader__.load({
       return draft;
     }
 
-    /** One empty input text per field, for a page with no snapshot value yet. */
+    /** One empty input text per field, for a page with no stored user layer yet. */
     function blankDraft() {
       const draft = {};
       for (const field of FIELDS) draft[field.key] = '';
@@ -630,6 +647,24 @@ window.__ModuleLoader__.load({
     /** Whether a value is a non-null, non-array object. */
     function isPlainRecord(value) {
       return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    /** Known obsolete keys present at the top level of a stored user layer. */
+    function userObsoleteKeys(user) {
+      if (!isPlainRecord(user)) return [];
+      return OBSOLETE_TUNE_KEYS.filter(key => Object.hasOwn(user, key) && user[key] !== undefined);
+    }
+
+    /** Whether any stored `modelPolicies` entry carries a known obsolete key. */
+    function userModelPoliciesHaveObsolete(user) {
+      if (!isPlainRecord(user) || !Array.isArray(user.modelPolicies)) return false;
+      return user.modelPolicies.some(entry => isPlainRecord(entry)
+        && OBSOLETE_TUNE_KEYS.some(key => Object.hasOwn(entry, key)));
+    }
+
+    /** Whether a stored user layer still needs obsolete-key cleanup. */
+    function rowHasObsolete(user) {
+      return userObsoleteKeys(user).length > 0 || userModelPoliciesHaveObsolete(user);
     }
 
     /** Merge a partial summary tool-result override over a base, like upstream. */
@@ -750,6 +785,7 @@ window.__ModuleLoader__.load({
       for (const entry of policies) {
         if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return 'error.modelPolicies';
         for (const key of Object.keys(entry)) {
+          if (OBSOLETE_TUNE_KEYS.includes(key)) continue;
           if (!MODEL_POLICY_KEYS.includes(key)) return 'error.modelPolicies';
         }
         if (typeof entry.provider !== 'string' || entry.provider.length === 0) return 'error.modelPolicies';
@@ -778,21 +814,18 @@ window.__ModuleLoader__.load({
      * summary caps and the minimum-output bound hold, the summary
      * tool-result limits fit, and the `modelPolicies` table obeys the upstream
      * rules.
-     * A blank optional field means "unset", and the returned `values` carries
-     * `undefined` for it so the write submits an `unset` op.
+     * A blank field means "unset", and the returned `values` carries
+     * `undefined` for it so the write submits an `unset` op. Cross-field checks
+     * use upstream's code defaults only as fallbacks for validation; those
+     * fallbacks are never returned as values.
      * @param draft - the input texts, one per FIELDS entry.
-     * @param blankMeansUnset - the Reset action's mode: a blank field of ANY key
-     *   submits `unset` instead of being refused, and the cross-field checks
-     *   resolve it to its upstream code default.
      * @returns `{ values }` when the draft is writable, otherwise
      *   `{ key }` naming the localized refusal.
      */
-    function validateDraft(draft, blankMeansUnset = false) {
+    function validateDraft(draft) {
       const thresholdText = typeof draft.thresholdRatio === 'string' ? draft.thresholdRatio.trim() : '';
       const thresholdRatio = thresholdText === '' ? undefined : parseNumber(thresholdText);
-      if (thresholdText === '') {
-        if (!blankMeansUnset) return { key: 'error.thresholdRange' };
-      } else if (thresholdRatio === undefined || !(thresholdRatio > 0 && thresholdRatio <= 1)) {
+      if (thresholdText !== '' && (thresholdRatio === undefined || !(thresholdRatio > 0 && thresholdRatio <= 1))) {
         return { key: 'error.thresholdRange' };
       }
       const headroomText = typeof draft.headroomTokens === 'string' ? draft.headroomTokens.trim() : '';
@@ -802,7 +835,7 @@ window.__ModuleLoader__.load({
       }
       const readBoolean = (key) => {
         const text = typeof draft[key] === 'string' ? draft[key].trim() : '';
-        if (text === '') return blankMeansUnset ? undefined : null;
+        if (text === '') return undefined;
         if (text !== 'true' && text !== 'false') return null;
         return text === 'true';
       };
@@ -825,16 +858,12 @@ window.__ModuleLoader__.load({
       }
       const quoteRatioText = typeof draft.quoteRatio === 'string' ? draft.quoteRatio.trim() : '';
       const quoteRatio = quoteRatioText === '' ? undefined : parseNumber(quoteRatioText);
-      if (quoteRatioText === '') {
-        if (!blankMeansUnset) return { key: 'error.quoteRange' };
-      } else if (quoteRatio === undefined || !(quoteRatio > 0 && quoteRatio <= 1)) {
+      if (quoteRatioText !== '' && (quoteRatio === undefined || !(quoteRatio > 0 && quoteRatio <= 1))) {
         return { key: 'error.quoteRange' };
       }
       const quoteTokensText = typeof draft.quoteTokens === 'string' ? draft.quoteTokens.trim() : '';
       const quoteTokens = quoteTokensText === '' ? undefined : parseInteger(fieldOf('quoteTokens'), quoteTokensText);
-      if (quoteTokensText === '') {
-        if (!blankMeansUnset) return { key: 'error.quoteTokens' };
-      } else if (quoteTokens === undefined) {
+      if (quoteTokensText !== '' && quoteTokens === undefined) {
         return { key: 'error.quoteTokens' };
       }
       const quoteBeforeSummaryValue = readBoolean('quoteBeforeSummary');
@@ -859,16 +888,12 @@ window.__ModuleLoader__.load({
       }
       const omissionsText = typeof draft.maxSummaryOmissions === 'string' ? draft.maxSummaryOmissions.trim() : '';
       const maxSummaryOmissions = omissionsText === '' ? undefined : parseInteger(fieldOf('maxSummaryOmissions'), omissionsText);
-      if (omissionsText === '') {
-        if (!blankMeansUnset) return { key: 'error.summaryOmissions' };
-      } else if (maxSummaryOmissions === undefined) {
+      if (omissionsText !== '' && maxSummaryOmissions === undefined) {
         return { key: 'error.summaryOmissions' };
       }
       const limitsText = typeof draft.summaryToolResultLimits === 'string' ? draft.summaryToolResultLimits.trim() : '';
       let summaryToolResultLimits;
-      if (limitsText === '') {
-        if (!blankMeansUnset) return { key: 'error.summaryToolResultLimits' };
-      } else {
+      if (limitsText !== '') {
         let parsedLimits;
         try {
           parsedLimits = JSON.parse(limitsText);
@@ -894,20 +919,16 @@ window.__ModuleLoader__.load({
           'error.summaryToolResultLimitsFit',
         );
         if (fitProblem !== undefined) return { key: fitProblem };
-        summaryToolResultLimits = mergeSummaryLimits(DEFAULT_SUMMARY_TOOL_RESULT_LIMITS, provided);
+        if (Object.keys(provided).length > 0) summaryToolResultLimits = provided;
       }
       const pressureText = typeof draft.maxPressureFailures === 'string' ? draft.maxPressureFailures.trim() : '';
       const maxPressureFailures = pressureText === '' ? undefined : parseInteger(fieldOf('maxPressureFailures'), pressureText);
-      if (pressureText === '') {
-        if (!blankMeansUnset) return { key: 'error.pressureFailures' };
-      } else if (maxPressureFailures === undefined) {
+      if (pressureText !== '' && maxPressureFailures === undefined) {
         return { key: 'error.pressureFailures' };
       }
       const overflowText = typeof draft.maxOverflowRetries === 'string' ? draft.maxOverflowRetries.trim() : '';
       const maxOverflowRetries = overflowText === '' ? undefined : parseInteger(fieldOf('maxOverflowRetries'), overflowText);
-      if (overflowText === '') {
-        if (!blankMeansUnset) return { key: 'error.overflowRetries' };
-      } else if (maxOverflowRetries === undefined) {
+      if (overflowText !== '' && maxOverflowRetries === undefined) {
         return { key: 'error.overflowRetries' };
       }
       const autoValue = readBoolean('auto');
@@ -919,6 +940,8 @@ window.__ModuleLoader__.load({
       if ((providerText.length === 0) !== (modelText.length === 0)) {
         return { key: 'error.summarizationPair' };
       }
+      const summarizationProvider = providerText.length === 0 ? undefined : providerText;
+      const summarizationModel = modelText.length === 0 ? undefined : modelText;
       const policiesText = typeof draft.modelPolicies === 'string' && draft.modelPolicies.trim() !== ''
         ? draft.modelPolicies
         : '[]';
@@ -931,9 +954,9 @@ window.__ModuleLoader__.load({
       if (!Array.isArray(entries)) return { key: 'error.modelPolicies' };
       // The picker's boxes hold raw text, so every policy value is normalized
       // here (decimal-only numbers, safe integers, strings verbatim) before the
-      // table reaches `modelPoliciesProblem()`. An entry whose seventeen boxes are all
-      // empty is DROPPED: a provider/model-only row would make the table managed
-      // and replace every preset's own overrides while changing nothing.
+      // table reaches `modelPoliciesProblem()`. Known obsolete keys are
+      // stripped, but an entry whose seventeen boxes are all empty is KEPT as a
+      // provider/model-only override.
       const modelPolicies = [];
       for (const entry of entries) {
         if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return { key: 'error.modelPolicies' };
@@ -944,6 +967,7 @@ window.__ModuleLoader__.load({
         // OTHER key the stored entry carries is preserved verbatim so
         // `modelPoliciesProblem()` still refuses it instead of the editor
         // silently laundering it away.
+        for (const key of OBSOLETE_TUNE_KEYS) delete normalized[key];
         for (const key of PER_MODEL_KEYS) delete normalized[key];
         normalized.provider = entry.provider;
         normalized.model = entry.model;
@@ -977,7 +1001,7 @@ window.__ModuleLoader__.load({
           if (value === undefined || (policyField.kind === 'string' && value === '')) return { key: 'error.modelPolicies' };
           normalized[key] = value;
         }
-        if (Object.keys(normalized).length > 2) modelPolicies.push(normalized);
+        modelPolicies.push(normalized);
       }
       const policiesProblem = modelPoliciesProblem(modelPolicies, {
         thresholdRatio: thresholdRatio === undefined ? DEFAULT_THRESHOLD_RATIO : thresholdRatio,
@@ -1006,8 +1030,8 @@ window.__ModuleLoader__.load({
           quoteTokens,
           quoteBeforeSummary,
           includeFailedToolCalls,
-          summarizationProvider: blankMeansUnset && providerText.length === 0 ? undefined : providerText,
-          summarizationModel: blankMeansUnset && modelText.length === 0 ? undefined : modelText,
+          summarizationProvider,
+          summarizationModel,
           maxTokens,
           minSummaryTokens,
           maxSummaryOmissions,
@@ -1208,7 +1232,6 @@ window.__ModuleLoader__.load({
 
       const [editing, setEditing] = useState(null);
       const [edits, setEdits] = useState({});
-      const [resetState, setResetState] = useState(null);
       const [saving, setSaving] = useState(false);
       const [outcome, setOutcome] = useState(null);
       const pendingRef = useRef(false);
@@ -1268,19 +1291,17 @@ window.__ModuleLoader__.load({
       const ready = status === 'ready';
       const writable = ready && snapshot.writable !== false;
       const disabled = !ready || !writable;
-      const value = snapshot === undefined || snapshot === null ? undefined : snapshot.value;
+      const stored = snapshot === undefined || snapshot === null ? undefined : snapshot.user;
 
       /* Re-seed rule: the canonical text is always derived from the current
-       * snapshot; a staged edit is shown only while it was staged against that
-       * snapshot (same revision and value) or while its input still has focus.
-       * A snapshot change therefore re-seeds every field the user is not
-       * editing, which is what surfaces a refused write's recovery read. */
-      const seedKey = ready ? `${String(snapshot.revision)}|${JSON.stringify(value ?? null)}` : '';
-      // The Reset action's mode holds only for the snapshot it was pressed on:
-      // a recovery read (new seedKey) drops it, so a stale reset can never turn
-      // a later save into an all-unset write.
-      const resetMode = resetState !== null && resetState.seedKey === seedKey;
-      const baseline = ready ? seedDraft(value) : blankDraft();
+       * snapshot's RAW user layer, so a field shows exactly what is stored
+       * (blank = unset) rather than the resolved defaults. A staged edit is
+       * shown only while it was staged against that snapshot (same revision and
+       * user layer) or while its input still has focus. A snapshot change
+       * therefore re-seeds every field the user is not editing, which is what
+       * surfaces a refused write's recovery read. */
+      const seedKey = ready ? `${String(snapshot.revision)}|${JSON.stringify(stored ?? null)}` : '';
+      const baseline = ready ? seedDraft(stored) : blankDraft();
       const shown = (field) => {
         const edit = edits[field];
         if (edit !== undefined && (edit.seedKey === seedKey || editing === field)) return edit.text;
@@ -1288,7 +1309,10 @@ window.__ModuleLoader__.load({
       };
       const draft = {};
       for (const field of FIELDS) draft[field.key] = shown(field.key);
-      const dirty = ready && FIELDS.some(field => draft[field.key] !== baseline[field.key]);
+      const dirty = ready && (
+        FIELDS.some(field => draft[field.key] !== baseline[field.key])
+        || rowHasObsolete(stored)
+      );
 
       /* The per-model editor works on the same `modelPolicies` draft text the
        * JSON field used to hold: the picker adds a `{provider, model}` entry,
@@ -1395,34 +1419,30 @@ window.__ModuleLoader__.load({
       };
 
       /**
-       * Replace the whole draft with the system-default (unset) state: every
-       * managed field blank, the per-model table empty. This writes NOTHING —
-       * the user reviews it and presses Save, which then submits one `unset` op
-       * per managed key (`resetMode` makes a blank field of ANY key an unset).
+       * Replace the whole draft with the unset state: every managed field
+       * blank. This writes NOTHING — the user reviews it and presses Save,
+       * which then submits one `unset` op per managed key (and removes any
+       * stored obsolete keys).
        */
       const resetDraft = () => {
         if (disabled || saving || pendingRef.current) return;
         const next = { ...edits };
         for (const field of FIELDS) {
-          next[field.key] = { text: field.kind === 'json' ? '[]' : '', seedKey };
+          next[field.key] = { text: '', seedKey };
         }
         setEdits(next);
-        setResetState({ seedKey });
         setOutcome(null);
       };
 
       /**
        * Validate the draft and submit every field as one atomic write. A blank
-       * optional field becomes an `unset` op: the tuner's schema gives
-       * `retainRatio`, `retainTokens` and `maxTokens` no default on purpose, so
-       * `unset` is what restores "unset upstream" instead of materializing one
-       * side of the retention XOR. In `resetMode` a blank field of ANY key is
-       * an `unset`, which is how the Reset action clears the materialized
-       * defaults that would otherwise keep an old row alive.
+       * field becomes an `unset` op, so the tuner stops writing that key and
+       * upstream resolves it. Stored top-level obsolete keys are also unset in
+       * the same write; nested ones are stripped by `validateDraft`.
        */
       const save = () => {
         if (disabled || saving || pendingRef.current) return;
-        const check = validateDraft(draft, resetMode);
+        const check = validateDraft(draft);
         if (check.values === undefined) {
           setOutcome({ kind: 'invalid', key: check.key });
           return;
@@ -1436,6 +1456,7 @@ window.__ModuleLoader__.load({
             ? { op: 'unset', path: [field.key] }
             : { op: 'set', path: [field.key], value: fieldValue };
         });
+        for (const key of userObsoleteKeys(stored)) ops.push({ op: 'unset', path: [key] });
         form.mutate(ops, snapshot.revision).then(
           (accepted) => {
             pendingRef.current = false;
@@ -1443,14 +1464,12 @@ window.__ModuleLoader__.load({
             // The write's outcome owns the draft: the next snapshot (the
             // accepted view, or the controller's recovery read) re-seeds it.
             setEdits({});
-            setResetState(null);
             setOutcome(accepted === true ? { kind: 'saved' } : { kind: 'refused' });
           },
           () => {
             pendingRef.current = false;
             setSaving(false);
             setEdits({});
-            setResetState(null);
             setOutcome({ kind: 'refused' });
           },
         );
@@ -1617,14 +1636,24 @@ window.__ModuleLoader__.load({
           if (policyField.kind === 'boolean') {
             return h('div', { className: 'dct-policy', key },
               h('label', { className: 'dct-policy-label', htmlFor: boxId }, t(`field.${key}.label`)),
-              h('input', {
-                id: boxId,
-                className: 'dct-check',
-                disabled,
-                type: 'checkbox',
-                checked: raw === true || raw === 'true',
-                onChange: (event) => { setPolicyBox(index, key, event.target.checked === true ? 'true' : 'false'); },
-              }),
+              h('div', { className: 'dct-check-row' },
+                h('input', {
+                  id: boxId,
+                  className: 'dct-check',
+                  disabled,
+                  type: 'checkbox',
+                  checked: raw === true || raw === 'true',
+                  onChange: (event) => { setPolicyBox(index, key, event.target.checked === true ? 'true' : 'false'); },
+                }),
+                h('button', {
+                  type: 'button',
+                  className: 'dct-button dct-outline dct-clear',
+                  disabled: disabled || raw === undefined || raw === null || raw === '',
+                  'aria-label': `${t(`field.${key}.label`)}: ${t('perModel.clearLabel')}`,
+                  'data-policy-key': key,
+                  onClick: () => { setPolicyBox(index, key, ''); },
+                }, t('perModel.clear')),
+              ),
             );
           }
           const shared = {
@@ -1780,13 +1809,23 @@ window.__ModuleLoader__.load({
         };
         let control;
         if (field.kind === 'boolean') {
-          control = h('input', {
-            ...shared,
-            className: 'dct-check',
-            type: 'checkbox',
-            checked: draft[key] === 'true',
-            onChange: change(field),
-          });
+          control = h('div', { className: 'dct-check-row' },
+            h('input', {
+              ...shared,
+              className: 'dct-check',
+              type: 'checkbox',
+              checked: draft[key] === 'true',
+              onChange: change(field),
+            }),
+            h('button', {
+              type: 'button',
+              className: 'dct-button dct-outline dct-clear',
+              disabled: disabled || draft[key] === '',
+              'aria-label': `${t(`field.${key}.label`)}: ${t('boolean.clearLabel')}`,
+              'data-field': key,
+              onClick: () => { stage(key, ''); },
+            }, t('boolean.clear')),
+          );
         } else if (field.kind === 'json') {
           control = perModelField();
         } else if (field.kind === 'limits') {
@@ -1805,14 +1844,15 @@ window.__ModuleLoader__.load({
             // effective code default of an unset optional field is visible
             // without loading the value into the field: the input still
             // submits `unset`, and the retention XOR stays expressible.
-            placeholder: field.key === 'retainRatio'
-              ? String(DEFAULT_RETAIN_RATIO)
-              : field.key === 'headroomTokens'
-                ? String(DEFAULT_HEADROOM_TOKENS)
-                : field.key === 'maxTokens'
-                  ? maxTokensPlaceholder
-                  : field.key === 'minSummaryTokens'
-                    ? minSummaryTokensPlaceholder
+            placeholder: field.key === 'headroomTokens'
+              ? String(DEFAULT_HEADROOM_TOKENS)
+              : field.key === 'maxTokens'
+                ? maxTokensPlaceholder
+                : field.key === 'minSummaryTokens'
+                  ? minSummaryTokensPlaceholder
+                  : (field.kind !== 'boolean' && field.kind !== 'json' && field.kind !== 'limits'
+                    && field.default !== undefined && field.default !== '')
+                    ? String(field.default)
                     : undefined,
             value: draft[key],
             onChange: change(field),

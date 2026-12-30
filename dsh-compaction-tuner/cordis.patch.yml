@@ -2,23 +2,24 @@
 #
 # One row owns the compaction-basic policy values every agent preset runs its
 # `compaction-basic` child with. They are THE single control: this row's `config`
-# is the source of truth, and each retune pass pushes the values into every
-# `@deepseek-ai/dsh-agent-preset` row of the active profile.
+# is the source of truth, and each retune pass applies the values in memory to
+# every mounted `compaction-basic` child of the active profile's agent presets.
 #
-# This patch seeds NOTHING: the inserted row carries no `config`, so the tuner
-# runs the upstream compaction-basic code defaults (thresholdRatio 0.9, headroom
-# 32768, maxTokens 65536 while no headroom is configured, quote 0.16 / 32768,
-# retainTail false, and the rest) — the same values index.js `OPTION_SPECS`
-# records and README "Initial values" documents.
-# A fresh install therefore changes no preset by itself: `retune()` compares the
-# projected tune, so a preset whose `compaction-basic` child declares none of
-# the nineteen managed keys already runs those defaults and is skipped with no write.
-# Nothing reaches the profile patch until the user edits a value on the page.
+# This patch seeds NOTHING: the inserted row carries no `config`. A blank tuner
+# field means "remove that managed key from the compaction-basic child", so a
+# fresh install removes any of the nineteen managed keys a preset child declares
+# and upstream compaction-basic defaults then apply. A preset whose child
+# declares none of those keys is already in tune and is skipped with no write.
+# The tuner never writes its own code defaults into a child.
+#
+# Known obsolete keys (retainAs, quotePosition, compactionRetries) are removed
+# from tuned children and from the saved tuner row; explicit valid values are
+# preserved.
 #
 # The row itself is persisted the same way as any other profile row: the
 # settings page writes the active profile's `cordis.patch.yml` (the profile's
-# own `cordis.patch.yml`, next to its `package.json`), and the per-preset copies
-# retune writes live in that same profile patch file.
+# own `cordis.patch.yml`, next to its `package.json`). Retune writes preset
+# values only in memory; it never writes per-preset copies into the profile patch.
 - insert:
     - id: compaction-tuner
       name: 'dsh-compaction-tuner'

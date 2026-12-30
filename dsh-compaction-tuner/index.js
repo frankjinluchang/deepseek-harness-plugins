@@ -138,6 +138,29 @@ const DEFAULT_THRESHOLD_RATIO = 0.9
 const DEFAULT_HEADROOM_TOKENS = 32_768
 const DEFAULT_SUMMARY_TOKENS = 65_536
 
+/**
+ * Option keys removed from upstream `compaction-basic` over time. They are no
+ * longer part of the tuner's managed surface, but an older profile or preset
+ * child may still carry them. The same list applies at the top level and inside
+ * a `modelPolicies` entry.
+ */
+export const OBSOLETE_TUNE_KEYS = Object.freeze([
+  'retainAs',
+  'quotePosition',
+  'compactionRetries',
+])
+
+/** Membership set for `OBSOLETE_TUNE_KEYS`, shared by validation and cleanup. */
+const OBSOLETE_TUNE_KEY_SET = new Set(OBSOLETE_TUNE_KEYS)
+
+/**
+ * Entries whose raw config was sanitized while their fiber was PENDING or
+ * LOADING. A LOADING activation may already have read the stale config, so a
+ * subsequent failure must still be eligible for the FAILED repair even though
+ * `entry.options.config` is already clean.
+ */
+const sanitizedPendingEntries = new WeakSet()
+
 /** The three accepted `summaryToolResultLimits` subkeys. */
 const SUMMARY_TOOL_RESULT_LIMIT_KEYS = Object.freeze(['thresholdChars', 'headChars', 'tailChars'])
 
@@ -183,20 +206,22 @@ const SUMMARY_TOOL_RESULT_LIMIT_KEYS = Object.freeze(['thresholdChars', 'headCha
  *   with non-empty, duplicate-free provider/model (config.ts:384-393, :509-513).
  * - `auto` `true` (config.ts:167): boolean (config.ts:105-107).
  *
- * `retainRatio`, `retainTokens`, `headroomTokens`, `maxTokens` and
- * `minSummaryTokens` deliberately carry NO schema default: their absence is
- * meaningful. Retention falls back to `retainRatio`, `minSummaryTokens` derives
- * from the resolved cap, and `headroomTokens` must stay absent until set
- * because upstream's `maxTokens` resolves to a CONFIGURED headroom but to
- * `65536` when none is configured (`config.ts:110`): a materialized `32768`
- * would silently turn a fresh install's cap into `32768`. A schemastery
- * `.default()` would be materialized into the running config, which would make
- * the `retainRatio` XOR `retainTokens` rule undetectable, give every per-model
- * entry an explicit `minSummaryTokens` that can exceed its own smaller
- * `maxTokens`, and erase the configured-vs-default headroom distinction.
- * `DEFAULT_TUNE` still records their code default as `undefined` — "unset,
- * resolved upstream" — except `headroomTokens`, whose code default `32768`
- * stays a default rather than a stored choice.
+ * NO field carries a concrete schemastery default. Absence is the tuner's
+ * representation of "let upstream resolve it", so a schema default would
+ * materialize a value into the running config and change the upstream result.
+ * (The two container fields call `.default(undefined)` to clear schemastery's
+ * automatic `{}`/`[]` container default as well.) That matters for every key,
+ * not only the optional ones: an absent
+ * `headroomTokens` lets upstream's `maxTokens` resolve to `65536` when no
+ * headroom is configured (`config.ts:110`), whereas a materialized `32768`
+ * would silently turn the cap into `32768`; a materialized `retainRatio` would
+ * make the `retainRatio` XOR `retainTokens` rule undetectable; and a
+ * materialized `minSummaryTokens` could exceed a per-model entry's smaller
+ * `maxTokens`. The code defaults above are metadata for validation, the page's
+ * placeholders and the docs — never values the tuner writes on the user's
+ * behalf. `DEFAULT_TUNE` records `undefined` for keys whose upstream default is
+ * itself "unset, resolved upstream" (`retainTokens`, `maxTokens`,
+ * `minSummaryTokens`).
  *
  * `field(z)` is the exact schemastery field, `.volatile()` included: a settings
  * edit commits into the running fiber without a remount.
@@ -208,7 +233,7 @@ const OPTION_SPECS = Object.freeze([
     default: DEFAULT_THRESHOLD_RATIO,
     defaultText: '0.9',
     range: 'ratio in (0, 1], step 0.01',
-    field: z => z.number().step(0.01).min(0.01).max(1).default(DEFAULT_THRESHOLD_RATIO).volatile(),
+    field: z => z.number().step(0.01).min(0.01).max(1).volatile(),
   },
   {
     key: 'headroomTokens',
@@ -224,7 +249,7 @@ const OPTION_SPECS = Object.freeze([
     default: false,
     defaultText: 'false',
     range: 'true or false',
-    field: z => z.boolean().default(false).volatile(),
+    field: z => z.boolean().volatile(),
   },
   {
     key: 'retainRatio',
@@ -248,7 +273,7 @@ const OPTION_SPECS = Object.freeze([
     default: 0.16,
     defaultText: '0.16',
     range: 'ratio in (0, 1], step 0.01',
-    field: z => z.number().step(0.01).min(0.01).max(1).default(0.16).volatile(),
+    field: z => z.number().step(0.01).min(0.01).max(1).volatile(),
   },
   {
     key: 'quoteTokens',
@@ -256,7 +281,7 @@ const OPTION_SPECS = Object.freeze([
     default: 32_768,
     defaultText: '32768',
     range: 'integer >= 0 (0 omits the quoted dialogue)',
-    field: z => z.number().step(1).min(0).default(32_768).volatile(),
+    field: z => z.number().step(1).min(0).volatile(),
   },
   {
     key: 'quoteBeforeSummary',
@@ -264,7 +289,7 @@ const OPTION_SPECS = Object.freeze([
     default: false,
     defaultText: 'false',
     range: 'true or false',
-    field: z => z.boolean().default(false).volatile(),
+    field: z => z.boolean().volatile(),
   },
   {
     key: 'includeFailedToolCalls',
@@ -272,7 +297,7 @@ const OPTION_SPECS = Object.freeze([
     default: false,
     defaultText: 'false',
     range: 'true or false',
-    field: z => z.boolean().default(false).volatile(),
+    field: z => z.boolean().volatile(),
   },
   {
     key: 'summarizationProvider',
@@ -280,7 +305,7 @@ const OPTION_SPECS = Object.freeze([
     default: '',
     defaultText: "'' (inherit the routed target)",
     range: 'string; set together with summarizationModel (both empty = inherit)',
-    field: z => z.string().default('').volatile(),
+    field: z => z.string().volatile(),
   },
   {
     key: 'summarizationModel',
@@ -288,7 +313,7 @@ const OPTION_SPECS = Object.freeze([
     default: '',
     defaultText: "'' (inherit the routed target)",
     range: 'string; set together with summarizationProvider (both empty = inherit)',
-    field: z => z.string().default('').volatile(),
+    field: z => z.string().volatile(),
   },
   {
     key: 'maxTokens',
@@ -312,7 +337,7 @@ const OPTION_SPECS = Object.freeze([
     default: 3,
     defaultText: '3',
     range: 'integer >= 0 (0 never drops messages)',
-    field: z => z.number().step(1).min(0).default(3).volatile(),
+    field: z => z.number().step(1).min(0).volatile(),
   },
   {
     key: 'summaryToolResultLimits',
@@ -324,11 +349,7 @@ const OPTION_SPECS = Object.freeze([
       thresholdChars: z.number().step(1).min(1),
       headChars: z.number().step(1).min(0),
       tailChars: z.number().step(1).min(0),
-    }).default({
-      thresholdChars: 2048,
-      headChars: 1536,
-      tailChars: 448,
-    }).volatile(),
+    }).volatile().default(undefined),
   },
   {
     key: 'maxPressureFailures',
@@ -336,7 +357,7 @@ const OPTION_SPECS = Object.freeze([
     default: 3,
     defaultText: '3',
     range: 'integer >= 1',
-    field: z => z.number().step(1).min(1).default(3).volatile(),
+    field: z => z.number().step(1).min(1).volatile(),
   },
   {
     key: 'maxOverflowRetries',
@@ -344,7 +365,7 @@ const OPTION_SPECS = Object.freeze([
     default: 1,
     defaultText: '1',
     range: 'integer >= 0 (0 disables overflow recovery)',
-    field: z => z.number().step(1).min(0).default(1).volatile(),
+    field: z => z.number().step(1).min(0).volatile(),
   },
   {
     key: 'modelPolicies',
@@ -373,10 +394,10 @@ const OPTION_SPECS = Object.freeze([
         thresholdChars: z.number().step(1).min(1),
         headChars: z.number().step(1).min(0),
         tailChars: z.number().step(1).min(0),
-      }),
+      }).default(undefined),
       maxPressureFailures: z.number().step(1).min(1),
       maxOverflowRetries: z.number().step(1).min(0),
-    })).default([]).volatile(),
+    })).volatile().default(undefined),
   },
   {
     key: 'auto',
@@ -384,7 +405,7 @@ const OPTION_SPECS = Object.freeze([
     default: true,
     defaultText: 'true',
     range: 'true or false',
-    field: z => z.boolean().default(true).volatile(),
+    field: z => z.boolean().volatile(),
   },
 ])
 
@@ -421,10 +442,14 @@ export const DEFAULT_TUNE = Object.freeze(Object.fromEntries(
 export const COMPACTION_PLUGIN = '@deepseek-ai/dsh-compaction-basic'
 
 /**
- * `FiberState.ACTIVE` in the vendored Cordis enum. Kept as a number so the Host
+ * `FiberState` values in the vendored Cordis enum. Kept as numbers so the Host
  * supplies the loader and this module needs no Cordis import.
  */
+const PENDING_FIBER_STATE = 0
+const LOADING_FIBER_STATE = 1
 const ACTIVE_FIBER_STATE = 2
+const FAILED_FIBER_STATE = 3
+const DISPOSED_FIBER_STATE = 4
 
 /**
  * Backoff for a mounted entry whose fiber is still settling, in milliseconds.
@@ -432,6 +457,16 @@ const ACTIVE_FIBER_STATE = 2
  * so the entry-init event regularly arrives before its plugin is active.
  */
 export const APPLY_BACKOFF = Object.freeze([50, 100, 250, 500, 1000])
+
+/**
+ * Delay after each failed stale-row cleanup attempt, in milliseconds. The
+ * initial attempt runs immediately; these two retries make a bounded cycle of
+ * three attempts. A later loader pass rearms one fresh cycle.
+ */
+export const STALE_CLEANUP_RETRY_MS = Object.freeze([50, 100])
+
+/** Total cleanup attempts in one bounded cycle (initial + two retries). */
+const STALE_CLEANUP_MAX_ATTEMPTS = STALE_CLEANUP_RETRY_MS.length + 1
 
 /**
  * The schema the settings page renders and the loader validates against.
@@ -442,12 +477,17 @@ export const APPLY_BACKOFF = Object.freeze([50, 100, 250, 500, 1000])
  * impossible to persist — the settings service resolves the row's own fiber
  * runtime before writing, and `.step()`/`.min()`/`.max()` run there.
  *
- * `retainRatio`, `retainTokens`, `maxTokens` and `minSummaryTokens` deliberately
- * have no `.default()`: see `OPTION_SPECS`.
+ * No field has a concrete default: absence means "unset upstream", see
+ * `OPTION_SPECS` (the two containers use `.default(undefined)` to clear
+ * schemastery's automatic empty-container default). The three known obsolete
+ * keys are declared as hidden, volatile legacy fields so the settings layer
+ * can see them in the stored user layer and accept an `unset` op that removes
+ * them; they are never projected into a preset child.
  */
-export const Config = z === undefined ? undefined : z.object(Object.fromEntries(
-  OPTION_SPECS.map(option => [option.key, option.field(z)]),
-))
+export const Config = z === undefined ? undefined : z.object({
+  ...Object.fromEntries(OPTION_SPECS.map(option => [option.key, option.field(z)])),
+  ...Object.fromEntries(OBSOLETE_TUNE_KEYS.map(key => [key, z.any().volatile().hidden()])),
+})
 
 /** Plugin name reported to the Host loader; also the settings and locale namespace. */
 export const name = 'compaction-tuner'
@@ -507,6 +547,8 @@ export function volatileValue(value) {
 
 /**
  * One tune value, with the code default standing in for an undeclared key.
+ * Used for metadata reads and validation fallbacks only; `projectedTune()`
+ * never uses this fallback, so an absent key is never written.
  * @param {unknown} source - a possibly-volatile config object.
  * @param {string} key - one of `TUNE_KEYS`.
  * @returns {unknown} the live value, or `DEFAULT_TUNE[key]` when the key is
@@ -566,7 +608,9 @@ function deepClone(value) {
 
 /**
  * Read the live values from this plugin's own (possibly wrapped) config,
- * filling absent keys with `DEFAULT_TUNE`; a volatile in-place edit is visible on read.
+ * filling absent keys with `DEFAULT_TUNE` for display/metadata; a volatile
+ * in-place edit is visible on read. This is NOT the write projection: use
+ * `projectedTune()` for what is installed into a child.
  *
  * Exported helper used by `verify.mjs`, not by the apply pass, which reads the
  * raw row config itself (`ctx.fiber?.config ?? config`) to keep absent keys distinct.
@@ -580,79 +624,152 @@ export function liveTune(config = {}) {
   return values
 }
 
+/** Normalize negative zero to positive zero for a value that is actually set. */
+function normalizeZero(value) {
+  return value === 0 ? 0 : value
+}
+
+/** Whether a raw or volatile-wrapped config explicitly carries `key`. */
+function hasExplicitKey(source, key) {
+  if (source === null || typeof source !== 'object' || !Object.hasOwn(source, key)) return false
+  const value = source[key]
+  if (value === undefined) return false
+  if (value !== null && typeof value === 'object' && typeof value.get === 'function') {
+    return value.get() !== undefined
+  }
+  return true
+}
+
+/**
+ * The known obsolete keys explicitly present on a raw or volatile config.
+ * @param {unknown} source - a tune or stored user layer.
+ * @returns {string[]} the obsolete keys present, in `OBSOLETE_TUNE_KEYS` order.
+ */
+function obsoleteKeysIn(source) {
+  return OBSOLETE_TUNE_KEYS.filter(key => hasExplicitKey(source, key))
+}
+
+/**
+ * Remove known obsolete keys from every plain-object entry of a
+ * `modelPolicies` table, preserving provider/model-only entries and every
+ * other field. Non-array tables and non-object entries pass through.
+ * @param {unknown} value - a possibly obsolete-bearing table.
+ * @returns {{value: unknown, changed: boolean}} the cleaned table and whether it changed.
+ */
+function sanitizeModelPolicies(value) {
+  if (!Array.isArray(value)) return { value, changed: false }
+  let changed = false
+  const next = value.map((entry) => {
+    if (!isPlainRecord(entry)) return entry
+    const stale = OBSOLETE_TUNE_KEYS.filter(key => Object.hasOwn(entry, key))
+    if (stale.length === 0) return entry
+    changed = true
+    const copy = { ...entry }
+    for (const key of stale) delete copy[key]
+    return copy
+  })
+  return { value: changed ? next : value, changed }
+}
+
+/** Whether any `modelPolicies` entry still carries a known obsolete key. */
+function modelPoliciesHaveObsolete(value) {
+  if (!Array.isArray(value)) return false
+  return value.some(entry => isPlainRecord(entry)
+    && OBSOLETE_TUNE_KEYS.some(key => Object.hasOwn(entry, key)))
+}
+
+/**
+ * Whether a raw config still carries a known obsolete key, at the top level or
+ * inside a `modelPolicies` entry.
+ * @param {unknown} config - a raw child config or stored user layer.
+ * @returns {boolean} true when cleanup is needed.
+ */
+function configHasObsoleteKeys(config) {
+  return obsoleteKeysIn(config).length > 0
+    || modelPoliciesHaveObsolete(volatileValue(config?.modelPolicies))
+}
+
+/**
+ * Remove only the known obsolete keys from a raw child config, preserving every
+ * other key (including the nineteen managed keys and unknown unmanaged keys).
+ * Used before activation so an obsolete key cannot fail upstream validation
+ * before the normal apply pass can clean it.
+ * @param {object} [config] - the raw child config.
+ * @returns {Record<string, unknown>} a shallow copy without obsolete keys.
+ */
+function stripObsoleteKeys(config = {}) {
+  const source = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {}
+  const next = { ...source }
+  for (const key of OBSOLETE_TUNE_KEYS) delete next[key]
+  if (Object.hasOwn(next, 'modelPolicies')) {
+    const sanitized = sanitizeModelPolicies(volatileValue(next.modelPolicies))
+    if (sanitized.changed) next.modelPolicies = sanitized.value
+  }
+  return next
+}
+
+/**
+ * Keep only the explicitly provided `summaryToolResultLimits` members. The
+ * upstream defaults stay unprojected so an absent member keeps resolving
+ * upstream rather than being frozen to today's default.
+ * @param {unknown} value - the explicit field value.
+ * @returns {unknown} an object with only provided known members, or the value unchanged.
+ */
+function explicitSummaryToolResultLimits(value) {
+  if (!isPlainRecord(value)) return value
+  const result = {}
+  let hasMember = false
+  for (const key of SUMMARY_TOOL_RESULT_LIMIT_KEYS) {
+    if (Object.hasOwn(value, key) && value[key] !== undefined) {
+      result[key] = normalizeZero(value[key])
+      hasMember = true
+    }
+  }
+  return hasMember ? result : undefined
+}
+
 /**
  * The exact `compaction-basic` child config one tune is projected onto.
  *
- * Four rules do not simply copy a live value:
+ * Projection is EXPLICIT-ONLY: a key the user did not set is omitted from the
+ * result (and removed from the child), so upstream's own default resolves it.
+ * The tuner never materializes `headroomTokens`, `maxTokens`, `retainRatio`,
+ * `minSummaryTokens` or merged `summaryToolResultLimits` defaults on the
+ * user's behalf.
  *
- * - the retention pair is atomic. When a live `retainTokens` exists the result
- *   carries `retainTokens` and NO `retainRatio`; otherwise it carries
- *   `retainRatio` and NO `retainTokens`, because upstream rejects the two
- *   together (`packages/compaction/compaction-basic/src/config.ts:420-422`).
- * - `maxTokens` is DERIVED when unset, exactly as upstream resolves it:
- *   `config.maxTokens ?? config.headroomTokens ?? 65536` (`config.ts:110`).
- *   The tuner materializes the upstream effective defaults into the child:
- *   when the tuner row leaves `headroomTokens` unset it projects the upstream
- *   default `32768`, and then projects `maxTokens: 65536` (NOT `32768`, which
- *   is what upstream would derive if the child received an explicit `32768`
- *   headroom). When the tuner row sets `headroomTokens`, an unset `maxTokens`
- *   follows that headroom. It never reads the child's headroom (see CONTRACT
- *   "maxTokens derivation").
- * - `minSummaryTokens` is omitted while unset so upstream derives it per scope
- *   (`min(16384, resolved maxTokens)`, `config.ts:352-360`); a tune that gives
- *   it explicitly projects that value.
- * - `summaryToolResultLimits` is projected as a FULL object: missing members of
- *   a partial stored value inherit the upstream defaults
- *   (`config.ts:40,116-120`), so the child never sees a different merge.
- * - `modelPolicies` is UNMANAGED while the live table is empty: the key is
- *   omitted, so a preset's own per-model table is neither replaced nor removed
- *   (`managesModelPolicies()`). A non-empty live table is projected as one
- *   array and replaces whatever the child had.
+ * The remaining rules are:
+ *
+ * - `summaryToolResultLimits` keeps only the members explicitly provided; a
+ *   missing member inherits upstream's default (`config.ts:40,116-120`).
+ * - `modelPolicies` is UNMANAGED while the table is absent or empty: the key
+ *   is omitted, so a preset's own per-model table is neither replaced nor
+ *   removed (`managesModelPolicies()`). A non-empty table is projected as one
+ *   array, with known obsolete keys stripped from its entries.
+ * - the retention pair stays atomic because `tuneProblem()` rejects a tune
+ *   that sets both; explicit-only projection therefore emits whichever one the
+ *   tune sets, or neither.
  * @param {object} [values] - a tune (possibly volatile-wrapped).
- * @returns {Record<string, unknown>} the child keys to write, all defined
- *   except the optional `minSummaryTokens`, which is omitted while unset.
+ * @returns {Record<string, unknown>} the child keys to write, only for keys
+ *   explicitly set on the tune.
  */
 export function projectedTune(values = {}) {
-  // Read the RAW headroom and maxTokens: an absent `headroomTokens` is "no
-  // configured headroom" and makes an unset `maxTokens` fall back to
-  // `DEFAULT_SUMMARY_TOKENS`, while an explicit `32768` makes it follow that
-  // headroom, exactly as upstream resolves `config.maxTokens ?? config.headroomTokens
-  // ?? 65536` (`config.ts:110`).
-  const rawHeadroom = volatileValue(values?.headroomTokens)
-  const rawMaxTokens = volatileValue(values?.maxTokens)
-  const headroomTokens = rawHeadroom === undefined
-    ? DEFAULT_HEADROOM_TOKENS
-    : (rawHeadroom === 0 ? 0 : rawHeadroom)
-  const retainTokens = tuneValue(values, 'retainTokens')
-  const maxTokens = rawMaxTokens !== undefined
-    ? (rawMaxTokens === 0 ? 0 : rawMaxTokens)
-    : (rawHeadroom === undefined ? DEFAULT_SUMMARY_TOKENS : headroomTokens)
-  const minSummaryTokens = tuneValue(values, 'minSummaryTokens')
-  const projected = {
-    thresholdRatio: tuneValue(values, 'thresholdRatio'),
-    headroomTokens,
-    retainTail: tuneValue(values, 'retainTail'),
-    quoteRatio: tuneValue(values, 'quoteRatio'),
-    quoteTokens: tuneValue(values, 'quoteTokens'),
-    quoteBeforeSummary: tuneValue(values, 'quoteBeforeSummary'),
-    includeFailedToolCalls: tuneValue(values, 'includeFailedToolCalls'),
-    summarizationProvider: tuneValue(values, 'summarizationProvider'),
-    summarizationModel: tuneValue(values, 'summarizationModel'),
-    maxTokens,
-    maxSummaryOmissions: tuneValue(values, 'maxSummaryOmissions'),
-    summaryToolResultLimits: tuneValue(values, 'summaryToolResultLimits'),
-    maxPressureFailures: tuneValue(values, 'maxPressureFailures'),
-    maxOverflowRetries: tuneValue(values, 'maxOverflowRetries'),
-    auto: tuneValue(values, 'auto'),
+  const projected = {}
+  for (const key of TUNE_KEYS) {
+    if (key === 'modelPolicies') {
+      if (!managesModelPolicies(values)) continue
+      const policies = volatileValue(values?.modelPolicies)
+      projected.modelPolicies = deepClone(sanitizeModelPolicies(policies).value)
+      continue
+    }
+    const raw = volatileValue(values?.[key])
+    if (raw === undefined) continue
+    if (key === 'summaryToolResultLimits') {
+      const limits = explicitSummaryToolResultLimits(raw)
+      if (limits !== undefined) projected[key] = limits
+      continue
+    }
+    projected[key] = normalizeZero(raw)
   }
-  // `minSummaryTokens` has a derived upstream default, so it is projected only
-  // when the tune sets it explicitly: an explicit top-level value would
-  // otherwise be inherited by every per-model entry and could exceed an entry's
-  // smaller `maxTokens` (upstream rejects exactly that).
-  if (minSummaryTokens !== undefined) projected.minSummaryTokens = minSummaryTokens
-  if (retainTokens === undefined) projected.retainRatio = tuneValue(values, 'retainRatio')
-  else projected.retainTokens = retainTokens
-  if (managesModelPolicies(values)) projected.modelPolicies = deepClone(tuneValue(values, 'modelPolicies'))
   return projected
 }
 
@@ -669,6 +786,28 @@ export function projectedTune(values = {}) {
 export function managesModelPolicies(values = {}) {
   const policies = tuneValue(values, 'modelPolicies')
   return !(Array.isArray(policies) && policies.length === 0)
+}
+
+/**
+ * Settings path ops that remove known obsolete keys from a stored tuner row.
+ *
+ * Only the obsolete keys are touched: an explicit valid choice such as
+ * `thresholdRatio: 0.3` or `headroomTokens: 65536` stays exactly as stored.
+ * `modelPolicies` is rewritten as a whole array when any entry carries an
+ * obsolete key, which is the shape `settings.mutate()` accepts for an array.
+ * @param {unknown} user - the stored user layer of the tuner row.
+ * @returns {Array<{op: 'unset', path: string[]} | {op: 'set', path: string[], value: unknown}>}
+ *   the ops to apply, or an empty array when nothing is stale.
+ */
+export function staleRowOps(user) {
+  const ops = []
+  for (const key of obsoleteKeysIn(user)) ops.push({ op: 'unset', path: [key] })
+  const policies = volatileValue(user?.modelPolicies)
+  const sanitized = sanitizeModelPolicies(policies)
+  if (sanitized.changed) {
+    ops.push({ op: 'set', path: ['modelPolicies'], value: deepClone(sanitized.value) })
+  }
+  return ops
 }
 
 /**
@@ -902,6 +1041,9 @@ function modelPoliciesProblem(configured, ctx) {
       return `${name} must be an object, got ${describe(source)}`
     }
     for (const key of Object.keys(source)) {
+      // Known obsolete keys are tolerated here so a stored tune carrying one
+      // does not block every pass; the projection and row cleanup remove them.
+      if (OBSOLETE_TUNE_KEY_SET.has(key)) continue
       if (!MODEL_POLICY_KEYS.includes(key)) return `${name}: unknown key "${key}"`
     }
     if (typeof source.provider !== 'string' || source.provider.length === 0) {
@@ -1071,28 +1213,21 @@ function sameValue(left, right) {
 /**
  * Whether a mounted entry already runs the live tune.
  *
- * The comparison is on the PROJECTED config, so an entry that omits a key and
- * a tune carrying that key's code default compare equal (nothing is updated),
- * while a stale key the projection excludes — a `retainTokens` on an entry
- * whose tune uses the ratio form — counts as out of tune, because
- * `tunedChildConfig()` has to remove it for the pair to stay legal. This is
- * what keeps an unchanged Host from remounting `compaction-basic` on every
- * pass.
+ * The comparison is on the EXPLICIT projection: every key the tune sets must
+ * match the entry, and every managed key the tune does not set must be ABSENT
+ * from the entry. A managed key the tune leaves unset is therefore removed
+ * from the entry, so upstream's own default applies.
+ * This is what keeps an unchanged Host from remounting `compaction-basic` on
+ * every pass, while still cleaning a child left behind by an earlier tune.
  *
  * Several keys are special:
  *
- * - an UNMANAGED `modelPolicies` (the live table is empty) is always equal: the
- *   projection omits the key, so a preset's own table must NOT count as a
- *   difference, or that preset would be rewritten on every pass.
- * - `minSummaryTokens` is optional and omitted while unset, so an entry that
- *   still carries an explicit value counts as out of tune (the projection has
- *   to remove it).
- * - `compactionRetries` was removed from upstream and is no longer a tuner key,
- *   so an entry that still carries it counts as out of tune and the projection
- *   removes it (upstream now rejects it as an unknown key).
- * - a key the tune manages but the entry lacks still compares against the
- *   projected default, because `projectedTune()` fills every managed key for
- *   both sides.
+ * - an UNMANAGED `modelPolicies` (the live table is empty) is skipped by the
+ *   absence rule: the projection omits the key, so a preset's own table must
+ *   NOT count as a difference, or that preset would be rewritten on every pass.
+ *   A nested obsolete key still counts as out of tune so it can be stripped.
+ * - every known obsolete key on the entry, top level or nested in
+ *   `modelPolicies`, counts as out of tune and the projection removes it.
  * @param {object} entryConfig - the mounted entry's raw config.
  * @param {object} values - the live tune.
  * @returns {boolean} true when no update is needed.
@@ -1100,26 +1235,41 @@ function sameValue(left, right) {
 function sameTune(entryConfig, values) {
   const existing = projectedTune(entryConfig)
   const wanted = projectedTune(values)
-  // Every key the live tune manages must already match. `Object.hasOwn` is not
-  // needed for the others: projectedTune fills all managed keys on both sides.
-  if (!Object.keys(wanted).every(key => sameValue(existing[key], wanted[key]))) return false
-  const excluded = Object.hasOwn(wanted, 'retainTokens') ? 'retainRatio' : 'retainTokens'
-  if (volatileValue(entryConfig?.[excluded]) !== undefined) return false
-  if (!Object.hasOwn(wanted, 'minSummaryTokens')
-    && volatileValue(entryConfig?.minSummaryTokens) !== undefined) return false
-  return volatileValue(entryConfig?.compactionRetries) === undefined
+  const unmanagedPolicies = !managesModelPolicies(values)
+  for (const key of TUNE_KEYS) {
+    if (key === 'modelPolicies' && unmanagedPolicies) continue
+    if (key === 'summaryToolResultLimits') {
+      // Compare the RAW limits object, not the projected one: an empty `{}` or
+      // an unknown-only object must still count as a stale managed key so it
+      // is removed (or replaced with only the explicit members).
+      const rawLimits = volatileValue(entryConfig?.summaryToolResultLimits)
+      if (Object.hasOwn(wanted, key)) {
+        if (rawLimits === undefined || !sameValue(rawLimits, wanted[key])) return false
+      } else if (rawLimits !== undefined) {
+        return false
+      }
+      continue
+    }
+    if (Object.hasOwn(wanted, key)) {
+      if (!Object.hasOwn(existing, key) || !sameValue(existing[key], wanted[key])) return false
+    } else if (Object.hasOwn(existing, key)) {
+      return false
+    }
+  }
+  if (obsoleteKeysIn(entryConfig).length > 0) return false
+  return !modelPoliciesHaveObsolete(volatileValue(entryConfig?.modelPolicies))
 }
 
 /**
  * Project one mounted `compaction-basic` entry's config onto a tune.
  *
+ * Every managed key is removed first, then only the tune's EXPLICIT keys are
+ * merged back. A key the tune leaves unset therefore disappears from the
+ * child, so upstream's default applies rather than a value materialized by the
+ * tuner. Known obsolete keys are removed at
+ * the top level and, for an unmanaged `modelPolicies` table, from its entries.
  * The spread keeps every key this tuner does not own — a summarizer override,
- * an expression map, any future field — exactly as the entry declared it. Both
- * retention keys are removed first, so the result can never carry
- * `retainRatio` and `retainTokens` side by side (`config.ts:420-422`). A stale
- * `compactionRetries` is also removed, because upstream now rejects that key
- * (`compactionRetries` is absent from `POLICY_CONFIG_KEYS`, `config.ts:52-70`),
- * and an optional `minSummaryTokens` is removed when the tune leaves it unset.
+ * an expression map, any future field — exactly as the entry declared it.
  * @param {object} [config] - the entry's current raw config.
  * @param {object} [values] - the live tune.
  * @returns {Record<string, unknown>} the config to install in memory.
@@ -1127,11 +1277,17 @@ function sameTune(entryConfig, values) {
 export function tunedChildConfig(config = {}, values = {}) {
   const source = config !== null && typeof config === 'object' && !Array.isArray(config) ? config : {}
   const next = { ...source }
-  delete next.retainRatio
-  delete next.retainTokens
-  delete next.compactionRetries
+  const unmanagedPolicies = !managesModelPolicies(values)
+  for (const key of TUNE_KEYS) {
+    if (key === 'modelPolicies' && unmanagedPolicies) continue
+    delete next[key]
+  }
+  for (const key of OBSOLETE_TUNE_KEYS) delete next[key]
+  if (unmanagedPolicies && Object.hasOwn(next, 'modelPolicies')) {
+    const sanitized = sanitizeModelPolicies(next.modelPolicies)
+    if (sanitized.changed) next.modelPolicies = sanitized.value
+  }
   const projected = projectedTune(values)
-  if (!Object.hasOwn(projected, 'minSummaryTokens')) delete next.minSummaryTokens
   return { ...next, ...projected }
 }
 
@@ -1159,6 +1315,55 @@ function entryLabel(entry) {
 }
 
 /**
+ * Strip known obsolete keys from a raw config before the entry's fiber exists.
+ *
+ * `loader/entry-init` fires in the `Entry` constructor, before
+ * `EntryGroup.create()` assigns `options` and before `Entry._init()` imports
+ * the plugin. The deferred track microtask therefore sees the assigned
+ * `options.config` while the fiber is still undefined; replacing it with a
+ * copy that omits only obsolete keys lets activation validate, after which the
+ * ordinary pass applies the tune and removes unset managed keys.
+ * @param {object} entry - a loader entry candidate.
+ */
+function sanitizeBeforeActivation(entry) {
+  if (entry?.options?.name !== COMPACTION_PLUGIN) return
+  if (entry.fiber !== undefined) return
+  const existing = entry.options.config
+  if (!configHasObsoleteKeys(existing)) return
+  entry.options.config = stripObsoleteKeys(existing)
+}
+
+/**
+ * Best-effort cleanup for a PENDING/LOADING entry that already has a fiber.
+ * The raw config is replaced on both the entry and the real Fiber when
+ * obsolete keys are present, so an activation that has not resolved its config
+ * yet can still succeed. `entry.fiber` is a Loader wrapper (`Object.create`
+ * over the real Fiber); writing `fiber.config` would shadow the wrapper and
+ * leave the real activation config stale, so a wrapper is updated through the
+ * real Fiber's write-through `rawConfig` accessor. If activation already
+ * failed, the FAILED repair path handles it on a later pass.
+ * @param {object} entry - a loader entry candidate with a live fiber.
+ * @returns {boolean} whether any raw config was changed.
+ */
+function sanitizePendingEntry(entry) {
+  const fiber = entry.fiber
+  if (!fiber || (fiber.state !== PENDING_FIBER_STATE && fiber.state !== LOADING_FIBER_STATE)) return false
+  let changed = false
+  if (configHasObsoleteKeys(entry.options?.config)) {
+    entry.options.config = stripObsoleteKeys(entry.options.config)
+    changed = true
+  }
+  const realFiber = fiber.ctx?.fiber ?? fiber
+  if (realFiber.config !== undefined && configHasObsoleteKeys(realFiber.config)) {
+    const cleaned = stripObsoleteKeys(realFiber.config)
+    if (realFiber === fiber) fiber.config = cleaned
+    else realFiber.rawConfig = cleaned
+    changed = true
+  }
+  return changed
+}
+
+/**
  * Apply the live tune to one mounted `compaction-basic` entry, in memory.
  *
  * The order is deliberate:
@@ -1171,7 +1376,12 @@ function entryLabel(entry) {
  *    instance, so a field the target schema refuses never replaces a working
  *    engine;
  * 4. `Entry.update({ config }, false)` installs the config into the preset's
- *    in-memory Loader tree; its `commit()` is a no-op, so nothing is persisted.
+ *    in-memory Loader tree; its `commit()` is a no-op, so nothing is persisted;
+ * 5. a FAILED entry whose raw config still carries a known obsolete key (or
+ *    that was sanitized while pending/loading) is repaired through the same
+ *    in-memory `Entry.update()`, because upstream rejects those keys during
+ *    activation before a normal pass can clean them. A failed entry that was
+ *    not sanitized and has no obsolete key is left alone and only warned about.
  * @param {object} entry - the loader entry for `@deepseek-ai/dsh-compaction-basic`.
  * @param {object} values - the live tune.
  * @param {(message: string) => void} [warn] - warning sink.
@@ -1179,21 +1389,61 @@ function entryLabel(entry) {
  */
 export async function applyToEntry(entry, values, warn = () => {}) {
   if (entry?.options?.name !== COMPACTION_PLUGIN) return 'ignored'
-  if (!entryIsLive(entry)) return 'dropped'
-  if (entry.disabled) return 'dropped'
+  if (!entryIsLive(entry) || entry.disabled) {
+    sanitizedPendingEntries.delete(entry)
+    return 'dropped'
+  }
 
+  // A fiber-less entry may still be waiting for activation; strip obsolete keys
+  // from its raw config before `EntryGroup.create()` hands it to the registry.
+  sanitizeBeforeActivation(entry)
   const fiber = entry.fiber
   // PENDING/LOADING settle by themselves; do not force `entry.init()` from
   // inside a running pass (it can await the same startup work this pass is
   // holding), and never busy-wait on the fiber.
-  if (!fiber || fiber.state === 0 || fiber.state === 1) return 'pending'
-  if (fiber.state === 4) return 'dropped'
+  if (!fiber || fiber.state === PENDING_FIBER_STATE || fiber.state === LOADING_FIBER_STATE) {
+    if (sanitizePendingEntry(entry)) sanitizedPendingEntries.add(entry)
+    return 'pending'
+  }
+  if (fiber.state === DISPOSED_FIBER_STATE) {
+    sanitizedPendingEntries.delete(entry)
+    return 'dropped'
+  }
+  const existing = entry.options.config ?? {}
+  const realFiber = fiber.ctx?.fiber ?? fiber
+  if (fiber.state === FAILED_FIBER_STATE && (
+    configHasObsoleteKeys(existing)
+    || configHasObsoleteKeys(realFiber.config)
+    || sanitizedPendingEntries.has(entry)
+  )) {
+    sanitizedPendingEntries.delete(entry)
+    // Upstream validation refuses known obsolete keys before the entry can
+    // become ACTIVE, so the normal "already active, then update" path can
+    // never clean a persisted child that failed for this reason. `Entry.update`
+    // clears the failed fiber's error and restarts it with the cleaned config.
+    const next = tunedChildConfig(existing, values)
+    try {
+      fiber.resolveConfig(next)
+    } catch (error) {
+      warn(`${name}: the failed mounted "${entryLabel(entry)}" entry refused the stale-key repair: ${errorMessage(error)}`)
+      return 'failed'
+    }
+    try {
+      await entry.update({ config: next }, false)
+    } catch (error) {
+      warn(`${name}: the failed mounted "${entryLabel(entry)}" entry was not repaired: ${errorMessage(error)}`)
+      return 'failed'
+    }
+    if (entry.fiber?.state === ACTIVE_FIBER_STATE) return 'changed'
+    warn(`${name}: the mounted "${entryLabel(entry)}" entry did not become active after stale-key repair (state ${String(entry.fiber?.state)})`)
+    return 'failed'
+  }
   if (fiber.state !== ACTIVE_FIBER_STATE) {
     warn(`${name}: the mounted "${entryLabel(entry)}" entry is not active (state ${String(fiber.state)}); it was not tuned`)
     return 'failed'
   }
+  sanitizedPendingEntries.delete(entry)
 
-  const existing = entry.options.config ?? {}
   if (sameTune(existing, values)) return 'skipped'
   const next = tunedChildConfig(existing, values)
   try {
@@ -1230,16 +1480,26 @@ export async function applyToEntry(entry, values, warn = () => {}) {
  * - `app-boot/config-reload`, a profile-recompose fallback;
  * - `loader/entry-init` for a newly mounted preset generation.
  *
+ * A `loader/patch-context` listener additionally strips obsolete keys from a
+ * `compaction-basic` entry's raw config before any `Entry.update()` activates
+ * it, so a reconcile-style stale root/profile-layer row does not reject the
+ * tuner's own saved-row cleanup write.
+ *
  * Passes are debounced through one `setTimeout(..., 0)`; one pass runs at a
  * time and a trigger arriving mid-pass coalesces into exactly one more pass.
  * A pass reads its values from `ctx.fiber?.config` (the live row config, which
  * the volatile commit may have replaced) and applies them with
- * `Entry.update(..., false)` only. No configuration editor is consulted and no
- * profile patch is written.
+ * `Entry.update(..., false)` only. No configuration editor is consulted. The
+ * only profile write is the bounded cleanup of known obsolete keys on this
+ * tuner's own saved row, performed through `settings.mutate()` when the
+ * settings service exposes it; it retries on a short timer, rearms on a later
+ * pass, and triggers when the settings service appears. Explicit valid values
+ * are never touched.
  * @param {import('@deepseek-ai/cordis').Context} ctx - the plugin context.
- * @param {object} [config] - row config; every owned option is optional and
- *   falls back to its `DEFAULT_TUNE` code default. See `TUNE_OPTIONS` for each
- *   option's kind, default and allowed range.
+ * @param {object} [config] - row config; every owned option is optional, and
+ *   an absent option is left unset in every child so upstream resolves it.
+ *   See `TUNE_OPTIONS` for each option's kind, metadata default and allowed
+ *   range.
  */
 export function apply(ctx, config = {}) {
   // The bundle ships its own page on the plugin's Plugins detail page, so
@@ -1249,15 +1509,8 @@ export function apply(ctx, config = {}) {
   // policy (`settings.configure`, see the ui-settings precedent
   // packages/client/ui-settings/src/index.ts:23-24). Guarded, because a policy
   // conflict must not fail the boot.
-  ctx.inject(['settings'], child => child.effect(() => {
-    try {
-      return child.settings.configure({ auto: false }, ctx.fiber)
-    } catch (error) {
-      warn(ctx, `${name}: the automatic settings page could not be suppressed: ${errorMessage(error)}`)
-      return () => {}
-    }
-  }))
-
+  /** Settings service captured from the optional injection, for row cleanup. */
+  let settingsService
   /** The live `compaction-basic` entries seen in this Host. */
   const targets = new Set()
   /** Pending debounce timer, if one is armed. */
@@ -1272,6 +1525,131 @@ export function apply(ctx, config = {}) {
   let rerun = false
   /** Whether this plugin's effects were disposed. */
   let disposed = false
+  /** Whether the one-time stale-row cleanup has completed. */
+  let staleCleanupDone = false
+  /** Whether a stale-row cleanup attempt is in flight. */
+  let staleCleanupInFlight = false
+  /** Bounded attempts to reach the settings row while boot settles. */
+  let staleCleanupAttempts = 0
+  /** Pending one-shot cleanup timer, if one is armed. */
+  let cleanupTimer
+  /** Pending bounded retry timer for stale-row cleanup, if one is armed. */
+  let cleanupRetryTimer
+
+  ctx.inject(['settings'], child => child.effect(() => {
+    settingsService = child.settings
+    let configured
+    try {
+      configured = child.settings.configure({ auto: false }, ctx.fiber)
+    } catch (error) {
+      warn(ctx, `${name}: the automatic settings page could not be suppressed: ${errorMessage(error)}`)
+      configured = () => {}
+    }
+    // A settings service that appears after this plugin activates is a fresh
+    // cleanup trigger: reset the bounded cycle and try the saved row now.
+    resetCleanupAttempts()
+    scheduleCleanupSoon()
+    return configured ?? (() => {})
+  }))
+
+  /** Reset one bounded stale-row cleanup cycle. */
+  function resetCleanupAttempts() {
+    staleCleanupAttempts = 0
+  }
+
+  /** Coalesce a cleanup request onto the next macrotask. */
+  function scheduleCleanupSoon() {
+    if (disposed || staleCleanupDone || cleanupTimer !== undefined) return
+    cleanupTimer = setTimeout(() => {
+      cleanupTimer = undefined
+      requestCleanup()
+    }, 0)
+  }
+
+  /** Arm the next bounded retry after an incomplete cleanup attempt. */
+  function scheduleCleanupRetry() {
+    if (disposed || staleCleanupDone || cleanupRetryTimer !== undefined) return
+    const delay = STALE_CLEANUP_RETRY_MS[staleCleanupAttempts - 1]
+    if (delay === undefined) return
+    cleanupRetryTimer = setTimeout(() => {
+      cleanupRetryTimer = undefined
+      void cleanupStaleRow()
+    }, delay)
+  }
+
+  /**
+   * Start a cleanup attempt unless one is in flight, a retry timer is armed,
+   * or the current bounded cycle is exhausted. A later loader pass can rearm
+   * one fresh cycle.
+   * @param {{rearm?: boolean}} [options] - rearm an exhausted cycle when true.
+   */
+  function requestCleanup({ rearm = false } = {}) {
+    if (disposed || staleCleanupDone) return
+    if (rearm && !staleCleanupInFlight && cleanupRetryTimer === undefined
+      && staleCleanupAttempts >= STALE_CLEANUP_MAX_ATTEMPTS) {
+      resetCleanupAttempts()
+    }
+    if (staleCleanupInFlight || cleanupRetryTimer !== undefined) return
+    if (staleCleanupAttempts >= STALE_CLEANUP_MAX_ATTEMPTS) return
+    void cleanupStaleRow()
+  }
+
+  /**
+   * Remove known obsolete keys from this tuner's own saved row, once.
+   *
+   * The settings service exposes the raw stored user layer and its revision,
+   * so only the obsolete keys are unset; explicit valid values and unknown
+   * keys stay exactly as stored. `describe()` may omit this row while its
+   * fiber is still settling, so a missing row or failed write arms the next
+   * bounded retry (two short delays). The settings injection triggers a fresh
+   * cycle when the service appears, and a later loader pass can rearm one more
+   * cycle after exhaustion. The operation is guarded against re-entry because
+   * the write itself emits `loader/volatile-update` and schedules another pass.
+   */
+  async function cleanupStaleRow() {
+    if (disposed || staleCleanupDone || staleCleanupInFlight) return
+    if (staleCleanupAttempts >= STALE_CLEANUP_MAX_ATTEMPTS) return
+    const settings = settingsService
+    if (typeof settings?.describe !== 'function' || typeof settings?.mutate !== 'function') return
+    const ns = ctx.fiber?.entry?.options?.id
+    if (typeof ns !== 'string' || ns.length === 0) return
+    staleCleanupInFlight = true
+    staleCleanupAttempts += 1
+    let retryable = false
+    let warned = false
+    try {
+      const rows = settings.describe()
+      const row = Array.isArray(rows) ? rows.find(candidate => candidate?.ns === ns) : undefined
+      if (row === undefined) {
+        retryable = true
+        if (staleCleanupAttempts >= STALE_CLEANUP_MAX_ATTEMPTS) {
+          warned = true
+          warn(ctx, `${name}: the saved tuner row was not found after ${STALE_CLEANUP_MAX_ATTEMPTS} cleanup attempts; obsolete keys may remain until the next loader pass or Save/Reset`)
+        }
+        return
+      }
+      const ops = staleRowOps(row.user)
+      if (ops.length === 0) {
+        staleCleanupDone = true
+        return
+      }
+      await settings.mutate(ns, ops, typeof row.revision === 'number' ? row.revision : undefined)
+      staleCleanupDone = true
+    } catch (error) {
+      retryable = true
+      warned = true
+      warn(ctx, `${name}: the saved tuner row still carries obsolete keys: ${errorMessage(error)}`)
+    } finally {
+      staleCleanupInFlight = false
+      if (retryable && !staleCleanupDone) {
+        if (staleCleanupAttempts < STALE_CLEANUP_MAX_ATTEMPTS) {
+          scheduleCleanupRetry()
+        } else if (!warned) {
+          warn(ctx, `${name}: stale-row cleanup stopped after ${STALE_CLEANUP_MAX_ATTEMPTS} attempts; obsolete keys may remain until the next loader pass or Save/Reset`)
+        }
+      }
+    }
+  }
 
   /** Cancel a pending backoff retry, if one is armed. */
   function clearRetry() {
@@ -1327,6 +1705,7 @@ export function apply(ctx, config = {}) {
   function track(entry) {
     if (disposed) return
     if (entry?.options?.name !== COMPACTION_PLUGIN) return
+    sanitizeBeforeActivation(entry)
     if (targets.has(entry)) return
     targets.add(entry)
     schedule()
@@ -1369,6 +1748,7 @@ export function apply(ctx, config = {}) {
         attempt = 0
         clearRetry()
       }
+      requestCleanup({ rearm: true })
     } catch (error) {
       warn(ctx, `${name}: the apply pass failed: ${errorMessage(error)}`)
     } finally {
@@ -1384,6 +1764,14 @@ export function apply(ctx, config = {}) {
     disposed = true
     rerun = false
     targets.clear()
+    if (cleanupTimer !== undefined) {
+      clearTimeout(cleanupTimer)
+      cleanupTimer = undefined
+    }
+    if (cleanupRetryTimer !== undefined) {
+      clearTimeout(cleanupRetryTimer)
+      cleanupRetryTimer = undefined
+    }
     if (timer !== undefined) {
       clearTimeout(timer)
       timer = undefined
@@ -1395,6 +1783,17 @@ export function apply(ctx, config = {}) {
   ctx.on('loader/volatile-update', () => schedule())
   // A profile recompose can remount preset trees; re-apply after it settles.
   ctx.on('app-boot/config-reload', () => schedule())
+  // A profile reconcile updates mounted entries directly, bypassing
+  // `loader/entry-init`. Strip known obsolete keys from a compaction-basic
+  // entry's raw config before the update activates it, so an active stale root
+  // or profile-layer row cannot fail the reconcile that carries this tuner's
+  // own saved-row cleanup write.
+  ctx.on('loader/patch-context', async (entry, next) => {
+    if (entry?.options?.name === COMPACTION_PLUGIN && configHasObsoleteKeys(entry.options.config)) {
+      entry.options.config = stripObsoleteKeys(entry.options.config)
+    }
+    return next()
+  })
   // Every preset child is announced here, including later generations.
   ctx.on('loader/entry-init', entry => trackLater(entry))
 
@@ -1404,4 +1803,10 @@ export function apply(ctx, config = {}) {
   } catch (error) {
     warn(ctx, `${name}: the mounted entry tree could not be scanned: ${errorMessage(error)}`)
   }
+
+  // The initial pass may not run when the profile has no compaction entries,
+  // so schedule the bounded stale-row cleanup independently after this
+  // plugin's fiber becomes ready. The settings injection above also triggers
+  // a fresh cycle if that service appears later.
+  scheduleCleanupSoon()
 }

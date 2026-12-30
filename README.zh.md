@@ -71,19 +71,19 @@ plugin_manager({ action: "install_bundle", target: "git+https://github.com/jinlu
 
 ## 说明
 
-- `dsh-compaction-tuner` 会在内存中把调优应用到每个已挂载的 agent 预设；它不写入预设行，因此卸载后下一次启动即恢复各预设声明的值。详见其 [README](dsh-compaction-tuner/README.md) 中的 *安装行为变更*（Install behaviour change）。
+- `dsh-compaction-tuner` 会在内存中把显式覆盖应用到每个已挂载的 agent 预设；当调优器字段留空时，它会从子项移除该受管键。它不写入预设行，因此卸载后下一次启动即恢复各预设声明的值。已知过期键（`retainAs`、`quotePosition`、`compactionRetries`）会从已发现的已调优子项（包括修复后的 FAILED 子项）和保存的调优器行中清理。详见其 [README](dsh-compaction-tuner/README.zh.md) 中的 *安装行为变更*（Install behaviour change）。
 - `dsh-lead-agent-only-leads` 增加的预设在识别时读取会话**当前**运行的预设，而不是它的创建头：一个切换到或恢复到 **Lead 只负责带领** 的会话会直接受到约束，无需重启。安装该插件包本身仍需要重启一次 Host 以加载其补丁。
 - `dsh-subagent-on-right-sidebar` 默认在 Web 界面锁定子代理聊天。关闭时，每个子代理聊天窗口的原生输入框（聊天框）都会通过 DSH 原生输入框屏蔽注册表被禁用；原生 InputBar、其停靠区、页脚与消息历史仍保持挂载。模型选择器、Stop 与可能的排队/引导控件仍可用，审批/提问仍会出现，且当子代理聊天视图可用时，进度行仍可在右侧栏现有窗格中以标签页打开子会话（不新建窗格）。one-shot/unknown 子会话保留 DSH 的只读输入框。其插件详情页上的 **允许子代理聊天** 开关会即时清除与恢复屏蔽。这只是界面层级的锁定，不构成宿主/API 强制限制；详见其 [README](dsh-subagent-on-right-sidebar/README.zh.md)。
 
 ## 校验
 
-每个插件包都自带一个自足的 `verify.mjs`；不需要网络、服务器，也不需要运行中的 Host。把 `DSH_HARNESS_CHECKOUT` 指向一份 DSH 源码检出——它是跑出全绿的必要条件：compaction tuner 缺少它会直接报错，其余套件则通过它解析检出中的库。
+每个插件包都自带一个自足的 `verify.mjs`；不需要网络、服务器，也不需要运行中的 Host。把 `DSH_HARNESS_CHECKOUT` 指向一份 DSH 源码检出——它是跑出全绿的必要条件：compaction tuner 缺少它会直接报错（它通过该变量解析 schemastery 与已构建的 vendor Cordis/Loader 库），其余套件则通过它解析检出中的库。
 
 ```sh
 export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 
 node dsh-backend-restart/verify.mjs            # 18 checks passed
-node dsh-compaction-tuner/verify.mjs           # 78 passed, 0 failed, 0 skipped (78 checks)
+node dsh-compaction-tuner/verify.mjs           # 99 passed, 0 failed, 0 skipped (99 checks)
 node dsh-global-tps/verify.mjs                 # 64 checks passed
 node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
 node dsh-llm-api-call-tuning/verify.mjs        # 170 passed, 0 failed, 0 skipped (170 checks)
