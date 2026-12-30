@@ -691,7 +691,7 @@ function fakeHostContext(options = {}) {
  * Fake client root context with the seams the client half declares. Every
  * registration and disposal is recorded; `claim` behaves like the shipped
  * registry (throws for a missing kind or a refused address).
- * @param {{ language?: string, hasSubagentChat?: boolean, sessions?: object }} [options] - language, chat-type availability, and Session fixtures.
+ * @param {{ language?: string, hasSubagentChat?: boolean, sessions?: object, mountedSessionId?: string, refreshProjections?: (sessionId: string, ctx: object) => unknown }} [options] - language, chat-type availability, Session fixtures, the on-screen Session, and authoritative projections-read behavior.
  * @returns {object} the context double plus its recording state.
  */
 function fakeClientContext(options = {}) {
@@ -699,6 +699,11 @@ function fakeClientContext(options = {}) {
   const blocks = fakeComposerBlocks()
   const localeListeners = new Set()
   const tabTypeListeners = new Set()
+  const refreshProjectionsHandler = typeof options.refreshProjections === 'function' ? options.refreshProjections : undefined
+  let mountedSessionId = options.mountedSessionId
+  const mountedListeners = new Set()
+  let sidebarExpanded = options.sidebarExpanded === true
+  let sidebarActiveKind = options.sidebarActiveKind
   const state = {
     language: options.language ?? 'en',
     hasSubagentChat: options.hasSubagentChat !== false,
@@ -710,12 +715,28 @@ function fakeClientContext(options = {}) {
     disposers: [],
     claimCalls: [],
     openResources: [],
+    openTabs: [],
+    openTabFailure: null,
+    sidebarMountedReadThrows: options.sidebarMountedReadThrows === true,
     formNamespaces: [],
     form: fakeConfigForm(),
     injectionEntries: [],
     sessionList,
     blocks,
     tabTypeListenerCount: () => tabTypeListeners.size,
+    mountedListenerCount: () => mountedListeners.size,
+    refreshCalls: [],
+    sidebarState: () => ({ expanded: sidebarExpanded, activeKind: sidebarActiveKind }),
+  }
+  const mountedStore = {
+    getSnapshot() {
+      if (state.sidebarMountedReadThrows) throw new Error('sidebarRight.mounted unavailable')
+      return mountedSessionId
+    },
+    subscribe(listener) {
+      mountedListeners.add(listener)
+      return () => { mountedListeners.delete(listener) }
+    },
   }
   const ctx = {
     state,
@@ -725,6 +746,15 @@ function fakeClientContext(options = {}) {
     },
     setSessions(sessions) {
       sessionList.set(sessions)
+    },
+    setMounted(sessionId) {
+      if (mountedSessionId === sessionId) return
+      mountedSessionId = sessionId
+      for (const listener of [...mountedListeners]) listener()
+    },
+    setSidebarState(next = {}) {
+      if ('expanded' in next) sidebarExpanded = next.expanded === true
+      if ('activeKind' in next) sidebarActiveKind = next.activeKind
     },
     setSubagentChatAvailability(available) {
       state.hasSubagentChat = available
@@ -759,7 +789,18 @@ function fakeClientContext(options = {}) {
       },
     },
     conversation: { blocks },
-    sessions: { list: sessionList },
+    sessions: {
+      list: sessionList,
+      refreshProjections(sessionId) {
+        state.refreshCalls.push(sessionId)
+        if (refreshProjectionsHandler === undefined) return Promise.resolve()
+        try {
+          return Promise.resolve(refreshProjectionsHandler(sessionId, ctx))
+        } catch (error) {
+          return Promise.reject(error)
+        }
+      },
+    },
     slots: {
       inject(slot, callback) {
         state.injections.push(slot)
@@ -799,8 +840,21 @@ function fakeClientContext(options = {}) {
       },
     },
     sidebarRight: {
+      mounted: mountedStore,
       openResource(address, options) {
         state.openResources.push({ address, options })
+      },
+      openTab(kind, options) {
+        state.openTabs.push({ kind, options })
+        if (state.openTabFailure !== null) throw state.openTabFailure
+        sidebarExpanded = true
+        sidebarActiveKind = kind
+      },
+      isExpanded() {
+        return sidebarExpanded
+      },
+      active() {
+        return sidebarActiveKind === undefined ? undefined : { kind: sidebarActiveKind }
       },
     },
     configForms: {
@@ -840,12 +894,19 @@ function summary(id, fields = {}) {
   }
 }
 
-/** A `SessionListState` snapshot from catalogs and summaries. */
-function sessionsSnapshot(catalogs = {}, summaries = {}, phase = 'ready') {
+/**
+ * A `SessionListState` snapshot from catalogs and summaries.
+ * @param {object} [catalogs] - Session id -> catalog array or raw projection snapshot.
+ * @param {object} [summaries] - Session id -> summary.
+ * @param {string} [phase] - list arrival phase.
+ * @param {object} [projectionStates] - Session id -> explicit-read state for catalog-array entries (default `ready`).
+ * @returns {object} the list snapshot.
+ */
+function sessionsSnapshot(catalogs = {}, summaries = {}, phase = 'ready', projectionStates = {}) {
   const projectionsBySession = {}
   for (const [id, value] of Object.entries(catalogs)) {
     projectionsBySession[id] = Array.isArray(value)
-      ? { state: 'ready', values: { subagentCatalog: value } }
+      ? { state: projectionStates[id] ?? 'ready', values: { subagentCatalog: value } }
       : value
   }
   return { ids: Object.keys(summaries), byId: summaries, phase, projectionsBySession }
@@ -861,6 +922,37 @@ function blockList(entries) {
   const byId = {}
   for (const [id, fields] of Object.entries(entries)) byId[id] = summary(id, fields)
   return sessionsSnapshot({}, byId)
+}
+
+/**
+ * Session list for auto-show checks: ROOT with one direct catalog plus
+ * optional extra Session catalogs and summaries.
+ * @param {Array} entries - ROOT's direct catalog entries.
+ * @param {{ catalogs?: object, summaries?: object, root?: object, projectionState?: string }} [options] - extra Sessions, ROOT overrides, and ROOT's explicit-read state (default `ready`).
+ * @returns {object} the Session-list snapshot.
+ */
+function autoShowList(entries, options = {}) {
+  const catalogs = { [ROOT]: entries, ...(options.catalogs ?? {}) }
+  const summaries = {
+    [ROOT]: summary(ROOT, { title: 'Root conversation', ...(options.root ?? {}) }),
+    ...(options.summaries ?? {}),
+  }
+  const projectionStates = options.projectionState === undefined ? {} : { [ROOT]: options.projectionState }
+  return sessionsSnapshot(catalogs, summaries, 'ready', projectionStates)
+}
+
+/**
+ * One manually settled promise for deferred authoritative-read checks.
+ * @returns {{ promise: Promise<void>, resolve: () => void, reject: (error: Error) => void }} the deferred.
+ */
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((settle, fail) => {
+    resolve = settle
+    reject = fail
+  })
+  return { promise, resolve, reject }
 }
 
 /**
@@ -1509,7 +1601,7 @@ await check('the client dictionaries mirror the locale files exactly', () => {
 
 /* ══ 5. registration and disposal ═════════════════════════════════════════ */
 
-await check('apply registers one unique tab type with its guide entry and never auto-opens', () => {
+await check('apply registers one unique tab type with its guide entry and its auto-show observer', () => {
   const ctx = freshClientContext()
   assert.equal(ctx.state.tabTypes.length, 1, 'apply() must register exactly one tab type')
   const [type] = ctx.state.tabTypes
@@ -1531,8 +1623,14 @@ await check('apply registers one unique tab type with its guide entry and never 
   assert.equal(iconNode.type, 'svg')
   assert.equal(iconNode.props.width, 16)
   assert.equal(iconNode.props.height, 16)
-  assert.equal(clientSource.includes('.openTab('), false, 'the bundle must never open a tab on its own')
-  assert.equal(clientSource.includes('sidebarRight.mounted'), false, 'the bundle must not follow Session switches')
+  assert.match(clientSource, /sidebar\.openTab\(TAB_KIND\)/,
+    'auto-show must open the page through the right-Sidebar page API with this tab kind')
+  assert.ok(clientSource.includes('sidebarRight.mounted'),
+    'auto-show must follow the on-screen Session through sidebarRight.mounted')
+  assert.match(clientSource, /state === 'ready'/,
+    'auto-show must require the explicit authoritative projections state')
+  assert.ok(clientSource.includes('refreshProjections'),
+    'auto-show must request the authoritative projections read')
   assert.equal((clientSource.match(/sidebarRightTabs\.register/g) ?? []).length, 1, 'exactly one tab type is registered')
 })
 
@@ -1697,6 +1795,257 @@ await check('apply disposal removes the tab type, slots, composer blocks, and co
     assert.equal(ctx.state.blocks.getSnapshot(id), undefined, `owned block ${id} survived teardown`)
     assert.equal(ctx.state.blocks.subscriberCount(id), 0, `block-store subscription ${id} survived teardown`)
   }
+})
+
+/* ══ 5b. automatic page opening ═══════════════════════════════════════════ */
+
+await check('auto-show baselines the first authoritative catalog observation and opens once for a new direct main child', () => {
+  const mounted = freshClientContext({ sessions: autoShowList([entry('s-old')]), mountedSessionId: ROOT })
+  assert.equal(mounted.state.openTabs.length, 0, 'existing history at mount must not auto-open')
+  mounted.setSessions(autoShowList([entry('s-old'), entry('s-new')]))
+  assert.deepEqual(plain(mounted.state.openTabs), [{ kind: manifest.name }],
+    'the first new direct child must open this page once')
+  assert.deepEqual(plain(mounted.state.openResources), [], 'auto-show must not use openResource')
+  assert.deepEqual(mounted.state.sidebarState(), { expanded: true, activeKind: manifest.name })
+
+  const hydrated = freshClientContext({
+    sessions: sessionsSnapshot({}, { [ROOT]: summary(ROOT, { title: 'Root conversation' }) }),
+    mountedSessionId: ROOT,
+  })
+  hydrated.setSessions(autoShowList([entry('s-old')]))
+  assert.equal(hydrated.state.openTabs.length, 0, 'the first authoritative catalog observation after hydration is baseline only')
+  hydrated.setSessions(autoShowList([entry('s-old'), entry('s-new')]))
+  assert.deepEqual(plain(hydrated.state.openTabs), [{ kind: manifest.name }],
+    'a later new direct child still opens after the baseline')
+})
+
+await check('auto-show keeps cached catalogs provisional until an authoritative projections read is ready', async () => {
+  const emptyRead = deferred()
+  const cachedEmpty = freshClientContext({
+    sessions: autoShowList([], { projectionState: 'idle' }),
+    mountedSessionId: ROOT,
+    refreshProjections: () => emptyRead.promise,
+  })
+  assert.deepEqual(plain(cachedEmpty.state.refreshCalls), [ROOT],
+    'the watcher must request one authoritative read for a cached catalog')
+  assert.equal(cachedEmpty.state.openTabs.length, 0, 'a cached empty catalog must not open')
+  cachedEmpty.setSessions(autoShowList([entry('s-hist-a')], { projectionState: 'idle' }))
+  assert.equal(cachedEmpty.state.openTabs.length, 0, 'a stale cached superset must not open')
+  assert.equal(cachedEmpty.state.refreshCalls.length, 1,
+    'one authoritative read is requested per on-screen main Session visit')
+  cachedEmpty.setSessions(autoShowList([
+    entry('s-hist-a'), entry('s-hist-b'),
+  ], { projectionState: 'ready' }))
+  assert.equal(cachedEmpty.state.openTabs.length, 0,
+    'the first authoritative history catalog must be baseline only')
+  emptyRead.resolve()
+  await Promise.resolve()
+  assert.equal(cachedEmpty.state.openTabs.length, 0,
+    'settling the read must not turn historical ids into a launch')
+  cachedEmpty.setSessions(autoShowList([
+    entry('s-hist-a'), entry('s-hist-b'), entry('s-new'),
+  ], { projectionState: 'ready' }))
+  assert.deepEqual(plain(cachedEmpty.state.openTabs), [{ kind: manifest.name }],
+    'a genuine launch after the authoritative baseline must open')
+
+  const subsetRead = deferred()
+  const cachedSubset = freshClientContext({
+    sessions: autoShowList([entry('s-hist-a')], { projectionState: 'idle' }),
+    mountedSessionId: ROOT,
+    refreshProjections: () => subsetRead.promise,
+  })
+  assert.deepEqual(plain(cachedSubset.state.refreshCalls), [ROOT],
+    'the cached subset must also request the authoritative read')
+  assert.equal(cachedSubset.state.openTabs.length, 0, 'a cached subset must not open')
+  cachedSubset.setSessions(autoShowList([
+    entry('s-hist-a'), entry('s-hist-b'),
+  ], { projectionState: 'idle' }))
+  assert.equal(cachedSubset.state.openTabs.length, 0, 'a cached subset refresh must not open')
+  cachedSubset.setSessions(autoShowList([
+    entry('s-hist-a'), entry('s-hist-b'),
+  ], { projectionState: 'ready' }))
+  assert.equal(cachedSubset.state.openTabs.length, 0,
+    'the authoritative historical superset must be baseline only')
+  subsetRead.resolve()
+  await Promise.resolve()
+  cachedSubset.setSessions(autoShowList([
+    entry('s-hist-a'), entry('s-hist-b'), entry('s-new'),
+  ], { projectionState: 'ready' }))
+  assert.deepEqual(plain(cachedSubset.state.openTabs), [{ kind: manifest.name }],
+    'a genuine launch after the authoritative subset must open')
+
+  const seedReadDone = deferred()
+  const seedRead = freshClientContext({
+    sessions: autoShowList([], { projectionState: 'idle' }),
+    mountedSessionId: ROOT,
+    refreshProjections: (_sessionId, inner) => {
+      seedReadDone.promise.then(() => {
+        inner.setSessions(autoShowList([entry('s-seeded')], { projectionState: 'ready' }))
+      })
+      return seedReadDone.promise
+    },
+  })
+  seedReadDone.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(seedRead.state.openTabs.length, 0,
+    'the authoritative read that seeds the historical catalog must not open')
+  seedRead.setSessions(autoShowList([
+    entry('s-seeded'), entry('s-new'),
+  ], { projectionState: 'ready' }))
+  assert.equal(seedRead.state.openTabs.length, 1,
+    'a later launch on a Session seeded by the authoritative read must open')
+
+  const refused = freshClientContext({
+    sessions: autoShowList([], { projectionState: 'idle' }),
+    mountedSessionId: ROOT,
+    refreshProjections: () => Promise.reject(new Error('session projections unavailable')),
+  })
+  await Promise.resolve()
+  assert.equal(refused.state.openTabs.length, 0, 'a failed authoritative read must not open')
+  refused.setSessions(autoShowList([entry('s-cached-late')], { projectionState: 'idle' }))
+  assert.equal(refused.state.openTabs.length, 0,
+    'cached additions after a failed authoritative read must stay provisional')
+})
+
+await check('auto-show follows the on-screen Session, rebaselines on switches, and ignores background catalogs', () => {
+  const other = 's-other'
+  const withOther = (otherCatalog, rootCatalog = [entry('s-a-old')]) => autoShowList(rootCatalog, {
+    catalogs: { [other]: otherCatalog },
+    summaries: { [other]: summary(other, { title: 'Other conversation' }) },
+  })
+  const ctx = freshClientContext({ sessions: withOther([entry('s-other-old')]), mountedSessionId: ROOT })
+  assert.equal(ctx.state.openTabs.length, 0)
+
+  ctx.setSessions(withOther([entry('s-other-old'), entry('s-other-new')]))
+  assert.equal(ctx.state.openTabs.length, 0, 'a background Session launch must not open the on-screen page')
+
+  ctx.setMounted(other)
+  assert.equal(ctx.state.openTabs.length, 0, 'switching Sessions must baseline the arriving catalog')
+
+  ctx.setSessions(withOther(
+    [entry('s-other-old'), entry('s-other-new')],
+    [entry('s-a-old'), entry('s-a-new')],
+  ))
+  assert.equal(ctx.state.openTabs.length, 0, 'an off-screen main Session launch must not open')
+
+  ctx.setSessions(withOther(
+    [entry('s-other-old'), entry('s-other-new'), entry('s-other-next')],
+    [entry('s-a-old'), entry('s-a-new')],
+  ))
+  assert.deepEqual(plain(ctx.state.openTabs), [{ kind: manifest.name }],
+    'a launch in the Session now on screen must open')
+})
+
+await check('auto-show ignores nested child and teammate catalogs', () => {
+  const teammate = 's-team'
+  const listWith = nested => autoShowList([entry(teammate)], {
+    catalogs: { [teammate]: nested },
+    summaries: {
+      [teammate]: summary(teammate, { title: 'Team lead', parentId: ROOT, origin: 'subagent' }),
+    },
+  })
+  const ctx = freshClientContext({ sessions: listWith([]), mountedSessionId: ROOT })
+  ctx.setSessions(listWith([entry('s-nested')]))
+  assert.equal(ctx.state.openTabs.length, 0, 'a teammate or nested child launch must not open the main page')
+})
+
+await check('auto-show never opens on a sub-agent, side, or descriptor-identified Session on screen', () => {
+  const cases = [
+    ['s-child', summary('s-child', { title: 'Child', parentId: ROOT, origin: 'subagent' })],
+    ['s-side', summary('s-side', { title: 'Side chat', parentId: ROOT, origin: 'side' })],
+    ['s-ident', summary('s-ident', {
+      title: 'Identified child',
+      parentId: ROOT,
+      projectionValues: { subagent: { mode: 'continuable', label: 'Identified child', seq: 1 } },
+    })],
+  ]
+  for (const [id, row] of cases) {
+    const listFor = entries => sessionsSnapshot(
+      { [id]: entries },
+      { [ROOT]: summary(ROOT, { title: 'Root conversation' }), [id]: row },
+    )
+    const ctx = freshClientContext({ sessions: listFor([]), mountedSessionId: id })
+    ctx.setSessions(listFor([entry('s-new')]))
+    assert.equal(ctx.state.openTabs.length, 0, `${id} must not auto-open on a new child`)
+  }
+})
+
+await check('auto-show no-ops while this page is active and surfaces it when expanded or hidden', () => {
+  const active = freshClientContext({
+    sessions: autoShowList([entry('s-old')]),
+    mountedSessionId: ROOT,
+    sidebarExpanded: true,
+    sidebarActiveKind: manifest.name,
+  })
+  active.setSessions(autoShowList([entry('s-old'), entry('s-new')]))
+  assert.equal(active.state.openTabs.length, 0, 'an active expanded page must not be reopened or flashed')
+
+  const collapsed = freshClientContext({
+    sessions: autoShowList([entry('s-old')]),
+    mountedSessionId: ROOT,
+    sidebarExpanded: false,
+    sidebarActiveKind: manifest.name,
+  })
+  collapsed.setSessions(autoShowList([entry('s-old'), entry('s-new')]))
+  assert.equal(collapsed.state.openTabs.length, 1, 'a collapsed column with this page hidden must surface it')
+  assert.deepEqual(collapsed.state.sidebarState(), { expanded: true, activeKind: manifest.name })
+  collapsed.setSessions(autoShowList([entry('s-old'), entry('s-new'), entry('s-next')]))
+  assert.equal(collapsed.state.openTabs.length, 1, 'the page now visible must not be opened again')
+
+  const otherTab = freshClientContext({
+    sessions: autoShowList([entry('s-old')]),
+    mountedSessionId: ROOT,
+    sidebarExpanded: true,
+    sidebarActiveKind: 'files',
+  })
+  otherTab.setSessions(autoShowList([entry('s-old'), entry('s-new')]))
+  assert.equal(otherTab.state.openTabs.length, 1, 'another active sidebar tab must not be mistaken for this page')
+})
+
+await check('one emission with several new direct children opens once; later launches while visible do not reopen', () => {
+  const ctx = freshClientContext({ sessions: autoShowList([entry('s-held')]), mountedSessionId: ROOT })
+  ctx.setSessions(autoShowList([
+    entry('s-held'), entry('s-p1'), entry('s-p2'), entry('s-p3'),
+  ]))
+  assert.deepEqual(plain(ctx.state.openTabs), [{ kind: manifest.name }],
+    'parallel launches in one emission must open this page once')
+  ctx.setSessions(autoShowList([
+    entry('s-held'), entry('s-p1'), entry('s-p2'), entry('s-p3'), entry('s-p4'),
+  ]))
+  assert.equal(ctx.state.openTabs.length, 1, 'a later launch while the page is visible must not reopen it')
+})
+
+await check('auto-show drops its subscriptions on disposal and contains watcher failures', () => {
+  const ctx = freshClientContext({ sessions: autoShowList([entry('s-held')]), mountedSessionId: ROOT })
+  assert.equal(ctx.state.mountedListenerCount(), 1, 'the watcher must follow the on-screen Session')
+  for (const dispose of ctx.state.disposers) dispose()
+  assert.equal(ctx.state.mountedListenerCount(), 0, 'the mounted subscription survived teardown')
+  assert.equal(ctx.state.sessionList.listenerCount(), 0, 'the Session-list subscription survived teardown')
+  ctx.setSessions(autoShowList([entry('s-held'), entry('s-late')]))
+  assert.equal(ctx.state.openTabs.length, 0, 'a disposed watcher must not open the page')
+
+  const failing = freshClientContext({ sessions: autoShowList([entry('s-held')]), mountedSessionId: ROOT })
+  failing.state.openTabFailure = new Error('sidebarRight: no session surface is mounted')
+  assert.doesNotThrow(() => {
+    failing.setSessions(autoShowList([entry('s-held'), entry('s-fail')]))
+  })
+  assert.equal(failing.state.openTabs.length, 1, 'the failed open must not be retried')
+  failing.state.openTabFailure = null
+  assert.doesNotThrow(() => {
+    failing.setSessions(autoShowList([entry('s-held'), entry('s-fail'), entry('s-retry')]))
+  })
+  assert.equal(failing.state.openTabs.length, 2, 'the watcher must recover for a later launch')
+
+  let broken
+  assert.doesNotThrow(() => {
+    broken = freshClientContext({
+      sessions: autoShowList([entry('s-held')]),
+      mountedSessionId: ROOT,
+      sidebarMountedReadThrows: true,
+    })
+  })
+  assert.equal(broken.state.registered.length, 4, 'plugin registrations must survive a failing mounted source')
 })
 
 /* ══ 6. rendered data ═════════════════════════════════════════════════════ */
@@ -2842,8 +3191,7 @@ await check('unrelated list emissions skip per-target block work while foreign o
 await check('the client bundle has no DOM hacks, polling, or click interception beyond guarded page visibility', () => {
   for (const needle of [
     'document.', 'querySelector', 'innerHTML', 'outerHTML',
-    'dangerouslySetInnerHTML', 'fetch(', 'XMLHttpRequest', 'openSession', '.openTab(',
-    'sidebarRight.mounted', 'setTimeout(',
+    'dangerouslySetInnerHTML', 'fetch(', 'XMLHttpRequest', 'openSession', 'setTimeout(',
   ]) {
     assert.equal(clientSource.includes(needle), false, `client.js must not contain ${needle}`)
   }
@@ -2885,6 +3233,9 @@ await check('README files and metadata describe the progress tab, native compose
     'name · captured title', 'cross-plugin', 'never localized',
     'status dot', 'tooltip', 'role="img"', 'data-dsors-state', 'Active', 'Inactive',
     'Row state dots', 'Running', 'Done', 'Idle', 'External', 'Done/Idle/External',
+    'Automatic opening', 'Baseline first', 'ctx.sidebarRight.mounted',
+    'ctx.sidebarRight.active()', 'ctx.sidebarRight.openTab', 'open-but-hidden',
+    'Authoritative catalog only', 'refreshProjections', 'cached list hint',
   ]) {
     assert.ok(readme.includes(needle), `README.md is missing "${needle}"`)
   }
@@ -2908,9 +3259,16 @@ await check('README files and metadata describe the progress tab, native compose
     '名称 · 捕获标题', '跨插件', '不本地化',
     '状态圆点', '工具提示', '无障碍标签', 'role="img"', 'data-dsors-state', '运行中', '未运行',
     '行状态圆点', '已完成/空闲/外部',
+    '自动打开', '基线优先', 'ctx.sidebarRight.mounted', 'ctx.sidebarRight.active()',
+    'ctx.sidebarRight.openTab', '已打开但隐藏',
+    '仅使用权威目录', 'refreshProjections', '缓存列表提示',
   ]) {
     assert.ok(readmeZh.includes(needle), `README.zh.md is missing "${needle}"`)
   }
+  assert.equal(readme.includes('never opens a tab on its own'), false,
+    'README.md still claims the bundle never opens a tab on its own')
+  assert.equal(readmeZh.includes('标签页始终需要用户显式打开'), false,
+    'README.zh.md still claims the tab is always explicitly opened')
   for (const needle of [
     'Sub-agent progress', 'right Sidebar', 'sub-agent chat', 'plugin detail page',
     'Allow sub-agent chat', 'defaults off', 'UI-level lock only', 'Esc-Esc',
@@ -2927,6 +3285,8 @@ await check('README files and metadata describe the progress tab, native compose
     'One-shot/unknown child chats still use DSH',
     'Turning the switch on clears the blocks live',
     'Turning the bundle off removes the tab type, its composer blocks',
+    'opens or surfaces itself in the right Sidebar', 'authoritative projections read',
+    'cached or hydrated historical catalogs', 'auto-show watcher',
     'agent name first', 'sub-agent chat tab titles also lead with the agent name',
     'extra chat-tab title cell',
     'status dot', 'tooltip', 'Active', 'Inactive',
@@ -2945,6 +3305,8 @@ await check('README files and metadata describe the progress tab, native compose
     '模型选择器仍可交互', '运行中 Stop 仍可用', '排队/引导控件',
     'one-shot/unknown 子会话仍使用 DSH', '开启该开关会即时清除屏蔽',
     '停用插件包会移除该标签类型、其输入框屏蔽与设置单元格',
+    '该页面还会在右侧栏自动打开或显示自身', '显式权威投影读取',
+    '缓存中或历史水合得到的旧目录', '自动显示监视器',
     '优先显示代理名称', '子代理聊天标签页标题也会先显示代理名称',
     '额外的聊天标签页标题单元格',
     '状态圆点', '工具提示', '无障碍标签', '运行中', '未运行',
@@ -2952,6 +3314,8 @@ await check('README files and metadata describe the progress tab, native compose
   ]) {
     assert.ok(localeZh.meta.description.includes(needle), `zh meta.description is missing "${needle}"`)
   }
+  assert.ok(manifest.description.includes('auto-opens'),
+    'package.json description must mention automatic opening')
 })
 
 await check('CONTRACT.md freezes the identities, config, settings cell, and native composer block', () => {
@@ -2988,9 +3352,15 @@ await check('CONTRACT.md freezes the identities, config, settings cell, and nati
     'group.active', 'group.idle', 'two-state', 'Active', 'Inactive',
     'data-dsors-dot', 'dsors-dot-done', 'state.running', 'state.done', 'state.idle',
     'state.external', 'Done/Idle/External',
+    'Auto-show sources', 'Auto-show authority', 'Auto-show baseline', 'Auto-show trigger',
+    'Auto-show main Session', 'Auto-show open API', 'Auto-show already shown',
+    'createSubagentPageAutoShow', 'ctx.sidebarRight.mounted',
+    'ctx.sidebarRight.openTab', 'ctx.sessions.refreshProjections',
   ]) {
     assert.ok(contract.includes(needle), `CONTRACT.md is missing "${needle}"`)
   }
+  assert.equal(contract.includes('No `openTab`, `mounted` subscription'), false,
+    'CONTRACT.md still claims there is no openTab or mounted subscription')
 })
 
 /* ══ summary ══════════════════════════════════════════════════════════════ */

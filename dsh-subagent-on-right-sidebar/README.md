@@ -31,9 +31,12 @@ Its Client half renders the keyed `plugins.bundle.config` settings cell, reads t
 status through `useSessionStatus`; the extra chat tab title cell also reads
 `useTabInfo`'s `tab.contentId`/`tab.title` and the parent catalog's names
 through `useSessions`. It owns the native composer blocks for sub-agent
-Sessions. Uninstalling the bundle removes the tab type, both title cells, the
-settings cell, and its composer blocks, and leaves every Session and sub-agent
-untouched.
+Sessions, and its client-only auto-show watcher opens or surfaces the progress
+page when the main agent launches a direct sub-agent in the on-screen main
+Session, after an explicit authoritative projections read establishes the
+baseline; see [Automatic opening](#automatic-opening). Uninstalling the bundle
+removes the tab type, both title cells, the settings cell, its composer blocks,
+and the auto-show watcher, and leaves every Session and sub-agent untouched.
 The lock is a **UI-level lock only**, not a security boundary: see
 [Limitations](#limitations).
 
@@ -45,8 +48,9 @@ intercept its row clicks or register a Session-panel activity.
 - **Progress tab:** open the right Sidebar's guide and choose **Sub-agent
   progress**. The entry is session-scoped: the tab lists the sub-agents of the
   Session on screen, in the same right Sidebar the Files, Terminal, and
-  sub-agent chat tabs use. Adding the tab is always explicit; the bundle never
-  opens a tab on its own.
+  sub-agent chat tabs use. The page also opens or surfaces itself when the main
+  agent launches a direct sub-agent in the on-screen main Session; see
+  [Automatic opening](#automatic-opening).
 - **Chat setting:** open the Plugins page, choose **Sub-agent progress and
   chat**, then use the **Sub-agent chat** section's **Allow sub-agent chat**
   switch. It is off by default and applies to every sub-agent chat window in this
@@ -61,6 +65,44 @@ intercept its row clicks or register a Session-panel activity.
   (`name · captured title`), or the captured title when no name resolves.
   The bundle contributes only this title cell; see
   [Child-chat tab title](#child-chat-tab-title).
+
+## Automatic opening
+
+The auto-show watcher is client-only and event-driven; it owns no route,
+polling loop, or Session state.
+
+- **Authoritative catalog only.** A catalog is launch evidence only while the
+  Session's projection snapshot reports `state: 'ready'`. DSH sets that state
+  after an explicit `ctx.sessions.refreshProjections(sessionId)` read seeds a
+  sequenced baseline; a cached list hint leaves the state `idle` (or loading),
+  so a stale cached catalog can neither become the baseline nor look like a
+  launch. On each on-screen main Session visit, the watcher requests that
+  one-shot read once when the state is not ready, ignores every emission until
+  it settles `ready`, and never polls.
+- **Baseline first.** For each on-screen main Session, the first authoritative
+  `subagentCatalog` (an array, including an empty one) is recorded as the
+  baseline and opens nothing; until an authoritative array is observed the
+  watcher waits. Initial mount and every Session switch do the same, so
+  stale/cached catalogs, history hydration, page reload, and plugin reload
+  never look like launches.
+- **Launch trigger.** A direct child id in the on-screen Session's own catalog
+  that is new since the baseline is a main-agent launch. Several new ids in one
+  list emission open once. Catalog additions inside a child (nested launches or
+  teammates' launches) and additions in Sessions that are not on screen are
+  ignored.
+- **Only for a main Session.** The on-screen Session must have a list row
+  whose `origin` is neither `subagent` nor `side` and whose
+  `projectionValues.subagent` identity is null/absent. A sub-agent, side-chat,
+  or descriptor-identified Session on screen never auto-opens.
+- **Already active is a no-op.** The page counts as shown only while the right
+  Sidebar is expanded and `ctx.sidebarRight.active()` names this tab's kind
+  (`dsh-subagent-on-right-sidebar`). Otherwise the watcher calls
+  `ctx.sidebarRight.openTab('dsh-subagent-on-right-sidebar')` once for the
+  emission: a collapsed column expands, and the page becomes the active tab
+  (revealed if it is already open in the target pane, or added otherwise), so
+  an open-but-hidden page surfaces. An `openTab` failure is contained and is
+  not retried for that emission. No DOM focus, storage, or layout internals are
+  read or written.
 
 ## What it shows
 
@@ -190,6 +232,14 @@ is event-driven:
   off/on state, localized reason, or a target block store changes. Target
   block stores stay subscribed so foreign overwrites are observed and kept,
   and the plugin's block is reasserted after a foreign clear.
+- **Auto-show budget.** The watcher adds two event subscriptions,
+  `ctx.sidebarRight.mounted` and `ctx.sessions.list`, plus at most one one-shot
+  `ctx.sessions.refreshProjections` read per on-screen main Session visit while
+  the list's projection state is not `ready`. On each list emission it reads
+  only that state, the on-screen Session's row identity, and its direct catalog ids
+  (O(direct children)); it never reads child catalogs, renders, or starts a
+  timer, and it calls `ctx.sidebarRight.openTab` only when new direct ids
+  appear while this page is not already active in the expanded column.
 - **Outside the bundle.** Native Session-list/status rebuilds that trigger
   emissions, React reconciliation, DOM/paint, and browser GC remain outside the
   plugin's control. The figures below are plugin-side only from a hermetic Node
@@ -381,7 +431,14 @@ list origin and descriptor projection (including team members, one-shot
 children, main/side Sessions, and null identities), chat-on clearing, foreign
 blocks preserved across overwrite, Session removal and unload, Session-list
 additions/removals/identity changes, the no-op path for unrelated list
-emissions while foreign blocks still reassert, live config and locale updates, and the
+emissions while foreign blocks still reassert, live config and locale updates,
+the auto-show watcher (cached empty/subset catalogs kept provisional until the
+authoritative `refreshProjections` read is `ready`, authoritative hydration
+baseline, new direct main-child open, one open for parallel ids,
+background-Session and nested/teammate isolation, subagent/side/descriptor
+on-screen suppression, active-page no-op, collapsed and other-tab surfacing,
+teardown, and contained `openTab`/mounted-source/projection-read failures), and
+the
 structural check that the bundle registers no composer, history, content, input
 dock, or footer slot and no custom composer/footer component. A live Host,
 profile installation, and browser rendering are the installer's checks, not
@@ -394,7 +451,7 @@ this file's.
 | `package.json` | Bundle manifest (`dsh.bundle.patch`, `dsh.client`) and exports |
 | `cordis.patch.yml` | One inserted Host row named after the package; seeds no config |
 | `index.js` | Shared volatile Host `Config` (`allowSubagentChat`, default `false`) and guarded automatic settings-page suppression |
-| `client.js` | Tab type, guide entry, keyed body/title/settings slots plus the shipped chat tab title cell, data derivation, row-open policy, native composer-block controller, styles |
+| `client.js` | Tab type, guide entry, keyed body/title/settings slots plus the shipped chat tab title cell, data derivation, row-open policy, auto-show watcher, native composer-block controller, styles |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager metadata and dictionary source of truth |
 | `docs/DETAIL.md`, `docs/DETAIL.zh.md`, `docs/preview.svg` | Single-image detail documents |
 | `icon.svg` | Plugin icon |
@@ -429,6 +486,25 @@ this file's.
   first sync can be briefly interactive; opening a child from this panel
   pre-blocks it through the row-open hook. The bundle adds no DOM input
   interception and claims no stronger guarantee.
+- **Automatic opening is conservative and client-observed.** The watcher acts
+  only on a catalog whose projection state is `ready`. Until the one-shot
+  explicit projections read settles ready, cached/provisional catalogs neither
+  seed the baseline nor open. The first authoritative catalog for each
+  on-screen main Session is only a baseline, so a launch whose catalog lands
+  before that read completes is treated as baseline and not opened. A read
+  that settles `error` or `migration-required` leaves auto-show off for that
+  on-screen visit. Launches in off-screen Sessions are ignored; a failed
+  `openTab` is not retried for that emission. The watcher opens only when the
+  on-screen Session has a list row and is a main Session. It finds launches
+  from the Session list's catalog projection, not from the Host's
+  `subagent/start` event, which is not forwarded to the browser.
+- **Auto-show uses the sidebar's page placement.** When the page is not the
+  active tab of the expanded right Sidebar, a launch calls `openTab`, which
+  expands the column and makes this page the active tab of the target docked
+  pane, swapping away another active sidebar tab; there is no background-open
+  operation. A page open in another pane of a split layout, or in a floating
+  pane while the column is collapsed, is not recognised as the active/visible
+  page and can be opened again in the target pane; DSH dedupes pages per pane.
 - The panel only sees catalogs, timing, token usage, and status that the Client
   already holds. A branch whose child projection state is `error` or
   `migration-required`, or whose child summary has

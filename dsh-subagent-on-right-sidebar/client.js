@@ -1,7 +1,9 @@
 /**
  * Client half of dsh-subagent-on-right-sidebar: a session-scoped
- * "Sub-agent progress" page in the right Sidebar, a default-off Web-UI-wide
- * sub-agent chat lock, and the lock's settings cell.
+ * "Sub-agent progress" page in the right Sidebar that also opens or surfaces
+ * itself when the main agent launches a direct sub-agent in the on-screen main
+ * Session, a default-off Web-UI-wide sub-agent chat lock, and the lock's
+ * settings cell.
  *
  * WHY a tab and not a host store
  * Every fact the page shows is already in the Client's existing `sessions`
@@ -61,6 +63,19 @@
  * (or focuses an already-open child tab), never a new pane; rows render
  * read-only only when the shipped type is unavailable or the address is local
  * to no Session.
+ *
+ * AUTOMATIC OPENING
+ * A client-only, event-driven watcher follows `ctx.sidebarRight.mounted` and
+ * `ctx.sessions.list`. It arms only after the on-screen main Session's
+ * projection snapshot is `state: 'ready'`, which DSH sets after an explicit
+ * `ctx.sessions.refreshProjections(sessionId)` read seeds a sequenced
+ * (authoritative) baseline; cached list hints leave the state `idle` and are
+ * ignored. The watcher requests that one-shot read once per on-screen main
+ * Session visit when needed, baselines the first authoritative direct
+ * `subagentCatalog` observation, and opens or surfaces this page through
+ * `ctx.sidebarRight.openTab` once for later new direct ids. It never reads
+ * child catalogs, never opens for provisional/historical catalogs, and never
+ * polls.
  *
  * SETTINGS CELL
  * The keyed `plugins.bundle.config` cell (form namespace = row id
@@ -658,6 +673,228 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
         }
       }
       return { canOpen, open };
+    }
+
+    /**
+     * Open the progress page when the main agent launches a direct sub-agent
+     * in the Session on screen. The watcher is event-driven: it follows
+     * `sidebarRight.mounted` and `sessions.list` and never polls.
+     *
+     * Authority: a catalog drives the watcher only while the Session's
+     * projection snapshot is `state: 'ready'`. DSH sets that state after an
+     * explicit `sessions.refreshProjections(sessionId)` read seeds a sequenced
+     * baseline; a cached list hint leaves the state `idle` (or loading), so a
+     * stale cached catalog can neither establish the baseline nor look like a
+     * launch. For each on-screen main Session visit the watcher requests that
+     * one-shot read once when the state is not ready, ignores every emission
+     * until it settles `ready`, and opens nothing for a read that settles
+     * `error` or `migration-required`.
+     *
+     * Baseline: for each on-screen main Session, the first authoritative
+     * `subagentCatalog` observation (an array, including an empty one) serves
+     * only as the baseline and opens nothing. This applies at initial mount
+     * and at every Session switch, so history hydration, page reload, and
+     * plugin reload never look like launches. A launch that lands before the
+     * first authoritative observation is part of that baseline and is not
+     * opened. Until an authoritative catalog array is observed the watcher
+     * waits.
+     *
+     * Launch: one or more direct child ids in the on-screen Session's own
+     * catalog that were not in the baseline. Children's catalogs (nested
+     * launches and teammates' launches) never trigger. The on-screen Session
+     * itself must be a main Session: its list row exists, its `origin` is
+     * neither `'subagent'` nor `'side'`, and its `projectionValues.subagent`
+     * identity is null/absent.
+     *
+     * Visibility: this page counts as already active/visible only while the
+     * right Sidebar is expanded and `sidebarRight.active()` names this tab's
+     * kind. Otherwise one launch emission calls `sidebarRight.openTab(TAB_KIND)`
+     * once, which expands the column and reveals or creates the page. A page
+     * that is open but hidden therefore surfaces. A page open only in another
+     * pane of a split layout is not visible to this check and may be opened
+     * again in the target pane, because DSH dedupes pages per pane.
+     *
+     * @param {{ mounted?: object, list?: object, sidebar?: object, refreshProjections?: (sessionId: string) => Promise<unknown> }} [options] - the on-screen Session observable, the Session-list snapshot store, the right-Sidebar service, and the Session service's one-shot authoritative projections read.
+     * @returns {() => void} disposer that unsubscribes both observations and makes later notifications inert.
+     */
+    function createSubagentPageAutoShow(options = {}) {
+      const mounted = options.mounted;
+      const list = options.list;
+      const sidebar = options.sidebar;
+      const refreshProjections = typeof options.refreshProjections === 'function' ? options.refreshProjections : undefined;
+      let disposed = false;
+      let screenId;
+      let baseline = null;
+      let armed = false;
+      let refreshRequested = false;
+      let stopMounted = null;
+      let stopList = null;
+
+      /**
+       * Read one source snapshot without letting a source failure escape.
+       * @param {object | undefined} source - observable snapshot source.
+       * @returns {*} the snapshot, or undefined when unavailable.
+       */
+      function snapshotOf(source) {
+        if (source === null || source === undefined || typeof source.getSnapshot !== 'function') return undefined;
+        try { return source.getSnapshot(); } catch (_unavailable) { return undefined; }
+      }
+
+      /**
+       * Direct catalog child ids of one Session, or null until a catalog array
+       * has been observed. Entries need a nonblank string id.
+       * @param {object} sessions - `SessionListState` snapshot.
+       * @param {string} sessionId - catalog owner.
+       * @returns {Set<string> | null} direct child ids, or null before observation.
+       */
+      function directChildIds(sessions, sessionId) {
+        const entries = sessions?.projectionsBySession?.[sessionId]?.values?.subagentCatalog;
+        if (!Array.isArray(entries)) return null;
+        const ids = new Set();
+        for (const entry of entries) {
+          if (entry !== null && entry !== undefined && typeof entry.id === 'string' && entry.id !== '') ids.add(entry.id);
+        }
+        return ids;
+      }
+
+      /**
+       * Whether the on-screen Session row identifies a main Session.
+       * @param {object} sessions - `SessionListState` snapshot.
+       * @param {string} sessionId - on-screen Session.
+       * @returns {boolean} whether it is a main Session.
+       */
+      function isMainSession(sessions, sessionId) {
+        const summary = sessions?.byId?.[sessionId];
+        if (summary === null || summary === undefined || typeof summary !== 'object') return false;
+        if (summary.origin === 'subagent' || summary.origin === 'side') return false;
+        const identity = summary.projectionValues?.subagent;
+        return identity === null || identity === undefined;
+      }
+
+      /**
+       * Whether the list's explicit-read state marks this Session's projection
+       * values as authoritative. DSH only sets `ready` after an explicit
+       * projections read seeds a sequenced baseline; cached list hints leave
+       * the state `idle` (or loading), so they can never establish the launch
+       * baseline.
+       * @param {object} sessions - `SessionListState` snapshot.
+       * @param {string} sessionId - catalog owner.
+       * @returns {boolean} whether the authoritative read has settled ready.
+       */
+      function projectionsReady(sessions, sessionId) {
+        return sessions?.projectionsBySession?.[sessionId]?.state === 'ready';
+      }
+
+      /**
+       * Request the one-shot authoritative projections read for one on-screen
+       * main Session visit. Errors and rejections are contained; the watcher
+       * stays disarmed (never opens) until a read settles `ready`.
+       * @param {string} sessionId - on-screen main Session.
+       */
+      function requestProjections(sessionId) {
+        if (refreshProjections === undefined) return;
+        try {
+          const pending = refreshProjections(sessionId);
+          if (pending !== null && pending !== undefined && typeof pending.then === 'function') {
+            pending.then(() => {
+              if (!disposed) observe();
+            }, () => {
+              if (!disposed) observe();
+            });
+          }
+        } catch (_unavailable) {}
+      }
+
+      /**
+       * Whether this page is already the expanded column's active tab.
+       * @returns {boolean} whether no open call is needed.
+       */
+      function isPageShown() {
+        if (sidebar === null || sidebar === undefined) return false;
+        if (typeof sidebar.isExpanded !== 'function' || typeof sidebar.active !== 'function') return false;
+        try {
+          if (sidebar.isExpanded() !== true) return false;
+          const active = sidebar.active();
+          return active !== null && active !== undefined && active.kind === TAB_KIND;
+        } catch (_unavailable) {
+          return false;
+        }
+      }
+
+      /** Observe both sources; every failure is contained so boot and UI survive. */
+      function observe() {
+        try {
+          if (disposed) return;
+          const sessions = snapshotOf(list);
+          const mountedId = snapshotOf(mounted);
+          if (mountedId !== screenId) {
+            screenId = mountedId;
+            baseline = null;
+            armed = false;
+            refreshRequested = false;
+          }
+          if (screenId === undefined || screenId === null || sessions === undefined || sessions === null) return;
+          if (!isMainSession(sessions, screenId)) return;
+          if (!projectionsReady(sessions, screenId)) {
+            if (!refreshRequested) {
+              refreshRequested = true;
+              requestProjections(screenId);
+            }
+            return;
+          }
+          const ids = directChildIds(sessions, screenId);
+          if (ids === null) return;
+          if (!armed) {
+            armed = true;
+            baseline = ids;
+            return;
+          }
+          let launched = false;
+          for (const id of ids) {
+            if (!baseline.has(id)) {
+              launched = true;
+              break;
+            }
+          }
+          baseline = ids;
+          if (!launched || isPageShown()) return;
+          try { sidebar.openTab(TAB_KIND); } catch (_unavailable) {}
+        } catch (_unavailable) {}
+      }
+
+      /**
+       * Subscribe where available; a missing or failing source leaves a no-op
+       * disposer.
+       * @param {object | undefined} source - observable snapshot source.
+       * @returns {() => void} unsubscribe callback.
+       */
+      function follow(source) {
+        if (source === null || source === undefined || typeof source.subscribe !== 'function') return () => {};
+        try {
+          const stop = source.subscribe(observe);
+          return typeof stop === 'function' ? stop : () => {};
+        } catch (_unavailable) {
+          return () => {};
+        }
+      }
+
+      observe();
+      stopMounted = follow(mounted);
+      stopList = follow(list);
+      return function dispose() {
+        if (disposed) return;
+        disposed = true;
+        const stops = [stopMounted, stopList];
+        stopMounted = null;
+        stopList = null;
+        for (const stop of stops) {
+          if (typeof stop !== 'function') continue;
+          try { stop(); } catch (_unavailable) {}
+        }
+        baseline = null;
+        armed = false;
+        refreshRequested = false;
+      };
     }
 
     /**
@@ -1381,10 +1618,13 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
       inject: ['conversation', 'sessions', 'uiSession', 'uiSession:sessionStatus', 'slots', 'locale', 'sidebarRightTabs', 'sidebarRight', 'configForms'],
       /**
        * Register dictionaries, the unique tab type with its guide entry, the
-       * native-composer block effect, the keyed body/title/settings slots, and
-       * the extra title cell for the shipped chat definition. No auto-open,
-       * polling loop, or DOM input interception; the body adds one guarded
-       * visibilitychange listener solely to pause its elapsed clock.
+       * auto-show effect, the native-composer block effect, the keyed
+       * body/title/settings slots, and the extra title cell for the shipped
+       * chat definition. The auto-show watcher follows the on-screen Session
+       * and its authoritative projection catalog, then opens or surfaces this
+       * page for a new direct sub-agent launch; it adds no polling loop or DOM
+       * input interception, and the body adds one guarded visibilitychange
+       * listener solely to pause its elapsed clock.
        * @param {object} ctx - the client root context.
        * @param {object} [config] - the row's shared Config refs; `allowSubagentChat`
        *   is a live SyncedConfigRef<boolean | undefined>, absent/undefined meaning
@@ -1429,6 +1669,30 @@ button.dsors-row:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(
             if (preblockChild !== null) preblockChild(address);
           },
         });
+
+        // Auto-show: open or reveal this page when the main agent launches a
+        // direct sub-agent in the on-screen Session. The watcher owns no slot
+        // and no Session state; it only follows the on-screen Session and its
+        // durable catalog, requests one authoritative projections read per
+        // on-screen main Session visit when the list has no ready state yet,
+        // and its setup errors never fail boot.
+        ctx.effect(() => {
+          try {
+            const sessionsService = ctx.sessions;
+            const refreshProjections = sessionsService !== null && sessionsService !== undefined
+              && typeof sessionsService.refreshProjections === 'function'
+              ? (sessionId) => sessionsService.refreshProjections(sessionId)
+              : undefined;
+            return createSubagentPageAutoShow({
+              mounted: ctx.sidebarRight.mounted,
+              list: ctx.sessions.list,
+              sidebar: ctx.sidebarRight,
+              refreshProjections,
+            });
+          } catch (_unavailable) {
+            return () => {};
+          }
+        }, 'dsh-subagent-on-right-sidebar: auto-show');
 
         // The lock is a native composer block, not a slot takeover. It follows
         // the shared Session list (including catalog-only and retained sub-agent

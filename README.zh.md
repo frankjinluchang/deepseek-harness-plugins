@@ -12,7 +12,7 @@
 | `dsh-lead-agent-only-leads` | 增加 **Lead 只负责带领**预设——一个把每项工作都委派出去、从不等待 teammate 的 Team Lead——外加执行工具限制的 host 插件。 | 会话预设选择器（预设）；工具开关在 插件 → **Lead 只负责带领** 详情页 | [English](dsh-lead-agent-only-leads/README.md) · [中文](dsh-lead-agent-only-leads/README.zh.md) |
 | `dsh-llm-api-call-tuning` | 插件详情页上的一个页面，统一管理每个已激活模型提供方路由的模型请求重试策略——重试模式、最大重试次数、退避延迟、抖动与可重试错误码——以及按路由生效的提供方超时（流空闲、SDK 请求、文件 API）与所有提供方、联网搜索和 HTTP MCP 服务器共用的两个进程级 HTTP 抓取超时。 | 插件 → **LLM API 调用调优** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-llm-api-call-tuning/README.md) · [中文](dsh-llm-api-call-tuning/README.zh.md) |
 | `dsh-session-archiver` | 增加一个 Web 界面的 **会话归档** 页面，管理 DSH 原生的归档标记：多选与批量归档、按时间选择（默认 30 天）、搜索与恢复。 | 插件 → **会话归档** 详情页（按包名键控的 `plugins.bundle.config` 单元格） | [English](dsh-session-archiver/README.md) · [中文](dsh-session-archiver/README.zh.md) |
-| `dsh-subagent-on-right-sidebar` | 增加一个会话级的右侧栏 **子代理进度** 标签页，递归列出当前会话的子代理（每行以代理名称和任务描述开头，并显示实时状态、已用时间与 Token 用量），在子代理聊天标签页标题中优先显示代理名称，并为 Web 界面提供**默认关闭、覆盖整个 Web 界面的子代理聊天锁定**：**允许子代理聊天** 关闭时，本 Web 界面通过 DSH 原生输入框屏蔽注册表，禁用每个子代理聊天窗口（主视图、右侧栏子会话、agent-team 会话）的原生输入框（聊天框），同时保留原生 InputBar、其停靠区、页脚与消息历史；不会隐藏消息历史，且当子代理聊天视图可用时，进度行仍可在右侧栏现有窗格中以标签页打开子会话。模型选择器、Stop 与可能的排队/引导控件仍可用；审批/提问与 Esc-Esc 停止仍可用，one-shot/unknown 子会话保留 DSH 的只读输入框。开启设置会即时清除屏蔽。仅界面层级锁定，不构成宿主/API 强制限制。 | 右侧栏引导 → **子代理进度** 标签页；插件 → **子代理进度与聊天** 详情页 → **子代理聊天** 设置 | [English](dsh-subagent-on-right-sidebar/README.md) · [中文](dsh-subagent-on-right-sidebar/README.zh.md) |
+| `dsh-subagent-on-right-sidebar` | 增加一个会话级的右侧栏 **子代理进度** 标签页，递归列出当前会话的子代理（每行以代理名称和任务描述开头，并显示实时状态、已用时间与 Token 用量），在子代理聊天标签页标题中优先显示代理名称；当主代理在屏幕当前的主会话中启动直接子代理时，页面也会自动打开或显示自身（权威基线优先：缓存/历史水合的旧目录以及首次权威投影读取之前的启动不会打开页面；后台会话与嵌套/队友的启动被忽略），并为 Web 界面提供**默认关闭、覆盖整个 Web 界面的子代理聊天锁定**：**允许子代理聊天** 关闭时，本 Web 界面通过 DSH 原生输入框屏蔽注册表，禁用每个子代理聊天窗口（主视图、右侧栏子会话、agent-team 会话）的原生输入框（聊天框），同时保留原生 InputBar、其停靠区、页脚与消息历史；不会隐藏消息历史，且当子代理聊天视图可用时，进度行仍可在右侧栏现有窗格中以标签页打开子会话。模型选择器、Stop 与可能的排队/引导控件仍可用；审批/提问与 Esc-Esc 停止仍可用，one-shot/unknown 子会话保留 DSH 的只读输入框。开启设置会即时清除屏蔽。仅界面层级锁定，不构成宿主/API 强制限制。 | 右侧栏引导 → **子代理进度** 标签页（主代理启动直接子代理时，会在权威基线后自动打开）；插件 → **子代理进度与聊天** 详情页 → **子代理聊天** 设置 | [English](dsh-subagent-on-right-sidebar/README.md) · [中文](dsh-subagent-on-right-sidebar/README.zh.md) |
 | `dsh-use-repo-tmp` | 仅提示词层面的引导，把草稿文件送到 `<workspace>/tmp` 而不是 `/tmp`，由一段静态系统提示词片段加一行运行时上下文实现。 | 无 UI | [English](dsh-use-repo-tmp/README.md) · [中文](dsh-use-repo-tmp/README.zh.md) |
 
 ## 要求
@@ -88,7 +88,7 @@ node dsh-global-tps/verify.mjs                 # 64 checks passed
 node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
 node dsh-llm-api-call-tuning/verify.mjs        # 170 passed, 0 failed, 0 skipped (170 checks)
 node dsh-session-archiver/verify.mjs           # 55 checks passed
-node dsh-subagent-on-right-sidebar/verify.mjs  # 63 checks passed
+node dsh-subagent-on-right-sidebar/verify.mjs  # 71 checks passed
 node dsh-use-repo-tmp/verify.mjs               # 14 checks passed
 ```
 

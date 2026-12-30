@@ -8,8 +8,9 @@ from the real artifacts.
 The bundle owns no Session state, route, tool, command, or plugin-owned data
 file. Its Host half declares one shared Config and suppresses the generic
 auto-generated settings form; its Client half contributes the tab, the keyed
-title cells and settings cell, and the native composer blocks, and reads
-existing Session snapshots for every progress fact it shows.
+title cells and settings cell, the native composer blocks, and the event-driven
+auto-show watcher, and reads existing Session snapshots for every progress fact
+it shows.
 
 ## 1. Identity and mount
 
@@ -40,6 +41,13 @@ existing Session snapshots for every progress fact it shows.
 | Composer block API | `ctx.conversation.blocks.set(sessionId, { reason })` and `storeFor(sessionId)`; no conversation visual slot is registered |
 | Blocked Sessions | only `ctx.sessions.list.byId` rows with `origin === 'subagent'` or a non-null `projectionValues.subagent`, excluding `origin === 'side'` |
 | Conversation slots touched | none — no `conversation.composer`, history, content, input dock, or footer slot; native `InputBar` and footer composition remain DSH's |
+| Auto-show sources | `ctx.sidebarRight.mounted` and `ctx.sessions.list`; at most one one-shot `ctx.sessions.refreshProjections(sessionId)` read per on-screen main Session visit while the list's projection state is not `ready`; no new runtime `inject` |
+| Auto-show authority | catalog values count only while `projectionsBySession[sessionId].state === 'ready'`, which DSH sets after an explicit `ctx.sessions.refreshProjections(sessionId)` read seeds a sequenced baseline; a cached list hint leaves the state `idle` (or loading) and is ignored; a read settling `error` or `migration-required` leaves auto-show disarmed for that visit |
+| Auto-show baseline | the first `subagentCatalog` array observation while the on-screen main Session's projection state is `ready`, including initial mount and every Session switch; provisional/pre-ready observations never seed the baseline; a launch that lands before the first authoritative observation is part of that baseline and is not opened; the baseline opens nothing, and an absent catalog waits |
+| Auto-show trigger | one or more direct child ids new since the authoritative baseline in the on-screen Session's own `projectionsBySession[sessionId].values.subagentCatalog`; child/teammate catalogs and off-screen Sessions are ignored; all new ids in one emission open once |
+| Auto-show main Session | the on-screen Session has a `byId` row, `origin` is neither `subagent` nor `side`, and `projectionValues.subagent` is null/absent |
+| Auto-show open API | `ctx.sidebarRight.openTab('dsh-subagent-on-right-sidebar')` (`TAB_KIND`), once per eligible emission, in a contained try/catch; it never calls `openResource` |
+| Auto-show already shown | `ctx.sidebarRight.isExpanded() === true && ctx.sidebarRight.active()?.kind === 'dsh-subagent-on-right-sidebar'`; true is a no-op, false opens/reveals, so a collapsed or hidden page surfaces |
 | Dictionary namespace | `subagent-on-right-sidebar` (the bundle row id) |
 | Dictionary keys | 33, en/zh parity |
 | Icon | `icon.svg`, declared as top-level `"icon"` and `./icon` |
@@ -47,9 +55,11 @@ existing Session snapshots for every progress fact it shows.
 `dsh.client.inject` is **ordering/prefetch metadata only** — it is not Cordis
 dependency injection and never sequences `apply()`. The tab type, body, both
 title cells, and settings cell sit inside the plugin's own effects/slot
-injections, so each registration lives exactly as long as the plugin. The composer-block effect
-also owns no slot: it follows the config, Session list, and locale
-subscriptions and is disposed with the plugin.
+injections, so each registration lives exactly as long as the plugin. The
+auto-show watcher and the composer-block effect own no slot: the watcher
+follows `sidebarRight.mounted`, the Session list, and one-shot authoritative
+projection reads, while the block effect follows the config, Session list,
+and locale; both are disposed with the plugin.
 
 The bundle registers the keyed `plugins.bundle.config` cell because the Host
 suppresses its generic settings form with `settings.configure({ auto: false },
@@ -78,6 +88,7 @@ Apply-time Client services (read through `ctx`, never package imports):
 | Service | Fields used |
 | --- | --- |
 | `ctx.sessions.list` | `getSnapshot()`, `subscribe(listener)`, and `byId[id]` (which includes catalog-only and retained sub-agent rows beyond `ids`) |
+| `ctx.sessions` | `refreshProjections(sessionId)` — the auto-show watcher's one-shot authoritative projections read, including `projectionsBySession[id].state` |
 | `ctx.conversation.blocks` | `set(sessionId, block \| undefined)`, `storeFor(sessionId)` with its `getSnapshot()`/`subscribe(listener)`; `forget` is never called |
 | `ctx.locale` | `bind(ns)` for the localized block reason and `subscribe(listener)` to refresh it |
 | `ctx.sidebarRightTabs` | `claim(address, 'subagentchat')` for availability, `subscribe(listener)` to invalidate the availability cache when tab types change, and `register(...)` for the tab type |
@@ -102,7 +113,14 @@ Native facts the bundle relies on (verified in the DSH checkout):
   carries `id`, `title?`, `displayTitle`, `running`, `origin?`, and
   `projectionValues`. The service adds catalog child rows and retained sub-agent
   fallbacks to `byId` with `origin: 'subagent'` even when they are absent from
-  `ids`, so the block controller iterates `byId`. `origin` is
+  `ids`, so the block controller iterates `byId`. Each
+  `projectionsBySession[id]` entry is `{ values, state, error }`: a cached list
+  hint leaves `state: 'idle'`, while an explicit
+  `ctx.sessions.refreshProjections(sessionId)` call performs a sequenced read
+  (Host `session.projections`, `packages/api/session-controller/src/history/controller.ts`)
+  that seeds the projection store and sets `state: 'ready'` (migration-deferred
+  and failed reads are `migration-required`/`error`). Auto-show keys its
+  baseline to that ready state. `origin` is
   `'subagent' | 'side' | 'rewind'`; side chats are excluded by the identity
   rule.
 - `packages/subagent/subagent/src/projection-types.ts` — `subagentCatalog`
@@ -525,6 +543,20 @@ so this is not panel-only gating.
   shipped tab type and body are never replaced.
 - Settings cell: `ctx.effect(() => ctx.slots.inject('plugins.bundle.config' ...))`
   with the form resolved once from the row namespace.
+- Auto-show: one `ctx.effect` owns `createSubagentPageAutoShow`, subscribing to
+  `ctx.sidebarRight.mounted` and `ctx.sessions.list`. For each on-screen main
+  Session visit it reads `projectionsBySession[sessionId].state`; while that
+  state is not `ready` it requests at most one
+  `ctx.sessions.refreshProjections` read, ignores every emission, and never
+  compares or opens. Once `ready` it compares only the on-screen Session's
+  direct catalog ids against the authoritative baseline and calls
+  `ctx.sidebarRight.openTab(TAB_KIND)` at most once, inside a contained
+  try/catch. A Session switch resets the baseline, armed flag, and read
+  request; the next catalog observation seeds the baseline. Disposal
+  unsubscribes both sources and makes later notifications and pending read
+  settlements inert. Every snapshot read, subscription, readiness check,
+  refresh call, visibility check, and open call is guarded, so a missing or
+  failing source never fails plugin boot or an unrelated list emission.
 - Composer blocks: one `ctx.effect` subscribes to `chatSource`,
   `ctx.sessions.list`, `ctx.locale`, and each target Session's block store.
   List emissions scan the ordered target set; per-target reconciliation runs
@@ -545,8 +577,10 @@ so this is not panel-only gating.
 - The settings cell's `form.subscribe`, the body's `chatSource.subscribe`, and
   its `chatAvailability.subscribe` are React external-store subscriptions;
   their cleanup runs on unmount.
-- No `openTab`, `mounted` subscription, storage, or polling loop exists in the
-  bundle. The only DOM listener is the guarded, headless-safe
+- The auto-show watcher is the bundle's only `openTab` caller, its only
+  `sidebarRight.mounted` consumer, and its only `refreshProjections` caller;
+  there is no storage or polling loop. The only DOM listener is the
+  guarded, headless-safe
   `visibilitychange` subscription used solely to pause/resume the elapsed
   clock; it performs no DOM queries, click interception, or scroll/focus
   writes and is removed on cleanup. The Host's settings interaction is limited
@@ -568,6 +602,16 @@ a bound.
   clock when visible again; hiding either clears the interval without
   unmounting the panel. The visibility listener is headless-safe and removed
   with the body.
+- The auto-show watcher adds one `mounted` and one Session-list subscription,
+  with no timer, render, or DOM access. While the on-screen main Session's
+  explicit-read state is not `ready`, it requests at most one one-shot
+  `ctx.sessions.refreshProjections` read per visit and performs no compare or
+  open; once `ready`, each list emission reads the on-screen row identity, builds
+  the set of the on-screen Session's direct catalog ids, and compares it with
+  the authoritative baseline (O(direct children)); it never traverses child
+  catalogs.
+  `ctx.sidebarRight.openTab` runs only for new direct ids while the expanded
+  active tab is not this page.
 - List and status consumption uses stable selectors with leaf equality. The
   durable selector reuses compact rows and returns the previous view when
   display leaves are unchanged; the status selector selects only `.running`
