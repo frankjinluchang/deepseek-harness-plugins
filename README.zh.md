@@ -85,7 +85,7 @@ export DSH_HARNESS_CHECKOUT=/path/to/deepseek-harness
 node dsh-backend-restart/verify.mjs            # 18 checks passed
 node dsh-compaction-tuner/verify.mjs           # 99 passed, 0 failed, 0 skipped (99 checks)
 node dsh-global-tps/verify.mjs                 # 64 checks passed
-node dsh-lead-agent-only-leads/verify.mjs      # 85/85 checks passed
+node dsh-lead-agent-only-leads/verify.mjs      # 86/86 checks passed
 node dsh-llm-api-call-tuning/verify.mjs        # 170 passed, 0 failed, 0 skipped (170 checks)
 node dsh-session-archiver/verify.mjs           # 55 checks passed
 node dsh-subagent-on-right-sidebar/verify.mjs  # 71 checks passed

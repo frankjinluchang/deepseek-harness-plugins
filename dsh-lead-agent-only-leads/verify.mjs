@@ -151,7 +151,6 @@ const KEPT_BY_DEFAULT = [
   'bash',
   'pwsh',
   'exit_plan_mode',
-  'subagent_fork',
   'list_subagent_models',
   'present',
 ]
@@ -504,12 +503,12 @@ check('leadContract states the non-blocking contract and supersedes the wait rul
  * `leadContract({})`, and `leadContract({ deny: catalog.deny })` must all return
  * it byte for byte.
  */
-const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Shell commands are escalation-only: use a shell tool only with a `sandbox_permissions` mode strictly wider than the current effective sandbox mode and a non-empty `justification`; the user must approve each call, normal shell calls are refused, and a session already at full access has no wider mode. Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
+const FROZEN_CONTRACT_TEXT = "Non-blocking Lead\n\nYou are a non-blocking Team Lead. You cannot write or edit files, you cannot read files, search the workspace, or view images, and `wait_agent` is refused — do not count on waiting. Shell commands are escalation-only: use a shell tool only with a `sandbox_permissions` mode strictly wider than the current effective sandbox mode and a non-empty `justification`; the user must approve each call, normal shell calls are refused, and a session already at full access has no wider mode. Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list. This supersedes the Agent Teams instruction to wait for teammates before answering.\n\nHand every part of the job out, and answer the user as soon as it is out.\n- Give each teammate a brief that states the goal, the exact files it may write, and how it must verify the result. To know those files or checks, you may create a reconnaissance task: deploy one teammate on a read-only task — recorded on the shared board like any other task — that states the question and asks for the facts (where the code lives, which files a change touches, how the result should be verified). End your turn; the report arrives as your next turn, and you split and brief the real work from it.\n- Record ownership and dependencies on the shared task board (team_task_*), and use list_agents to see who is running.\n- Use send_message to steer a teammate or to wake an inactive one; a teammate report arrives as a new turn, and the next user message can arrive at any time.\n- Teammates do the reading, searching, and writing; you brief and coordinate. Use ask_user_question when the decision is the user's to make.\n- Assemble the final answer from teammate reports. When a report you need is missing, send_message that teammate and end your turn."
 
 /**
  * The frozen text for a scope WITHOUT the Timeline bundle: the frozen
  * catalog-default text with the resolved planning list narrowed to
- * `ask_user_question`, `todo_write`, `exit_plan_mode`, `subagent_fork`,
+ * `ask_user_question`, `todo_write`, `exit_plan_mode`,
  * `list_subagent_models`, and `present` —
  * what `leadContract()` (the host's no-arg default) registers for such a
  * scope, derived by removing the five Timeline rows from the keep list.
@@ -540,8 +539,8 @@ function mentionsPlanning(text) {
 check('leadContract() with no arguments is the frozen catalog-default text', () => {
   const text = leadContract()
   assert.equal(text, FROZEN_CONTRACT_TEXT)
-  assert.equal(Buffer.byteLength(text, 'utf8'), 2021, 'the frozen text is 2021 UTF-8 bytes')
-  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), '5301f6273ffd1195e357ea129c7eb9dccfad24c96799987e292661ff0760245c')
+  assert.equal(Buffer.byteLength(text, 'utf8'), 2004, 'the frozen text is 2004 UTF-8 bytes')
+  assert.equal(createHash('sha256').update(text, 'utf8').digest('hex'), '13460d4c0a889438aa4a2943bdcf942c5822d527127610ced58ed2e78dee6fdc')
   assert.equal(leadContract({}), FROZEN_CONTRACT_TEXT, 'an empty options object must also keep the frozen text')
   // The contract must not read as if it mentioned or encouraged planning, even
   // though `exit_plan_mode` stays an enabled catalog tool and is therefore named
@@ -554,7 +553,7 @@ check('leadContract() with no arguments is the frozen catalog-default text', () 
   assert.match(text, /you may create a reconnaissance task/, 'the reconnaissance flow lives inside the brief bullet')
   assert.equal(/\bwait|\bblock/i.test(RECON_BULLET), false, 'the reconnaissance bullet must not introduce blocking language')
   // The claim paragraph names the resolved tools and the generic Team-tools phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools; everything else the preset mounts is off your list\./)
 })
 
 check('leadContract({ deny: [] }) states no refusal clause at all', () => {
@@ -603,7 +602,7 @@ check('the catalog defaults keep the user-facing tools, the planner, and present
   assert.deepEqual(catalog.keep, [
     'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
     'timeline_read', 'timeline_reply', 'todo_write', 'bash', 'pwsh',
-    'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
+    'exit_plan_mode', 'list_subagent_models', 'present',
   ])
   assert.deepEqual(catalog.deny, ['wait_agent'], 'only the wait tool is denied by default')
   const onRows = LEAD_TOOL_CATALOG.filter(entry => entry.klass === 'whitelist' && entry.def).map(entry => entry.name)
@@ -624,11 +623,14 @@ check('the catalog defaults keep the user-facing tools, the planner, and present
   const planner = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'exit_plan_mode')
   assert.equal(planner.klass, 'whitelist')
   assert.equal(planner.def, true, 'exit_plan_mode must default ON')
-  for (const delegator of ['subagent_fork', 'list_subagent_models']) {
-    const entry = LEAD_TOOL_CATALOG.find(candidate => candidate.name === delegator)
-    assert.equal(entry.klass, 'whitelist', `${delegator} must stay a whitelist row`)
-    assert.equal(entry.def, true, `${delegator} must default ON`)
-  }
+  // `subagent_fork` is an optional one-shot delegation alternative and
+  // defaults OFF; `list_subagent_models` stays ON.
+  const fork = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'subagent_fork')
+  assert.equal(fork.klass, 'whitelist', 'subagent_fork must stay a whitelist row')
+  assert.equal(fork.def, false, 'subagent_fork must default OFF')
+  const lister = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'list_subagent_models')
+  assert.equal(lister.klass, 'whitelist', 'list_subagent_models must stay a whitelist row')
+  assert.equal(lister.def, true, 'list_subagent_models must default ON')
   const presenter = LEAD_TOOL_CATALOG.find(candidate => candidate.name === 'present')
   assert.equal(presenter.klass, 'whitelist')
   assert.equal(presenter.def, true, 'present must default ON')
@@ -670,11 +672,11 @@ check('the claim paragraph names the actual resolved tool list', () => {
   const text = leadContract()
   // Default: exactly the catalog ON list (both planning sets, in catalog order),
   // plus the generic phrase.
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/)
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools;/)
   assert.deepEqual(catalogDefaults().keep, [
     'ask_user_question', 'timeline_tree', 'timeline_tasks', 'timeline_pull',
     'timeline_read', 'timeline_reply', 'todo_write', 'bash', 'pwsh',
-    'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
+    'exit_plan_mode', 'list_subagent_models', 'present',
   ])
   // 1/2/many joining, in the order given, and never enumerating the Team tools.
   assert.match(leadContract({ tools: ['todo_write'] }), /Your own tools are `todo_write`, plus the Team tools;/)
@@ -707,7 +709,7 @@ check('selectLeadTools drops exit_plan_mode when the scope does not mount it', (
   // catalog keep minus the five Timeline rows (selectLeadTools is pair-agnostic).
   const keep = catalogDefaults().keep.filter(name => !TIMELINE_TOOLS.includes(name))
   assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'present']), ['ask_user_question', 'todo_write', 'present'])
-  assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present']), keep)
+  assert.deepEqual(selectLeadTools(keep, ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'list_subagent_models', 'present']), keep)
   assert.deepEqual(selectLeadTools(keep, ['exit_plan_mode']), ['exit_plan_mode'])
   assert.deepEqual(selectLeadTools(keep, ['present']), ['present'])
   assert.deepEqual(selectLeadTools(keep, ['read', 'glob']), [], 'a scope with only the reading tools keeps none of them')
@@ -718,14 +720,13 @@ check('the registered contract follows the resolved policy (delegation defaults 
   const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead', surface: INHERITED_SURFACE })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   // The delegation tool is a guard row that defaults ON, so it stays visible and
-  // allowed without a profile override; `subagent_fork` and
-  // `list_subagent_models` are whitelist rows that default ON too, only
-  // `wait_agent` is denied, and the prompt names the preset tools the Lead
-  // actually keeps (the Team tools and `subagent` stay the generic trailing
-  // phrase).
+  // allowed without a profile override; `list_subagent_models` is a whitelist
+  // row that defaults ON too, only `wait_agent` is denied, and the prompt names
+  // the preset tools the Lead actually keeps (the Team tools and `subagent`
+  // stay the generic trailing phrase).
   apply(host, {})
   assert.deepEqual(lead.activeAllow(), [
-    'ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'subagent_fork', 'list_subagent_models', 'present',
+    'ask_user_question', 'todo_write', 'bash', 'pwsh', 'exit_plan_mode', 'list_subagent_models', 'present',
     ...GUARD_NAMES,
   ])
   assert.equal(lead.deny('subagent'), undefined, 'the delegation tool defaults on, so it is not denied')
@@ -738,7 +739,7 @@ check('the registered contract follows the resolved policy (delegation defaults 
   assert.match(text, /Shell commands are escalation-only:/, 'the resolved allow list shows bash/pwsh, so the contract states the escalation rule')
   assert.equal(text.includes('You cannot run shell commands'), false, 'the shell claim must follow the resolved allow list')
   assert.match(text, /you cannot read files, search the workspace, or view images/, 'the resolved allow list hides the reading tools')
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the named list is the resolved keep list')
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the named list is the resolved keep list')
   // `exit_plan_mode` stays in the resolved allow list, but the contract text
   // never mentions it or planning at all.
   assert.equal(lead.activeAllow().includes('exit_plan_mode'), true, 'making a plan stays allowed')
@@ -757,9 +758,9 @@ check('a scope that does not mount exit_plan_mode names only the tools it really
   })
   const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
   apply(host, {})
-  assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'subagent_fork', 'list_subagent_models', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
+  assert.deepEqual(lead.activeAllow(), ['ask_user_question', 'todo_write', 'bash', 'pwsh', 'list_subagent_models', 'present', ...GUARD_NAMES], 'the unmounted planner is pruned from the keep list')
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the pruned tool is not named')
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `list_subagent_models`, and `present`, plus the Team tools;/, 'the pruned tool is not named')
   assert.equal(text.includes('exit_plan_mode'), false, 'the contract must not offer a tool this scope does not mount')
   assert.match(text, /you cannot read files, search the workspace, or view images/, 'the reading claim is unaffected')
   assert.equal(text.split(RECON_BULLET).length - 1, 1, 'the merged reconnaissance bullet is unaffected')
@@ -867,6 +868,24 @@ check('resolveToolPolicy maps toggles to keep/deny and leaves none rows inert', 
   assert.deepEqual(legacy.deny, [], 'an explicit empty denyTools wins wholesale and drops the guard')
   assert.equal(legacy.keepConfigured, true)
   assert.equal(legacy.denyConfigured, true)
+})
+
+check('an explicit subagent_fork ON keeps the default-OFF whitelist row', () => {
+  const resolved = resolveToolPolicy({ tools: { subagent_fork: true } })
+  assert.equal(resolved.keep.includes('subagent_fork'), true, 'an explicit ON must join the keep list')
+  assert.deepEqual(
+    resolved.keep.filter(name => name !== 'subagent_fork'),
+    KEPT_BY_DEFAULT,
+    'an explicit ON must add only subagent_fork to the catalog default',
+  )
+  const lead = makeAgent({ preset: 'lead-agent-only-leads', role: 'lead' })
+  const { host, warnings } = makeHost({ agents: [lead.agent], presets: presetRegistry, teams: roster })
+  apply(host, { tools: { subagent_fork: true } })
+  assert.equal(lead.names().includes('subagent_fork'), true, 'the explicitly enabled fork must stay visible')
+  assert.equal(lead.activeAllow().includes('subagent_fork'), true, 'the explicitly enabled fork must stay allowed')
+  const text = lead.sections.get('lead-agent-only-leads:contract').text
+  assert.match(text, /`subagent_fork`/, 'the resolved contract must name the explicitly enabled fork')
+  assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
 })
 
 check('toolToggleMap reads through a live volatile wrapper on every call', () => {
@@ -1102,7 +1121,7 @@ check('planning pair resolves: Timeline tools visible, todo_write fallback steps
   }
   assert.equal(names.includes('todo_write'), false, 'todo_write must be dropped while any Timeline tool is visible')
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/,
+  assert.match(text, /Your own tools are `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`, `timeline_reply`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools;/,
     'the contract names the resolved Timeline planning set, never the dropped fallback')
   assert.equal(text.includes('`todo_write`'), false, 'the dropped fallback must not be offered')
   assert.equal(warnings.length, 0, `no warnings expected, got: ${warnings.join(' | ')}`)
@@ -1120,7 +1139,7 @@ check('planning pair resolves: no Timeline tool visible, todo_write is restored 
     assert.equal(names.includes(tool), false, `${tool} is not mounted and must not appear`)
   }
   const text = lead.sections.get('lead-agent-only-leads:contract').text
-  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, and `present`, plus the Team tools;/,
+  assert.match(text, /Your own tools are `ask_user_question`, `todo_write`, `bash`, `pwsh`, `exit_plan_mode`, `list_subagent_models`, and `present`, plus the Team tools;/,
     'the contract names the fallback planner, not the absent Timeline tools')
   assert.equal(text.includes('timeline_tree'), false, 'absent Timeline tools must not be offered')
   assert.equal(warnings.length, 0, `the absent Timeline tools are the fallback trigger, not a misconfiguration: no warning expected, got: ${warnings.join(' | ')}`)

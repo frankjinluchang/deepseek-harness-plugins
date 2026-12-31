@@ -22,7 +22,8 @@ and answer:
 | `present` (file and image cards) | yes | yes |
 | `subagent` (starts a teammate), `send_message`, `list_agents`, `interrupt_agent`, task board | yes | yes |
 | `wait_agent` | yes | listed; **refused** by default |
-| `subagent_fork`, `list_subagent_models` | yes | yes — both default ON |
+| `subagent_fork` | yes | no — default OFF; an explicit toggle keeps it |
+| `list_subagent_models` | yes | yes — default ON |
 | Teammates | standard | **standard** |
 
 `bash` and `pwsh` are **ON by default but escalation-only**. `constrain()` registers
@@ -70,10 +71,12 @@ installed and the fallback guard denies them — it says the Lead cannot run she
 commands. It never contradicts the permissions the Lead really has.
 `exit_plan_mode` stays an enabled tool — making a plan is allowed — but the
 contract never mentions plan mode or planning; it only names the tool inside the
-resolved list. `subagent_fork` and `list_subagent_models` are ordinary
-`whitelist` rows that default ON, and `list_subagent_models` is registered only
-when a preset mounts the delegation tool with `modelDiscovery: true`, so a
-profile whose delegation row omits it has no such tool.
+resolved list. `list_subagent_models` is an ordinary `whitelist` row that
+defaults ON, while `subagent_fork` is an ordinary `whitelist` row that defaults
+OFF: an explicit ON keeps the fork, and the default hides it. `list_subagent_models`
+is registered only when a preset mounts the delegation tool with
+`modelDiscovery: true`, so a profile whose delegation row omits it has no such
+tool.
 
 Teammates are ordinary agents: they may block, they may wait on each other, and
 they do the writing. The restriction and the guard apply to the Lead's own Agent
@@ -193,9 +196,10 @@ not-toggleable rows; the group headers are packages):
   the tool, OFF hides it. Defaults ON: `ask_user_question`, the five Timeline tools
   (`timeline_tree`, `timeline_tasks`, `timeline_pull`, `timeline_read`,
   `timeline_reply`), `todo_write`, `bash`, `pwsh`, `exit_plan_mode`,
-  `subagent_fork`, `list_subagent_models`, `present`;
-  every other row — the four reading tools (`read`, `read_image`, `glob`, `grep`)
-  and native Computer use (`cua_run_code`) included — defaults OFF. `bash` and `pwsh` are visible only through the
+  `list_subagent_models`, `present`;
+  every other row — `subagent_fork`, the four reading tools (`read`, `read_image`,
+  `glob`, `grep`), and native Computer use (`cua_run_code`) included — defaults
+  OFF. `bash` and `pwsh` are visible only through the
   escalation-only gate described above; turning them OFF is still the way to hide
   the escalation path entirely.
 
@@ -312,8 +316,8 @@ node verify.mjs
 ```
 
 The checks cover the pure helpers, the `Config` schema shape, the catalog and its
-defaults (the reading tools off, `bash`/`pwsh`, `exit_plan_mode`,
-`subagent_fork`, `list_subagent_models`, and `present` on, in catalog order), the
+defaults (the reading tools and `subagent_fork` off, `bash`/`pwsh`,
+`exit_plan_mode`, `list_subagent_models`, and `present` on, in catalog order), the
 live-universe merge (`buildLiveCatalog()`: catalog order kept, extras appended
 sorted with all catalog-external tools default OFF including the terminal bundle,
 graceful degradation on a throwing root), the live-mirror enforcement rule (an
@@ -335,7 +339,8 @@ escalation-only shell gate (normal/equal/weaker calls denied, strictly wider
 justification and malformed arguments refused, per-Session mode resolution,
 full-access refusal, missing/throwing/unknown `sandboxPolicy` failing closed, a
 teammate left ungated, and install failure falling back to a deny guard), the
-toggle→keep/deny mapping including the all-off and unknown-names cases, the
+toggle→keep/deny mapping including the all-off, explicit-`subagent_fork`-ON, and
+unknown-names cases, the
 classification contract (the creation header never decides, the Session
 projection does, a registry that activates after apply re-reconciles and releases
 a genuine non-Lead, the selection payload and `session/event` both re-reconcile,
@@ -360,8 +365,9 @@ The preset deliberately duplicates the `standard` plugin list instead of being
 narrow. A teammate inherits the Lead's preset generation, so a narrow preset
 would make the teammates non-standard too; the reduction has to happen per Agent
 scope at runtime. `CONTRACT.md` explains the seam, what it can and cannot do, and
-why the catalog refuses `wait_agent` with a guard while keeping `subagent_fork`
-and `list_subagent_models` as ordinary whitelist rows that default ON.
+why the catalog refuses `wait_agent` with a guard while keeping
+`list_subagent_models` as a default-ON ordinary whitelist row and
+`subagent_fork` as a default-OFF one.
 
 ## License and third-party notices
 

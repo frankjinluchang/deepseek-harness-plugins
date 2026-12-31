@@ -80,7 +80,9 @@ window.__ModuleLoader__.load({
       { name: 'create_goal', klass: 'whitelist', def: false },
       { name: 'update_goal', klass: 'whitelist', def: false },
       { name: 'exit_plan_mode', klass: 'whitelist', def: true },
-      { name: 'subagent_fork', klass: 'whitelist', def: true },
+      // Forking is an optional one-shot delegation alternative; the Lead
+      // delegates with `subagent`, so the fork row defaults OFF.
+      { name: 'subagent_fork', klass: 'whitelist', def: false },
       { name: 'list_subagent_models', klass: 'whitelist', def: true },
       { name: 'web_search', klass: 'whitelist', def: false },
       { name: 'web_fetch', klass: 'whitelist', def: false },
@@ -265,7 +267,7 @@ window.__ModuleLoader__.load({
       'tool.create_goal.desc': 'Creates a goal that keeps the session working across turns. Can keep a Lead busy instead of answering.',
       'tool.update_goal.desc': 'Updates the session goal.',
       'tool.exit_plan_mode.desc': 'Presents a plan for approval and leaves plan mode. Kept: a Lead may plan while execution stays delegated.',
-      'tool.subagent_fork.desc': 'Starts a teammate that inherits this conversation. Kept: forking is delegation too.',
+      'tool.subagent_fork.desc': 'Starts a teammate that inherits this conversation. Default OFF: the Lead delegates with subagent.',
       'tool.web_search.desc': 'Searches the web.',
       'tool.web_fetch.desc': 'Fetches a web page.',
       'tool.present.desc': 'Shows a file or image card in the conversation. Kept: the Lead can present the finished work.',
@@ -345,7 +347,7 @@ window.__ModuleLoader__.load({
       'tool.create_goal.desc': '创建一个跨轮次持续推进的目标。可能让 Lead 忙于推进而不是回答。',
       'tool.update_goal.desc': '更新当前会话目标。',
       'tool.exit_plan_mode.desc': '提交计划以供批准并退出计划模式。默认开启：Lead 可以规划，执行仍由队友完成。',
-      'tool.subagent_fork.desc': '启动一个继承本对话的队友。默认开启：分叉同样属于委派。',
+      'tool.subagent_fork.desc': '启动一个继承本对话的队友。默认关闭：Lead 使用 subagent 委派。',
       'tool.web_search.desc': '搜索网页。',
       'tool.web_fetch.desc': '抓取网页内容。',
       'tool.present.desc': '在对话中展示文件或图片卡片。默认开启：Lead 可以展示最终成果。',

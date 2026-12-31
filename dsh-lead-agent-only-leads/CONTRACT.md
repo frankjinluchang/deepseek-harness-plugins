@@ -48,8 +48,9 @@ shipped `standard` preset's.
   refused at execution by the guard instead of disappearing (`wait_agent` by
   default; `subagent` defaults ON, because `spawn_teammate` no longer exists and
   `subagent` is how a teammate is started).
-- `subagent_fork` and `list_subagent_models` are ordinary `whitelist` rows that
-  default ON: OFF hides them, ON keeps them.
+- `list_subagent_models` is an ordinary `whitelist` row that defaults ON, while
+  `subagent_fork` is an ordinary `whitelist` row that defaults OFF: ON keeps
+  the fork, OFF hides it.
 - A guard can only deny. Nothing after this plugin can turn the Lead's refusal
   to wait back into a permission.
 
@@ -152,7 +153,7 @@ Kept from the preset (the catalog `whitelist` default): `ask_user_question`,
 the five Timeline tools (`timeline_tree`, `timeline_tasks`, `timeline_pull`,
 `timeline_read`, `timeline_reply`) when the Timeline bundle is enabled, or the
 `todo_write` fallback when it is not, `bash`, `pwsh`, `exit_plan_mode`,
-`subagent_fork`, `list_subagent_models`, `present`. The five
+`list_subagent_models`, `present`. The five
 Timeline tools and `todo_write` are a mutually exclusive planning pair: while
 any Timeline tool is visible it is the planning tool and `todo_write` steps
 aside; with no Timeline tool visible (the Timeline bundle not enabled)
@@ -228,8 +229,8 @@ filters them: `read`, `read_image`, `glob`, `grep`, `write`,
 `edit`, `job_*`, `schedule_*`, `web_search`, `web_fetch`,
 `enter_worktree`, `exit_worktree`, `skill`. A tool that is not visible is also
 absent from the prompt, because each tool's own prompt section gates on its
-visibility. (`subagent_fork` and `list_subagent_models` are kept by default as
-ordinary `whitelist` rows. Plan mode is not in this list and not in the text:
+visibility. (`list_subagent_models` is kept by default as an ordinary `whitelist`
+row, while `subagent_fork` defaults OFF. Plan mode is not in this list and not in the text:
 making a plan stays allowed through `exit_plan_mode`, which the contract never
 advertises.)
 
@@ -292,17 +293,17 @@ verbatim and `verify.mjs` deep-compares the two.
 | `guard` | 9 | Always named in the allow list ⇒ stays listed; OFF ⇒ denied by the guard; ON ⇒ no denial. |
 | `none` | 6 | No effect. Rendered inoperative: `/goal`, `/plan`, `/compact` (commands, not tools), `plugin_manager`, `plugin_market` (disabled rows), `structured_output` (child-only). |
 
-Defaults — ON is what the Lead can use today (13 + 8):
+Defaults — ON is what the Lead can use today (12 + 8):
 
 - ON: `ask_user_question`, `timeline_tree`, `timeline_tasks`, `timeline_pull`,
   `timeline_read`, `timeline_reply`, `todo_write`, `bash`, `pwsh`,
-  `exit_plan_mode`, `subagent_fork`, `list_subagent_models`, `present`
+  `exit_plan_mode`, `list_subagent_models`, `present`
   (whitelist; `bash`/`pwsh` only through the
   escalation-only gate)
   and `subagent`, `send_message`, `list_agents`, `interrupt_agent`,
   `team_task_create`, `team_task_list`, `team_task_get`, `team_task_update`
   (guard).
-- OFF: `read`, `read_image`, `glob`, `grep`, native Computer use
+- OFF: `subagent_fork`, `read`, `read_image`, `glob`, `grep`, native Computer use
   (`cua_run_code`, the tool the standard preset's `tool-cua` row exposes), and
   every other `whitelist` row except those above;
   `wait_agent` (guard).
@@ -497,9 +498,9 @@ page is absent because no namespace is served.
    closes with each follow the policy `constrain()` resolved, and an unreadable
    scope keeps the conservative catalog wording. The text never mentions plan mode
    (only the `exit_plan_mode` tool name may appear, inside that list). The
-   no-argument `leadContract()` text is the frozen catalog-default text (2021 UTF-8
+   no-argument `leadContract()` text is the frozen catalog-default text (2004 UTF-8
    bytes, sha256
-   `5301f6273ffd1195e357ea129c7eb9dccfad24c96799987e292661ff0760245c`), and
+   `13460d4c0a889438aa4a2943bdcf942c5822d527127610ced58ed2e78dee6fdc`), and
    `verify.mjs` asserts those exact values.
 6. The plugin fails safe. A configured name the registry rejects is dropped and
    the remaining allow list still applies. Everything that resolves to "keep

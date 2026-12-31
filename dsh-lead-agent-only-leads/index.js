@@ -33,8 +33,9 @@
  *
  * Delegation is `subagent` (spawn) — the same tool that starts a teammate — so
  * it is a class-`guard` row that defaults ON, not a `whitelist` row hidden by
- * default. `subagent_fork` and `list_subagent_models` are ordinary `whitelist`
- * rows that also default ON: OFF hides them and ON keeps them.
+ * default. `list_subagent_models` is an ordinary `whitelist` row that also
+ * defaults ON; `subagent_fork` is an ordinary `whitelist` row that defaults
+ * OFF: ON keeps it and OFF hides it.
  *
  * The deny list is the CATALOG default, not a fixed law: a profile `tools`
  * override can re-enable a guard tool, so the prompt contract below is built
@@ -128,7 +129,6 @@ const DEFAULT_LEAD_TOOLS = Object.freeze([
   'bash',
   'pwsh',
   'exit_plan_mode',
-  'subagent_fork',
   'list_subagent_models',
   'present',
 ])
@@ -231,7 +231,9 @@ export const LEAD_TOOL_CATALOG = Object.freeze([
   { name: 'create_goal', klass: 'whitelist', def: false },
   { name: 'update_goal', klass: 'whitelist', def: false },
   { name: 'exit_plan_mode', klass: 'whitelist', def: true },
-  { name: 'subagent_fork', klass: 'whitelist', def: true },
+  // Forking is an optional one-shot delegation alternative; the Lead delegates
+  // with `subagent`, so the fork row defaults OFF.
+  { name: 'subagent_fork', klass: 'whitelist', def: false },
   { name: 'list_subagent_models', klass: 'whitelist', def: true },
   { name: 'web_search', klass: 'whitelist', def: false },
   { name: 'web_fetch', klass: 'whitelist', def: false },
